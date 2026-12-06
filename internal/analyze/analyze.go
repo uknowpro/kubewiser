@@ -272,6 +272,7 @@ type Action struct {
 	Before       string `json:"before_version,omitempty"`
 }
 type Plan struct {
+	RuntimeReview      *RuntimeReview      `json:"runtime_review,omitempty"`
 	Network            *network.Comparison `json:"network_comparison,omitempty"`
 	ApplicationSources []MatrixRow         `json:"application_sources,omitempty"`
 	Workloads          []MatrixRow         `json:"workloads,omitempty"`

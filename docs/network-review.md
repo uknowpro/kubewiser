@@ -22,3 +22,7 @@ Use the inventory flag only for supplied policies covering both endpoints. Names
 `plan upgrade --source PATH --after PATH --from VERSION --to VERSION --network-review` adds network rows to the upgrade matrix. `--network-policy-inventory` declares complete supplied inventories for both sides. `--flows` and `--after-flows` supply separate evidence. Reports default to JSON; use `--format text|markdown|html` and `--lang en|ko` for readable output.
 
 `demo-app` 예제에서는 내부 API가 정책상 새로 차단되고, 외부 서비스는 대상 근거 확인이 필요하며, 캐시는 정책상 허용이 유지됩니다. 실제 DNS·라우팅·서비스 동작은 대상 검증 결과가 필요합니다. 환경별 정책 판정과 저장된 관측 기록은 보고서에서 별도로 확인할 수 있습니다.
+
+## Runtime inventory
+
+Add `--runtime-review` to an upgrade plan with `--after` to compare supplied Nodes' OS, architecture, kernel and container runtime. `--runtime-evidence FILE` accepts `target_platform`, `image_indexes`, `dockerfiles`, `current_cgroups`, `target_cgroups`, and `rehearsals`. Node cgroup entries use `node` and `mode`. Dockerfile entries use an exact target workload `image` plus a local `dockerfile` path relative to the command's working directory. Rehearsals carry `environment` (`current` or `target`), `image`, `runtime`, and `result`. The report independently checks whether each rehearsal image occurs in its declared environment.
