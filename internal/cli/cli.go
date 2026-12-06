@@ -111,6 +111,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	afterFlows := fs.String("after-flows", "", "saved Hubble JSONL from the target environment")
 	runtimeReview := fs.Bool("runtime-review", false, "compare supplied Node and workload runtime inventory")
 	runtimeEvidence := fs.String("runtime-evidence", "", "local image, cgroup and rehearsal evidence JSON")
+	platformEvidence := fs.String("platform-evidence", "", "local distribution, Route and SCC evidence JSON")
 	dockerfile := fs.String("dockerfile", "", "local Dockerfile for offline cgroup v2 application hints")
 	cgroupEvidence := fs.String("cgroup-evidence", "", "local JSON current/target node-pool cgroup evidence")
 	profile := fs.String("profile", "", "local AKS project profile JSON")
@@ -149,6 +150,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if (*runtimeReview || *runtimeEvidence != "") && !(cmd == "plan" && sub == "upgrade" && *after != "") {
 		return fail(fmt.Errorf("runtime review requires plan upgrade --after"))
+	}
+	if *platformEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
+		return fail(fmt.Errorf("platform review requires plan upgrade --after"))
 	}
 	if *cgroupEvidence != "" && !((cmd == "scan" && sub == "cgroup") || (cmd == "plan" && sub == "upgrade")) {
 		return fail(fmt.Errorf("--cgroup-evidence is supported by scan cgroup and plan upgrade; use cgroup_pools in AKS profiles"))
@@ -566,6 +570,19 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 						return fail(err)
 					}
 					p.RuntimeReview = &result
+					p.Matrix = append(p.Matrix, result.Matrix...)
+					p.Unchecked = append(p.Unchecked, result.Unchecked...)
+				}
+				if *platformEvidence != "" {
+					var evidence analyze.PlatformEvidence
+					if err := workloadreview.ReadJSON(*platformEvidence, "platform evidence", &evidence); err != nil {
+						return fail(err)
+					}
+					result, err := analyze.ReviewPlatform(ctx, set, proposed, *ns, evidence)
+					if err != nil {
+						return fail(err)
+					}
+					p.PlatformReview = &result
 					p.Matrix = append(p.Matrix, result.Matrix...)
 					p.Unchecked = append(p.Unchecked, result.Unchecked...)
 				}

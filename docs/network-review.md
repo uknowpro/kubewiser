@@ -26,3 +26,7 @@ Use the inventory flag only for supplied policies covering both endpoints. Names
 ## Runtime inventory
 
 Add `--runtime-review` to an upgrade plan with `--after` to compare supplied Nodes' OS, architecture, kernel and container runtime. `--runtime-evidence FILE` accepts `target_platform`, `image_indexes`, `dockerfiles`, `current_cgroups`, `target_cgroups`, and `rehearsals`. Node cgroup entries use `node` and `mode`. Dockerfile entries use an exact target workload `image` plus a local `dockerfile` path relative to the command's working directory. Rehearsals carry `environment` (`current` or `target`), `image`, `runtime`, and `result`. The report independently checks whether each rehearsal image occurs in its declared environment.
+
+## OpenShift migration review
+
+`plan upgrade --after PATH --platform-evidence FILE` adds an offline platform review. The JSON file includes `current` and `target` objects with `distribution` and `version`. Optional `route_mappings` map a `route` to a `target_service`, both as `namespace/name`. Optional `scc_bindings` associate a target `workload` (the exact resource ID in the manifest review) with an `scc` from the supplied target manifests. The report evaluates selected declared Route and SCC fields and surfaces target Pod Security Admission labels. Target admission and route behavior require separate validation.

@@ -8,6 +8,10 @@ import (
 
 func matrixLabel(key, lang string) string {
 	labels := map[string][2]string{
+		"openshift-route":        {"OpenShift Route", "OpenShift Route"},
+		"openshift-scc":          {"OpenShift SCC", "OpenShift SCC"},
+		"pod-security-admission": {"Pod Security Admission", "Pod Security Admission"},
+		"image-platform":         {"Image platform evidence", "이미지 플랫폼 근거"},
 		"network-dependency":     {"Network dependency", "네트워크 의존성"},
 		"new_policy_block":       {"New policy block", "정책상 새 차단"},
 		"policy_block_remains":   {"Policy block remains", "정책상 차단 유지"},
