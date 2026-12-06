@@ -9,6 +9,7 @@ import (
 	"github.com/uknowpro/kubewiser/internal/buildinfo"
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/render"
 	"github.com/uknowpro/kubewiser/internal/scan"
 	"time"
@@ -129,12 +130,12 @@ func NewConfigured(c Config) *mcp.Server {
 		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
 		return nil, r, e
 	})
-	mcp.AddTool(s, tool("scan_network", "Analyze configured exposure/policy isolation and operator-selected Hubble JSON; no active probes.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Network, error) {
+	mcp.AddTool(s, tool("scan_network", "Analyze configured exposure/policy isolation and operator-selected Hubble JSON; no active probes.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.Network, error) {
 		set, e := load(ctx)
 		if e != nil {
-			return nil, analyze.Network{}, e
+			return nil, network.Network{}, e
 		}
-		r, e := analyze.NetworkScan(ctx, set, c.Flows, c.Namespace)
+		r, e := network.NetworkScan(ctx, set, c.Flows, c.Namespace)
 		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
 		return nil, r, e
 	})

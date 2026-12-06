@@ -11,6 +11,7 @@ import (
 
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/render"
 )
 
@@ -191,7 +192,7 @@ spec:
 		port int
 		want string
 	}{{8080, "allowed_by_policy"}, {8081, "denied_by_policy"}} {
-		r, e := NetworkPath(context.Background(), decode(t, pathPods+policy), "app/client", "app/server", "TCP", tc.port)
+		r, e := network.NetworkPath(context.Background(), decode(t, pathPods+policy), "app/client", "app/server", "TCP", tc.port)
 		if e != nil || r.Result != tc.want {
 			t.Fatal(r, e)
 		}
@@ -205,12 +206,12 @@ spec:
   policyTypes: [Egress]
   egress: []
 `
-	r, e := NetworkPath(context.Background(), decode(t, pathPods+policy+deny), "app/client", "app/server", "TCP", 8080)
+	r, e := network.NetworkPath(context.Background(), decode(t, pathPods+policy+deny), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "denied_by_policy" || r.Ingress != "allowed_by_policy" {
 		t.Fatal(r, e)
 	}
 	allow := strings.Replace(strings.Replace(deny, "egress: []", "egress: [{}]", 1), "name: client", "name: client-allow", 1)
-	r, e = NetworkPath(context.Background(), decode(t, pathPods+policy+deny+allow), "app/client", "app/server", "TCP", 8080)
+	r, e = network.NetworkPath(context.Background(), decode(t, pathPods+policy+deny+allow), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "allowed_by_policy" {
 		t.Fatal(r, e)
 	}
@@ -226,12 +227,12 @@ spec:
   - from:
     - namespaceSelector: {matchLabels: {team: trusted}}
 `
-	r, e := NetworkPath(context.Background(), decode(t, pathPods+policy), "app/client", "app/server", "TCP", 8080)
+	r, e := network.NetworkPath(context.Background(), decode(t, pathPods+policy), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "unknown" {
 		t.Fatal(r, e)
 	}
 	ns := "---\napiVersion: v1\nkind: Namespace\nmetadata: {name: app, labels: {team: trusted}}\n"
-	r, e = NetworkPath(context.Background(), decode(t, pathPods+policy+ns), "app/client", "app/server", "TCP", 8080)
+	r, e = network.NetworkPath(context.Background(), decode(t, pathPods+policy+ns), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "allowed_by_policy" {
 		t.Fatal(r, e)
 	}
@@ -292,15 +293,15 @@ spec:
     - ipBlock: {cidr: 10.0.0.0/24, except: [10.0.0.128/25]}
     ports: [{port: 8000, endPort: 8100}]
 `
-	r, e := NetworkPath(context.Background(), decode(t, pods+policy), "app/client", "app/server", "TCP", 8080)
+	r, e := network.NetworkPath(context.Background(), decode(t, pods+policy), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "allowed_by_policy" {
 		t.Fatal(r, e)
 	}
-	r, e = NetworkPath(context.Background(), decode(t, strings.Replace(pods, "10.0.0.10", "10.0.0.200", 1)+policy), "app/client", "app/server", "TCP", 8080)
+	r, e = network.NetworkPath(context.Background(), decode(t, strings.Replace(pods, "10.0.0.10", "10.0.0.200", 1)+policy), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "denied_by_policy" {
 		t.Fatal(r, e)
 	}
-	r, e = NetworkPath(context.Background(), decode(t, strings.Replace(pods, "spec: {containers:", "spec: {hostNetwork: true, containers:", 1)+policy), "app/client", "app/server", "TCP", 8080)
+	r, e = network.NetworkPath(context.Background(), decode(t, strings.Replace(pods, "spec: {containers:", "spec: {hostNetwork: true, containers:", 1)+policy), "app/client", "app/server", "TCP", 8080)
 	if e != nil || r.Result != "unknown" {
 		t.Fatal(r, e)
 	}

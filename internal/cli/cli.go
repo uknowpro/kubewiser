@@ -11,6 +11,7 @@ import (
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/mcpserver"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/render"
 	"github.com/uknowpro/kubewiser/internal/scan"
 	"github.com/uknowpro/kubewiser/internal/schema"
@@ -269,17 +270,17 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				if *destinationPod != "" {
 					return fail(fmt.Errorf("choose destination-pod or destination-service"))
 				}
-				r, e := analyze.NetworkServicePath(ctx, set, *sourcePod, *destinationService, *protocol, *port)
+				r, e := network.NetworkServicePath(ctx, set, *sourcePod, *destinationService, *protocol, *port)
 				if e != nil {
 					return fail(e)
 				}
 				if *flows != "" {
-					observations, e := analyze.NetworkScan(ctx, set, *flows, *ns)
+					observations, e := network.NetworkScan(ctx, set, *flows, *ns)
 					if e != nil {
 						return fail(e)
 					}
 					for i := range r.Paths {
-						analyze.AttachFlowEvidence(&r.Paths[i], observations.Flows)
+						network.AttachFlowEvidence(&r.Paths[i], observations.Flows)
 					}
 				}
 
@@ -288,16 +289,16 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				}
 				return emit(out, errOut, r, *format, 0, *lang)
 			}
-			r, e := analyze.NetworkPath(ctx, set, *sourcePod, *destinationPod, *protocol, *port)
+			r, e := network.NetworkPath(ctx, set, *sourcePod, *destinationPod, *protocol, *port)
 			if e != nil {
 				return fail(e)
 			}
 			if *flows != "" {
-				observations, e := analyze.NetworkScan(ctx, set, *flows, *ns)
+				observations, e := network.NetworkScan(ctx, set, *flows, *ns)
 				if e != nil {
 					return fail(e)
 				}
-				analyze.AttachFlowEvidence(&r, observations.Flows)
+				network.AttachFlowEvidence(&r, observations.Flows)
 			}
 
 			if *snapshot != "" {
@@ -389,7 +390,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 					return fail(e)
 				}
 			}
-			r, e := analyze.NetworkScan(ctx, set, *flows, *ns)
+			r, e := network.NetworkScan(ctx, set, *flows, *ns)
 			if e != nil {
 				return fail(e)
 			}

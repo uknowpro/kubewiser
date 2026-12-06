@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,7 +86,7 @@ spec:
 `)
 	path := filepath.Join(t.TempDir(), "flow.jsonl")
 	os.WriteFile(path, []byte(`{"flow":{"source":{"namespace":"ns","pod_name":"app"},"destination":{"namespace":"ns","pod_name":"db"},"verdict":"FORWARDED","time":"2026-11-15T00:00:00Z"}}`+"\n"), 0600)
-	n, e := NetworkScan(context.Background(), s, path, "ns")
+	n, e := network.NetworkScan(context.Background(), s, path, "ns")
 	if e != nil || len(n.Isolation) != 1 || !n.Isolation[0].Ingress || n.Isolation[0].Egress || len(n.Flows) != 1 {
 		t.Fatal(n, e)
 	}
@@ -98,7 +99,7 @@ func TestFlowTimestampOrder(t *testing.T) {
 		lines = append(lines, `{"source":{"pod_name":"a"},"destination":{"pod_name":"b"},"verdict":"FORWARDED","time":"`+stamp+`"}`)
 	}
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600)
-	n, e := NetworkScan(context.Background(), manifest.Set{}, path, "default")
+	n, e := network.NetworkScan(context.Background(), manifest.Set{}, path, "default")
 	if e != nil || len(n.Flows) != 1 || n.Flows[0].First != "2026-11-14T23:59:59Z" || n.Flows[0].Last != "2026-11-15T00:00:00.5Z" {
 		t.Fatal(n, e)
 	}

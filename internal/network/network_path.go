@@ -1,4 +1,4 @@
-package analyze
+package network
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/tristate"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,51 +29,24 @@ type PathReview struct {
 	Unchecked   []string `json:"unchecked"`
 }
 
-// Tri-state policy evaluation: unknown information must never become an allow.
-type truth int
-
-const (
-	no truth = iota
-	yes
-	unknown
-)
-
-func and(a, b truth) truth {
-	if a == no || b == no {
-		return no
-	}
-	if a == unknown || b == unknown {
-		return unknown
-	}
-	return yes
-}
-func or(a, b truth) truth {
-	if a == yes || b == yes {
-		return yes
-	}
-	if a == unknown || b == unknown {
-		return unknown
-	}
-	return no
-}
-func state(t truth) string {
-	if t == yes {
+func state(t tristate.Value) string {
+	if t == tristate.Yes {
 		return "allowed_by_policy"
 	}
-	if t == no {
+	if t == tristate.No {
 		return "denied_by_policy"
 	}
 	return "unknown"
 }
-func matchSelector(s *meta.LabelSelector, ls map[string]string) truth {
+func matchSelector(s *meta.LabelSelector, ls map[string]string) tristate.Value {
 	selector, e := meta.LabelSelectorAsSelector(s)
 	if e != nil {
-		return unknown
+		return tristate.Unknown
 	}
 	if selector.Matches(labels.Set(ls)) {
-		return yes
+		return tristate.Yes
 	}
-	return no
+	return tristate.No
 }
 func decodeObject(obj map[string]any, v any) error {
 	b, _ := json.Marshal(obj)
@@ -167,16 +141,16 @@ func NetworkPath(ctx context.Context, set manifest.Set, src, dst, protocol strin
 	egress := direction(policies, a, b, b, false, namespaces, protocol, port)
 	result.Ingress = state(ingress)
 	result.Egress = state(egress)
-	result.Result = state(and(ingress, egress))
+	result.Result = state(tristate.And(ingress, egress))
 	if customPolicies {
 		result.Result = "unknown"
 		result.Unchecked = append(result.Unchecked, "CNI-specific policy resources are present; their combined precedence and behavior are not evaluated")
 	}
 	return result, nil
 }
-func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, ingress bool, namespaces map[string]map[string]string, protocol string, port int) truth {
+func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, ingress bool, namespaces map[string]map[string]string, protocol string, port int) tristate.Value {
 	isolated := false
-	allow := no
+	allow := tristate.No
 	for _, p := range policies {
 		if p.Namespace != selected.Namespace {
 			continue
@@ -187,7 +161,7 @@ func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, in
 		} else {
 			for _, t := range p.Spec.PolicyTypes {
 				if t != netv1.PolicyTypeIngress && t != netv1.PolicyTypeEgress {
-					return unknown
+					return tristate.Unknown
 				}
 				if (ingress && t == netv1.PolicyTypeIngress) || (!ingress && t == netv1.PolicyTypeEgress) {
 					applies = true
@@ -198,33 +172,33 @@ func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, in
 			continue
 		}
 		matches := matchSelector(&p.Spec.PodSelector, selected.Labels)
-		if matches == unknown {
-			return unknown
+		if matches == tristate.Unknown {
+			return tristate.Unknown
 		}
-		if matches == no {
+		if matches == tristate.No {
 			continue
 		}
 		isolated = true
 		if ingress {
 			for _, r := range p.Spec.Ingress {
-				allow = or(allow, and(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.From, p.Namespace, peer, namespaces)))
+				allow = tristate.Or(allow, tristate.And(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.From, p.Namespace, peer, namespaces)))
 			}
 		} else {
 			for _, r := range p.Spec.Egress {
-				allow = or(allow, and(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.To, p.Namespace, peer, namespaces)))
+				allow = tristate.Or(allow, tristate.And(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.To, p.Namespace, peer, namespaces)))
 			}
 		}
 	}
 	if !isolated {
-		return yes
+		return tristate.Yes
 	}
 	return allow
 }
-func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string, port int) truth {
+func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string, port int) tristate.Value {
 	if len(ports) == 0 {
-		return yes
+		return tristate.Yes
 	}
-	result := no
+	result := tristate.No
 	for _, p := range ports {
 		proto := core.ProtocolTCP
 		if p.Protocol != nil {
@@ -235,15 +209,15 @@ func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string,
 		}
 		if p.Port == nil {
 			if p.EndPort != nil {
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 			} else {
-				return yes
+				return tristate.Yes
 			}
 			continue
 		}
 		if p.Port.Type == intstr.String {
 			if p.EndPort != nil {
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
 			for _, c := range dest.Spec.Containers {
@@ -253,7 +227,7 @@ func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string,
 						cpProto = core.ProtocolTCP
 					}
 					if cp.Name == p.Port.StrVal && string(cpProto) == protocol && int(cp.ContainerPort) == port {
-						return yes
+						return tristate.Yes
 					}
 				}
 			}
@@ -264,62 +238,62 @@ func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string,
 				end = int(*p.EndPort)
 			}
 			if start < 1 || end > 65535 || end < start {
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
 			if port >= start && port <= end {
-				return yes
+				return tristate.Yes
 			}
 		}
 	}
 	return result
 }
-func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namespaces map[string]map[string]string) truth {
+func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namespaces map[string]map[string]string) tristate.Value {
 	if len(peers) == 0 {
-		return yes
+		return tristate.Yes
 	}
-	result := no
+	result := tristate.No
 	for _, p := range peers {
-		m := yes
+		m := tristate.Yes
 		if p.IPBlock != nil {
 			if p.PodSelector != nil || p.NamespaceSelector != nil {
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
 			prefix, e := netip.ParsePrefix(p.IPBlock.CIDR)
 			ip, ie := netip.ParseAddr(pod.Status.PodIP)
 			if e != nil || ie != nil {
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
 			if !prefix.Contains(ip) {
-				m = no
+				m = tristate.No
 			}
 			for _, ex := range p.IPBlock.Except {
 				x, e := netip.ParsePrefix(ex)
 				if e != nil {
-					m = and(m, unknown)
+					m = tristate.And(m, tristate.Unknown)
 				} else if x.Contains(ip) {
-					m = no
+					m = tristate.No
 				}
 			}
 		} else {
 			if p.NamespaceSelector != nil {
 				if len(p.NamespaceSelector.MatchLabels) == 0 && len(p.NamespaceSelector.MatchExpressions) == 0 {
-					m = yes
+					m = tristate.Yes
 				} else if ls, ok := namespaces[pod.Namespace]; ok {
 					m = matchSelector(p.NamespaceSelector, ls)
 				} else {
-					m = unknown
+					m = tristate.Unknown
 				}
 			} else if p.PodSelector != nil && pod.Namespace != ns {
-				m = no
+				m = tristate.No
 			}
 			if p.PodSelector != nil {
-				m = and(m, matchSelector(p.PodSelector, pod.Labels))
+				m = tristate.And(m, matchSelector(p.PodSelector, pod.Labels))
 			}
 		}
-		result = or(result, m)
+		result = tristate.Or(result, m)
 	}
 	return result
 }

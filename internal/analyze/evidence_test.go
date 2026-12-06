@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,7 +148,7 @@ spec:
   selector: {role: server}
   ports: [{port: 80, targetPort: web}]
 `
-	result, e := NetworkServicePath(context.Background(), decode(t, pathPods+service), "app/client", "app/api", "TCP", 80)
+	result, e := network.NetworkServicePath(context.Background(), decode(t, pathPods+service), "app/client", "app/api", "TCP", 80)
 	if e != nil || len(result.Paths) != 1 || result.Paths[0].Port != 8080 || result.Paths[0].Destination != "app/server" {
 		t.Fatal(result, e)
 	}
@@ -213,8 +214,8 @@ func TestGeneratedTerraformSyntax(t *testing.T) {
 	}
 }
 func TestExactPortFlowEvidence(t *testing.T) {
-	p := PathReview{Source: "a/client", Destination: "a/api", Protocol: "TCP", Port: 443}
-	AttachFlowEvidence(&p, []Flow{{Source: "a/client", Destination: "a/api", Protocol: "TCP", DestinationPort: 80}, {Source: "a/client", Destination: "a/api", Protocol: "TCP", DestinationPort: 443, Verdict: "FORWARDED"}})
+	p := network.PathReview{Source: "a/client", Destination: "a/api", Protocol: "TCP", Port: 443}
+	network.AttachFlowEvidence(&p, []network.Flow{{Source: "a/client", Destination: "a/api", Protocol: "TCP", DestinationPort: 80}, {Source: "a/client", Destination: "a/api", Protocol: "TCP", DestinationPort: 443, Verdict: "FORWARDED"}})
 	if len(p.Flows) != 1 || p.Flows[0].DestinationPort != 443 {
 		t.Fatal(p)
 	}

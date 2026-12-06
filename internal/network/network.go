@@ -1,4 +1,4 @@
-package analyze
+package network
 
 import (
 	"bufio"

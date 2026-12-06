@@ -8,6 +8,7 @@ import (
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/scan"
+	"github.com/uknowpro/kubewiser/internal/tristate"
 	core "k8s.io/api/core/v1"
 	policy "k8s.io/api/policy/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,36 +31,36 @@ func resourceNamespace(r manifest.Resource, fallback string) string {
 
 // Only supported hard node constraints are evaluated. A match is a candidate,
 // never a scheduler feasibility verdict (capacity, volumes and pod affinity remain).
-func nodeCandidate(spec core.PodSpec, n core.Node) truth {
+func nodeCandidate(spec core.PodSpec, n core.Node) tristate.Value {
 	if n.Spec.Unschedulable {
-		return no
+		return tristate.No
 	}
 	if spec.NodeName != "" && spec.NodeName != n.Name {
-		return no
+		return tristate.No
 	}
 	if !labels.SelectorFromSet(spec.NodeSelector).Matches(labels.Set(n.Labels)) {
-		return no
+		return tristate.No
 	}
 	if spec.Affinity != nil && spec.Affinity.NodeAffinity != nil && spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
-		result := no
+		result := tristate.No
 		for _, term := range spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
-			t := yes
+			t := tristate.Yes
 			if len(term.MatchExpressions)+len(term.MatchFields) == 0 {
-				t = no
+				t = tristate.No
 			}
 			for _, r := range term.MatchExpressions {
-				t = and(t, nodeRequirement(r, n.Labels))
+				t = tristate.And(t, nodeRequirement(r, n.Labels))
 			}
 			for _, r := range term.MatchFields {
 				if r.Key != "metadata.name" || (r.Operator != core.NodeSelectorOpIn && r.Operator != core.NodeSelectorOpNotIn) || len(r.Values) != 1 {
-					t = and(t, unknown)
+					t = tristate.And(t, tristate.Unknown)
 				} else {
-					t = and(t, nodeRequirement(r, map[string]string{"metadata.name": n.Name}))
+					t = tristate.And(t, nodeRequirement(r, map[string]string{"metadata.name": n.Name}))
 				}
 			}
-			result = or(result, t)
+			result = tristate.Or(result, t)
 		}
-		if result != yes {
+		if result != tristate.Yes {
 			return result
 		}
 	}
@@ -67,44 +68,44 @@ func nodeCandidate(spec core.PodSpec, n core.Node) truth {
 		if taint.Effect != core.TaintEffectNoSchedule && taint.Effect != core.TaintEffectNoExecute {
 			continue
 		}
-		result := no
+		result := tristate.No
 		for _, tol := range spec.Tolerations {
 			if (tol.Effect != "" && tol.Effect != taint.Effect) || (tol.Key != "" && tol.Key != taint.Key) {
 				continue
 			}
 			switch tol.Operator {
 			case core.TolerationOpExists:
-				result = yes
+				result = tristate.Yes
 			case "", core.TolerationOpEqual:
 				if tol.Key == "" {
-					result = or(result, unknown)
+					result = tristate.Or(result, tristate.Unknown)
 				} else if tol.Value == taint.Value {
-					result = yes
+					result = tristate.Yes
 				}
 			default:
-				result = or(result, unknown)
+				result = tristate.Or(result, tristate.Unknown)
 			}
 		}
-		if result != yes {
+		if result != tristate.Yes {
 			return result
 		}
 	}
-	return yes
+	return tristate.Yes
 }
-func nodeRequirement(r core.NodeSelectorRequirement, values map[string]string) truth {
+func nodeRequirement(r core.NodeSelectorRequirement, values map[string]string) tristate.Value {
 	ops := map[core.NodeSelectorOperator]selection.Operator{core.NodeSelectorOpIn: selection.In, core.NodeSelectorOpNotIn: selection.NotIn, core.NodeSelectorOpExists: selection.Exists, core.NodeSelectorOpDoesNotExist: selection.DoesNotExist, core.NodeSelectorOpGt: selection.GreaterThan, core.NodeSelectorOpLt: selection.LessThan}
 	op, ok := ops[r.Operator]
 	if !ok {
-		return unknown
+		return tristate.Unknown
 	}
 	req, e := labels.NewRequirement(r.Key, op, r.Values)
 	if e != nil {
-		return unknown
+		return tristate.Unknown
 	}
 	if req.Matches(labels.Set(values)) {
-		return yes
+		return tristate.Yes
 	}
-	return no
+	return tristate.No
 }
 func poolForNode(n core.Node, pools []CgroupPool) (string, bool) {
 	matches := []string{}
@@ -181,15 +182,15 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 			match := nodeCandidate(pod, n)
 			if observed {
 				if pod.NodeName == n.Name {
-					match = yes
+					match = tristate.Yes
 				} else {
-					match = no
+					match = tristate.No
 				}
 			}
-			if match == unknown {
+			if match == tristate.Unknown {
 				uncertain = true
 			}
-			if match != yes {
+			if match != tristate.Yes {
 				continue
 			}
 			pool, _ := poolForNode(n, pools)
@@ -322,7 +323,7 @@ func drainMatrix(set manifest.Set, namespace string) []MatrixRow {
 					}
 					copy := pod.Spec
 					copy.NodeName = ""
-					if nodeCandidate(copy, n) == yes {
+					if nodeCandidate(copy, n) == tristate.Yes {
 						candidates++
 					}
 				}

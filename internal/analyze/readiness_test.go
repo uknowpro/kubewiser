@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/tristate"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -88,28 +89,28 @@ func TestReadinessPoolAndDrain(t *testing.T) {
 func TestNodeHardConstraints(t *testing.T) {
 	node := core.Node{ObjectMeta: meta.ObjectMeta{Name: "n", Labels: map[string]string{"disk": "ssd", "generation": "3"}}}
 	spec := core.PodSpec{NodeSelector: map[string]string{"disk": "ssd"}}
-	if nodeCandidate(spec, node) != yes {
+	if nodeCandidate(spec, node) != tristate.Yes {
 		t.Fatal("selector")
 	}
 	spec.NodeSelector["disk"] = "hdd"
-	if nodeCandidate(spec, node) != no {
+	if nodeCandidate(spec, node) != tristate.No {
 		t.Fatal("selector mismatch")
 	}
 	spec.NodeSelector = nil
 	spec.Affinity = &core.Affinity{NodeAffinity: &core.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &core.NodeSelector{NodeSelectorTerms: []core.NodeSelectorTerm{{MatchExpressions: []core.NodeSelectorRequirement{{Key: "disk", Operator: core.NodeSelectorOpIn, Values: []string{"hdd"}}}}, {MatchExpressions: []core.NodeSelectorRequirement{{Key: "generation", Operator: core.NodeSelectorOpGt, Values: []string{"2"}}}}}}}}
-	if nodeCandidate(spec, node) != yes {
+	if nodeCandidate(spec, node) != tristate.Yes {
 		t.Fatal("OR required terms")
 	}
 	node.Spec.Taints = []core.Taint{{Key: "dedicated", Value: "x", Effect: core.TaintEffectNoSchedule}}
-	if nodeCandidate(spec, node) != no {
+	if nodeCandidate(spec, node) != tristate.No {
 		t.Fatal("taint ignored")
 	}
 	spec.Tolerations = []core.Toleration{{Key: "dedicated", Value: "x"}}
-	if nodeCandidate(spec, node) != yes {
+	if nodeCandidate(spec, node) != tristate.Yes {
 		t.Fatal("default Equal")
 	}
 	node.Spec.Unschedulable = true
-	if nodeCandidate(spec, node) != no {
+	if nodeCandidate(spec, node) != tristate.No {
 		t.Fatal("cordon ignored")
 	}
 }
