@@ -1,0 +1,9 @@
+{
+  "required": [
+    {
+      "workload": {"kind": "Pod", "namespace": "demo", "name": "demo-app"},
+      "destination": {"kind": "service", "namespace": "demo", "name": "internal-api", "port": 80, "protocol": "TCP"}
+    }
+  ],
+  "fail_on": ["target_policy_block", "partial_backend_block", "target_evidence_missing", "cannot_compare"]
+}

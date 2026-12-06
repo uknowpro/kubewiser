@@ -34,6 +34,11 @@ func TestNetworkMigrationDemo(t *testing.T) {
 		}
 	}
 	out.Reset()
+	if code := Run(append(args, "--gate", filepath.Join(dir, "ci-gate.json"), "--redact-external-addresses"), &out, &errOut); code != 1 ||
+		!strings.Contains(out.String(), `"status": "failed"`) || strings.Contains(out.String(), "external.example") {
+		t.Fatalf("gate: %d %s %s", code, out.String(), errOut.String())
+	}
+	out.Reset()
 	if code := Run([]string{"plan", "upgrade", "--source", filepath.Join(dir, "before.yaml"), "--after", filepath.Join(dir, "after.yaml"),
 		"--namespace", "demo", "--from", "1.30", "--to", "1.33", "--network-review", "--network-policy-inventory"}, &out, &errOut); code > 1 ||
 		!strings.Contains(out.String(), "network_comparison") || !strings.Contains(out.String(), "new_policy_block") {

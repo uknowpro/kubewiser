@@ -47,6 +47,7 @@ type ComparedPath struct {
 }
 
 type Comparison struct {
+	Gate                  *GateReport    `json:"gate,omitempty"`
 	Version               string         `json:"schema_version"`
 	Before                InputScope     `json:"before_scope"`
 	After                 InputScope     `json:"after_scope"`

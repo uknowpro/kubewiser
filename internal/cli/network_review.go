@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/analyze"
 	"github.com/uknowpro/kubewiser/internal/network"
@@ -34,10 +35,14 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	lang := fs.String("lang", "en", "en or ko")
 	var current, target *workloadreview.Input
 	var mapping *string
+	var gateFile *string
+	var hideAddresses *bool
 	if comparison {
 		current = networkInputFlags(fs, "before-")
 		target = networkInputFlags(fs, "after-")
 		mapping = fs.String("mapping", "", "workload/endpoint mapping and required paths JSON")
+		gateFile = fs.String("gate", "", "local required paths and CI gate policy JSON")
+		hideAddresses = fs.Bool("redact-external-addresses", false, "replace external hostnames and IP addresses in the report")
 	} else {
 		current = networkInputFlags(fs, "")
 	}
@@ -73,19 +78,43 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		return fail(err)
 	}
 	var options network.CompareOptions
+	var gate *network.GatePolicy
 	if *mapping != "" {
 		if err := workloadreview.ReadJSON(*mapping, "network mapping", &options); err != nil {
 			return fail(err)
 		}
 	}
+	if *gateFile != "" {
+		gate = &network.GatePolicy{}
+		if err := workloadreview.ReadJSON(*gateFile, "network gate", gate); err != nil {
+			return fail(err)
+		}
+		if err := gate.Validate(); err != nil {
+			return fail(err)
+		}
+		options.Required = append(options.Required, gate.Required...)
+	}
 	report, err := network.CompareEnvironments(ctx, before, after, options)
 	if err != nil {
 		return fail(err)
 	}
+	code := 0
+	if gate != nil {
+		network.ApplyGate(&report, *gate, time.Now())
+		if report.Gate.Blocking > 0 {
+			code = 1
+		}
+	}
+	if *hideAddresses {
+		network.RedactExternalAddresses(&report)
+	}
 	if *format == "json" {
-		return emit(out, errOut, report, *format, 0, *lang)
+		return emit(out, errOut, report, *format, code, *lang)
 	}
 	var unchecked []string
+	if report.Gate != nil {
+		unchecked = append(unchecked, fmt.Sprintf("%s: %s · %d/%d", tr(*lang, "CI gate", "CI 판정"), report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
+	}
 	for _, side := range []struct {
 		name  string
 		items []string
@@ -94,7 +123,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 			unchecked = append(unchecked, side.name+" · "+item)
 		}
 	}
-	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked), *format, 0, *lang)
+	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked), *format, code, *lang)
 }
 
 func networkReviewView(rows []analyze.MatrixRow, unchecked []string) map[string]any {
