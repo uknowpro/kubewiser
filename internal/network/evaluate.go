@@ -244,35 +244,39 @@ func (i evaluationInventory) targets(e Endpoint, work *int) ([]evaluationPod, *c
 		}
 		return nil, nil, "destination_pod_unavailable"
 	case ServiceEndpoint:
-		s, ok := i.pods.services[namespaceName(e.Namespace, e.Name)]
-		if !ok {
-			return nil, nil, "destination_service_unavailable"
-		}
-		if len(s.Spec.Selector) == 0 || s.Spec.Type == core.ServiceTypeExternalName {
-			return nil, nil, "service_has_no_local_selector"
-		}
-		*work += len(i.pods.pods) + len(i.declarations)
-		if *work > maxEnvironmentEntries {
-			return nil, nil, "backend_selection_limit"
-		}
-		var targets []evaluationPod
-		for name, pod := range i.pods.pods {
-			if serviceSelects(s, pod) {
-				targets = append(targets, evaluationPod{ref: name, pod: pod})
-			}
-		}
-		for _, pod := range i.declarations {
-			if serviceSelects(s, pod.pod) {
-				targets = append(targets, pod)
-			}
-		}
-		if len(targets) == 0 {
-			return nil, nil, "service_backends_unavailable"
-		}
-		return targets, &s, ""
+		return i.serviceTargets(namespaceName(e.Namespace, e.Name), work)
 	default:
 		return nil, nil, "external_path_requires_dns_routing_firewall_and_target_evidence"
 	}
+}
+
+func (i evaluationInventory) serviceTargets(key string, work *int) ([]evaluationPod, *core.Service, string) {
+	s, ok := i.pods.services[key]
+	if !ok {
+		return nil, nil, "destination_service_unavailable"
+	}
+	if len(s.Spec.Selector) == 0 || s.Spec.Type == core.ServiceTypeExternalName {
+		return nil, nil, "service_has_no_local_selector"
+	}
+	*work += len(i.pods.pods) + len(i.declarations)
+	if *work > maxEnvironmentEntries {
+		return nil, nil, "backend_selection_limit"
+	}
+	var targets []evaluationPod
+	for name, pod := range i.pods.pods {
+		if serviceSelects(s, pod) {
+			targets = append(targets, evaluationPod{ref: name, pod: pod})
+		}
+	}
+	for _, pod := range i.declarations {
+		if serviceSelects(s, pod.pod) {
+			targets = append(targets, pod)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil, "service_backends_unavailable"
+	}
+	return targets, &s, ""
 }
 
 func policyReferences(ingress, egress []netv1.NetworkPolicy, dest, src core.Pod) []string {

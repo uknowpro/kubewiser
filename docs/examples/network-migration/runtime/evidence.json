@@ -1,0 +1,33 @@
+{
+  "target_platform": {"os": "linux", "architecture": "arm64"},
+  "image_indexes": [
+    {
+      "image": "example.invalid/demo-app:1",
+      "index": {
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [
+          {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 128,
+            "platform": {"os": "linux", "architecture": "arm64"}
+          }
+        ]
+      }
+    }
+  ],
+  "dockerfiles": [
+    {
+      "image": "example.invalid/demo-app:1",
+      "dockerfile": "docs/examples/network-migration/runtime/Dockerfile",
+      "build_target": "runtime"
+    }
+  ],
+  "current_cgroups": [{"node": "demo-node", "mode": "v1"}],
+  "target_cgroups": [{"node": "demo-node", "mode": "v2"}],
+  "rehearsals": [
+    {"environment": "current", "image": "example.invalid/demo-app:1", "runtime": "containerd", "result": "passed"},
+    {"environment": "target", "image": "example.invalid/demo-app:1", "runtime": "cri-o", "result": "inconclusive"}
+  ]
+}

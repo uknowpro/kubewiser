@@ -21,20 +21,35 @@ type TerraformServiceMapping struct {
 type ImpactEvidence struct {
 	TerraformPlan string                    `json:"terraform_plan,omitempty"`
 	Services      []TerraformServiceMapping `json:"services,omitempty"`
+	NodePools     []string                  `json:"changed_node_pools,omitempty"`
 }
 
 type ImpactReview struct {
-	Matrix    []MatrixRow `json:"matrix"`
-	Unchecked []string    `json:"unchecked"`
+	Matrix           []MatrixRow             `json:"matrix"`
+	NodePools        []NodePoolImpact        `json:"node_pools,omitempty"`
+	ServiceSelectors []ServiceSelectorImpact `json:"service_selectors,omitempty"`
+	Unchecked        []string                `json:"unchecked"`
 }
 
-func ReviewImpact(ctx context.Context, before, after manifest.Set, ns string, report network.Comparison, evidence ImpactEvidence) (ImpactReview, error) {
+type ServiceSelectorImpact struct {
+	Service          string                        `json:"service"`
+	Clients          []string                      `json:"client_workloads"`
+	Before           network.ServiceSelectorResult `json:"before"`
+	After            network.ServiceSelectorResult `json:"after"`
+	Added            []string                      `json:"added_matches,omitempty"`
+	Removed          []string                      `json:"removed_matches,omitempty"`
+	ComparisonStatus string                        `json:"comparison_status"`
+}
+
+func ReviewImpact(ctx context.Context, before, after manifest.Set, ns string, report network.Comparison, evidence ImpactEvidence, pools NodePoolImpactContext) (ImpactReview, error) {
 	result := ImpactReview{Matrix: []MatrixRow{}, Unchecked: []string{
 		"Impact rows identify supplied declaration changes and related dependencies. Verify actual traffic and side effects in the target environment.",
 		"Terraform review uses a saved plan and an explicit Service mapping. It displays action names only.",
 	}}
 	paths := map[string]map[string]bool{}
 	incomplete := map[string]bool{}
+	serviceRows := map[string]int{}
+	var changedServices []string
 	for _, row := range report.Rows {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -100,7 +115,16 @@ func ReviewImpact(ctx context.Context, before, after manifest.Set, ns string, re
 			if incomplete[key] {
 				detail += " · dependency policy evidence incomplete"
 			}
+			if resource.kind == "Service" {
+				serviceRows[id] = len(result.Matrix)
+				changedServices = append(changedServices, id)
+			}
 			appendImpact(&result, key, detail, paths[key])
+		}
+	}
+	if len(changedServices) > 0 {
+		if err := addServiceSelectorImpact(ctx, &result, before, after, ns, changedServices, serviceRows, paths); err != nil {
+			return result, err
 		}
 	}
 	if evidence.TerraformPlan != "" {
@@ -111,7 +135,55 @@ func ReviewImpact(ctx context.Context, before, after manifest.Set, ns string, re
 	} else if len(evidence.Services) > 0 {
 		return result, fmt.Errorf("Terraform Service mappings require a saved plan")
 	}
-	return result, nil
+	err := addNodePoolImpact(ctx, &result, before, after, ns, evidence.NodePools, pools)
+	return result, err
+}
+
+func addServiceSelectorImpact(ctx context.Context, result *ImpactReview, before, after manifest.Set, ns string, services []string, rows map[string]int, paths map[string]map[string]bool) error {
+	current, err := network.ReviewServiceSelectors(ctx, before, ns, services)
+	if err != nil {
+		return err
+	}
+	target, err := network.ReviewServiceSelectors(ctx, after, ns, services)
+	if err != nil {
+		return err
+	}
+	for _, service := range services {
+		impact := ServiceSelectorImpact{Service: service, Before: current[service], After: target[service],
+			Clients: []string{}, ComparisonStatus: "supplied_matches_compared"}
+		for workload := range paths["service/"+service] {
+			impact.Clients = append(impact.Clients, workload)
+		}
+		slices.Sort(impact.Clients)
+		comparable := func(side network.ServiceSelectorResult) bool {
+			return side.Issue == "" || side.Issue == "service_backends_unavailable"
+		}
+		row := &result.Matrix[rows[service]]
+		if comparable(impact.Before) && comparable(impact.After) {
+			impact.Added = selectorDifferences(impact.After, impact.Before)
+			impact.Removed = selectorDifferences(impact.Before, impact.After)
+			row.Evidence += fmt.Sprintf(" · supplied backend matches %d → %d (%d added, %d removed)", len(impact.Before.Candidates), len(impact.After.Candidates), len(impact.Added), len(impact.Removed))
+		} else {
+			impact.ComparisonStatus = "selector_evidence_incomplete"
+			row.Evidence += " · backend selector comparison incomplete"
+		}
+		result.ServiceSelectors = append(result.ServiceSelectors, impact)
+	}
+	return nil
+}
+
+func selectorDifferences(side, other network.ServiceSelectorResult) []string {
+	known := make(map[string]bool, len(other.Candidates))
+	for _, entry := range other.Candidates {
+		known[entry.Reference] = true
+	}
+	var differences []string
+	for _, entry := range side.Candidates {
+		if !known[entry.Reference] {
+			differences = append(differences, entry.Reference)
+		}
+	}
+	return differences
 }
 
 func trackImpact(paths map[string]map[string]bool, key, id string) {

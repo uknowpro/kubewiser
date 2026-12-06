@@ -14,6 +14,10 @@ import (
 // AttachDockerfile reviews declarations only. It never builds, resolves images,
 // expands build arguments, follows COPY paths, or associates a stage with a Pod.
 func AttachDockerfile(p *Plan, path string) error {
+	return attachDockerfile(p, path, "")
+}
+
+func attachDockerfile(p *Plan, path, buildTarget string) error {
 	b, err := manifest.ReadBounded(path, 1<<20)
 	if err != nil {
 		return err
@@ -23,11 +27,14 @@ func AttachDockerfile(p *Plan, path string) error {
 	}
 	sum := sha256.Sum256(b)
 	provenance := fmt.Sprintf("Local Dockerfile sha256:%x; stage declaration only, not deployed-image evidence", sum)
+	firstRow, firstAction := len(p.ApplicationSources), len(p.Actions)
+	var findingStages []int
 	add := func(line, stage int, id, current, target, status, evidence string) {
 		resource := fmt.Sprintf("%s#stage %d, line %d", path, stage, line)
 		action := "Verify the built image digest and actual runtime; test memory limits/OOM and CPU throttling on cgroup v2"
 		p.ApplicationSources = append(p.ApplicationSources, MatrixRow{Topic: "dockerfile", Resource: resource, Current: current, Target: target, Status: status, Evidence: provenance + "; " + evidence, Action: action})
 		p.Actions = append(p.Actions, Action{ID: id, Resource: resource, Requirement: "conditional", Current: current, Recommended: target, Message: evidence, Verification: action, Source: cgroupSource})
+		findingStages = append(findingStages, stage)
 	}
 	text := strings.TrimPrefix(string(b), "\ufeff")
 	// These constructs need a full build frontend. Do not interpret heredoc body
@@ -51,6 +58,7 @@ func AttachDockerfile(p *Plan, path string) error {
 		}
 	}
 	stage, count, start := 0, 0, 0
+	aliasStages := map[string][]int{}
 	pending := ""
 	for i, line := range strings.Split(text, "\n") {
 		s := strings.TrimSpace(line)
@@ -76,9 +84,13 @@ func AttachDockerfile(p *Plan, path string) error {
 		if op == "FROM" {
 			stage++
 			image := ""
-			for _, f := range fields[1:] {
+			for j, f := range fields[1:] {
 				if !strings.HasPrefix(f, "--") {
 					image = f
+					if j+4 == len(fields) && strings.EqualFold(fields[j+2], "as") {
+						name := strings.ToLower(fields[j+3])
+						aliasStages[name] = append(aliasStages[name], stage)
+					}
 					break
 				}
 			}
@@ -109,7 +121,30 @@ func AttachDockerfile(p *Plan, path string) error {
 	if stage == 0 {
 		return fmt.Errorf("Dockerfile requires a FROM instruction")
 	}
-	p.Unchecked = append(p.Unchecked, "Dockerfile review inspects all declared stages, including unused build stages. Build target, ARG expansion, inherited configuration, COPY contents, installed packages, registry image contents and deployment digest linkage are unverified. No build, pull, script, network or cluster operation is executed. Dockerfile findings are not part of --after resolution tracking.")
+	outputStage, outputLabel := stage, "default output-stage declaration (last FROM)"
+	if buildTarget != "" {
+		matches := aliasStages[strings.ToLower(buildTarget)]
+		if len(matches) != 1 {
+			return fmt.Errorf("declared Dockerfile build target must match exactly one named stage")
+		}
+		outputStage, outputLabel = matches[0], "user-selected output-stage declaration"
+	}
+	for i, findingStage := range findingStages {
+		var scope string
+		switch {
+		case findingStage == 0:
+			scope = "global build declaration before FROM"
+		case findingStage == outputStage:
+			scope = outputLabel
+		case findingStage < outputStage:
+			scope = "preceding build-stage declaration; inheritance and reachability unverified"
+		default:
+			scope = "declaration after the selected output stage"
+		}
+		p.ApplicationSources[firstRow+i].Evidence += "; " + scope
+		p.Actions[firstAction+i].Message += "; " + scope
+	}
+	p.Unchecked = append(p.Unchecked, "Dockerfile review inspects all declared stages, including possibly unused stages. Output stage labels reflect the default last FROM or the supplied build target. Actual build invocation, ARG expansion, inherited configuration, COPY contents, installed packages, registry image contents and deployment digest linkage are unverified. No build, pull, script, network or cluster operation is executed. Dockerfile findings are not part of --after resolution tracking.")
 	return nil
 }
 

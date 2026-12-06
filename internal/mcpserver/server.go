@@ -21,6 +21,7 @@ type Config struct {
 	Cluster                                                   *cluster.Options
 	ReviewTarget, ReviewTargetFlows                           string
 	ReviewPolicyInventory                                     bool
+	DependencyReview                                          *workloadreview.Input
 }
 type Args struct {
 	Target    string `json:"target_version" jsonschema:"Kubernetes target minor version from 1.16 through 1.37"`
@@ -142,6 +143,22 @@ func NewConfigured(c Config) *mcp.Server {
 		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
 		return nil, r, e
 	})
+	if c.DependencyReview != nil {
+		current := *c.DependencyReview
+		if current.SourceCode != nil {
+			source := *current.SourceCode
+			current.SourceCode = &source
+		}
+		mcp.AddTool(s, tool("scan_dependencies", "Discover dependencies from inputs fixed at server startup.", false),
+			func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.EvaluatedEnvironment, error) {
+				input, err := workloadreview.Load(ctx, "current", current)
+				if err != nil {
+					return nil, network.EvaluatedEnvironment{}, err
+				}
+				report, err := network.Inspect(ctx, input)
+				return nil, report, err
+			})
+	}
 	if c.ReviewTarget != "" {
 		mcp.AddTool(s, tool("compare_network", "Compare operator-selected local current/target inputs and saved observations. No network calls.", false),
 			func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.Comparison, error) {

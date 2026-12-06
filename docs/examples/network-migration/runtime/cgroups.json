@@ -1,0 +1,8 @@
+[
+  {
+    "name": "demo",
+    "node_selector": {"agentpool": "demo"},
+    "current": {"mode": "v1", "evidence": "synthetic current node record", "kernel": "5.15.0", "runtime": "containerd", "runtime_version": "2.0.0"},
+    "target": {"mode": "v2", "evidence": "synthetic target node record", "kernel": "6.12.0", "runtime": "cri-o", "runtime_version": "1.33.0"}
+  }
+]

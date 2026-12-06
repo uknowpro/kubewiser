@@ -142,8 +142,23 @@ func poolForNode(n core.Node, pools []CgroupPool) (string, bool) {
 	}
 	return "unidentified pool", false
 }
+
+type workloadPoolPlacement struct {
+	Pool string
+	MatrixRow
+}
+
 func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, actions []Action) []MatrixRow {
-	rows := []MatrixRow{}
+	placements := workloadPoolPlacements(set, pools, report, actions)
+	rows := make([]MatrixRow, 0, len(placements))
+	for _, placement := range placements {
+		rows = append(rows, placement.MatrixRow)
+	}
+	return rows
+}
+
+func workloadPoolPlacements(set manifest.Set, pools []CgroupPool, report *CgroupReport, actions []Action) []workloadPoolPlacement {
+	rows := []workloadPoolPlacement{}
 	nodes := []core.Node{}
 	for _, r := range set.Resources {
 		if manifest.String(r.Object, "kind") == "Node" {
@@ -156,7 +171,7 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 	for i := 1; i < len(nodes); i++ {
 		if nodes[i-1].Name == nodes[i].Name {
-			return []MatrixRow{{Topic: "workload-pool", Status: "input_missing", Current: "Duplicate Node identities", Target: "Unknown", Evidence: "Node inventory is ambiguous", Action: "Supply one record per Node"}}
+			return []workloadPoolPlacement{{MatrixRow: MatrixRow{Topic: "workload-pool", Status: "input_missing", Current: "Duplicate Node identities", Target: "Unknown", Evidence: "Node inventory is ambiguous", Action: "Supply one record per Node"}}}
 		}
 	}
 	checks := 0
@@ -167,7 +182,7 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 		}
 		var pod core.PodSpec
 		if !typed(spec, &pod) {
-			rows = append(rows, MatrixRow{Topic: "workload-pool", Resource: r.ID(), Status: "input_missing", Current: "Invalid Pod specification", Target: "Unknown", Action: "Resolve schema errors"})
+			rows = append(rows, workloadPoolPlacement{MatrixRow: MatrixRow{Topic: "workload-pool", Resource: r.ID(), Status: "input_missing", Current: "Invalid Pod specification", Target: "Unknown", Action: "Resolve schema errors"}})
 			continue
 		}
 		groups := map[string][]string{}
@@ -176,7 +191,7 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 		for _, n := range nodes {
 			checks++
 			if checks > 100000 {
-				rows = append(rows, MatrixRow{Topic: "workload-pool", Status: "input_missing", Current: "Review truncated", Target: "Unknown", Evidence: "100000 workload/node comparisons reached", Action: "Split input scope; unreviewed workloads are not compatible by default"})
+				rows = append(rows, workloadPoolPlacement{MatrixRow: MatrixRow{Topic: "workload-pool", Status: "input_missing", Current: "Review truncated", Target: "Unknown", Evidence: "100000 workload/node comparisons reached", Action: "Split input scope; unreviewed workloads are not compatible by default"}})
 				return rows
 			}
 			match := nodeCandidate(pod, n)
@@ -207,7 +222,7 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 			if uncertain {
 				message = "Some hard constraints could not be evaluated"
 			}
-			rows = append(rows, MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: message, Target: "Unknown", Status: "input_missing", Action: "Supply Nodes; validate capacity, topology and storage separately"})
+			rows = append(rows, workloadPoolPlacement{MatrixRow: MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: message, Target: "Unknown", Status: "input_missing", Action: "Supply Nodes; validate capacity, topology and storage separately"}})
 			continue
 		}
 		keys := []string{}
@@ -241,7 +256,7 @@ func workloadMatrix(set manifest.Set, pools []CgroupPool, report *CgroupReport, 
 					}
 				}
 			}
-			rows = append(rows, MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: current, Target: target, Status: status, Evidence: "Supplied Nodes: " + strings.Join(groups[pool], ", "), Action: "Current inventory only; candidates are not target scheduling guarantees. Verify capacity, pod affinity, topology, volume constraints, finite tolerations and canary behavior"})
+			rows = append(rows, workloadPoolPlacement{Pool: pool, MatrixRow: MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: current, Target: target, Status: status, Evidence: "Supplied Nodes: " + strings.Join(groups[pool], ", "), Action: "Current inventory only; candidates are not target scheduling guarantees. Verify capacity, pod affinity, topology, volume constraints, finite tolerations and canary behavior"}})
 		}
 	}
 	return rows
@@ -267,11 +282,26 @@ func AttachReadiness(p *Plan, set manifest.Set, namespace string) {
 		p.Actions = append(p.Actions, Action{ID: "KW-DRAIN-REVIEW", Resource: r.Resource, Requirement: req, Current: r.Current, Recommended: r.Target, Message: r.Evidence, Verification: r.Action, Source: "https://kubernetes.io/docs/tasks/run-application/configure-pdb/"})
 	}
 }
+
+type workloadDrainFinding struct {
+	MatrixRow
+	SelectedWorkloads []string
+}
+
 func drainMatrix(set manifest.Set, namespace string) []MatrixRow {
-	rows := []MatrixRow{}
+	findings := workloadDrainFindings(set, namespace)
+	rows := make([]MatrixRow, 0, len(findings))
+	for _, finding := range findings {
+		rows = append(rows, finding.MatrixRow)
+	}
+	return rows
+}
+
+func workloadDrainFindings(set manifest.Set, namespace string) []workloadDrainFinding {
+	rows := []workloadDrainFinding{}
 	comparisons := 0
-	add := func(id, current, target, status, evidence string) {
-		rows = append(rows, MatrixRow{Topic: "drain", Resource: id, Current: current, Target: target, Status: status, Evidence: evidence, Action: "Offline risk review only. Recheck live PDB status, healthy replicas and remaining-node capacity before an explicitly authorized drain"})
+	add := func(id, current, target, status, evidence string, selected ...string) {
+		rows = append(rows, workloadDrainFinding{SelectedWorkloads: selected, MatrixRow: MatrixRow{Topic: "drain", Resource: id, Current: current, Target: target, Status: status, Evidence: evidence, Action: "Offline risk review only. Recheck live PDB status, healthy replicas and remaining-node capacity before an explicitly authorized drain"}})
 	}
 	for _, r := range set.Resources {
 		kind := manifest.String(r.Object, "kind")
@@ -456,7 +486,7 @@ func drainMatrix(set manifest.Set, namespace string) []MatrixRow {
 		} else {
 			evidence += "; current disruption allowance unavailable or stale-generation"
 		}
-		add(r.ID(), current, "Validate eviction budget and current health", status, evidence)
+		add(r.ID(), current, "Validate eviction budget and current health", status, evidence, matched...)
 	}
 	if len(rows) == 0 {
 		add("workloads", "No supported drain risk detected", "Verify full inventory", "input_missing", "No complete drain feasibility assessment is performed")

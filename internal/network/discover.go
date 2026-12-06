@@ -132,33 +132,58 @@ type configuredValue struct {
 }
 
 func discoverEnvironment(c map[string]any, resource manifest.Resource, base string, workload Workload, index discoveryIndex, gaps map[string]int, entries *int) (map[string]configuredValue, error) {
+	return discoverEnvironmentMatching(c, resource, base, workload, index, gaps, entries, nil)
+}
+
+func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, base string, workload Workload, index discoveryIndex, gaps map[string]int, entries *int, keys map[string]bool) (map[string]configuredValue, error) {
 	values := map[string]configuredValue{}
+	matchKey := func(name string) bool {
+		if keys != nil {
+			return keys[name] && !secretKey(name)
+		}
+		return endpointKey(name)
+	}
+	invalidateImport := func(prefix string) {
+		if keys != nil {
+			for name := range values {
+				if strings.HasPrefix(name, prefix) {
+					delete(values, name)
+				}
+			}
+		}
+	}
 	remaining := func() bool {
 		*entries = *entries + 1
 		return *entries <= maxEnvironmentEntries
 	}
 	for _, raw := range manifest.Slice(c["envFrom"]) {
 		item := manifest.Map(raw)
+		prefix := manifest.String(item, "prefix")
 		name := manifest.String(manifest.Map(item["configMapRef"]), "name")
 		if name == "" {
 			if item["secretRef"] != nil {
 				gaps["secret_reference"]++
 			}
+			invalidateImport(prefix)
 			continue
 		}
 		config, ok := index.configs[namespaceName(workload.Namespace, name)]
 		if !ok || config.ambiguous {
 			gaps["missing_or_ambiguous_config_map"]++
+			invalidateImport(prefix)
 			continue
 		}
-		prefix := manifest.String(item, "prefix")
 		for key, value := range manifest.Map(config.resource.Object["data"]) {
 			if !remaining() {
 				return nil, fmt.Errorf("environment entry limit exceeded")
 			}
 			name := prefix + key
-			if s, ok := value.(string); ok && endpointKey(name) && !secretKey(key) {
-				values[name] = configuredValue{s, configEvidence(config.resource, key, "env_from")}
+			if matchKey(name) {
+				if s, ok := value.(string); ok && !secretKey(key) {
+					values[name] = configuredValue{s, configEvidence(config.resource, key, "env_from")}
+				} else if keys != nil {
+					delete(values, name)
+				}
 			}
 		}
 	}
@@ -168,7 +193,7 @@ func discoverEnvironment(c map[string]any, resource manifest.Resource, base stri
 		}
 		item := manifest.Map(raw)
 		key := manifest.String(item, "name")
-		if !endpointKey(key) {
+		if !matchKey(key) {
 			continue
 		}
 		delete(values, key)

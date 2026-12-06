@@ -27,6 +27,12 @@ gate_exit=0
   --after-source "$demo/after.yaml" --before-policy-inventory --after-policy-inventory \
   --gate "$demo/ci-gate.json" > "$verify_dir/network-review.json" || gate_exit=$?
 if [ "$gate_exit" -ne 1 ]; then echo 'ERROR: network review gate exit code'; exit 1; fi
+(
+  cd "$root"
+  "$binary" plan upgrade --source "$demo/before.yaml" --after "$demo/after.yaml" \
+    --namespace demo --from 1.24 --to 1.33 --network-review --network-policy-inventory \
+    --cgroup-evidence "$demo/runtime/cgroups.json" --runtime-evidence "$demo/runtime/evidence.json"
+) > "$verify_dir/combined-review.json"
 VERIFY_DIR="$verify_dir" python3 - <<'PY'
 import json, os
 from pathlib import Path
@@ -47,6 +53,12 @@ assert json.loads((p/'helm.json').read_text())['report']['documents']==0
 network=json.loads((p/'network-review.json').read_text())
 assert network['counts']=={'new_policy_block':1,'needs_target_evidence':1,'policy_allow_unchanged':1}
 assert network['gate']['status']=='failed'
+combined=json.loads((p/'combined-review.json').read_text())
+assert combined['network_comparison']['counts']['new_policy_block']==1
+assert combined['cgroup']['pools'][0]['status']=='mode_change'
+assert any(row['topic']=='api' and row['status']=='action_required' for row in combined['matrix'])
+assert any(row['topic']=='image-platform' and 'supplied index advertises' in row['evidence'] for row in combined['matrix'])
+assert any(row['topic']=='dockerfile' and 'user-selected output-stage' in row['evidence'] for row in combined['matrix'])
 resources=[{'apiVersion':'v1','kind':'Service','metadata':{'name':f'service-{i}','namespace':'test'},'spec':{'ports':[{'port':80,'targetPort':8080}]}} for i in range(10000)]
 (p/'large.json').write_text(json.dumps({'apiVersion':'v1','kind':'List','items':resources}))
 PY

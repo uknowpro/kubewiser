@@ -17,12 +17,19 @@ import (
 )
 
 type HTTPHint struct {
-	File    string
-	Line    int
-	Address string
+	File        string
+	Line        int
+	Address     string
+	Environment string
 }
 
-func ScanGoHTTP(ctx context.Context, path string) ([]HTTPHint, int, error) {
+type GoHTTPOptions struct {
+	IncludeTests     bool
+	IncludeVendor    bool
+	IncludeGenerated bool
+}
+
+func ScanGoHTTP(ctx context.Context, path string, options GoHTTPOptions) ([]HTTPHint, int, error) {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 {
 		return nil, 0, fmt.Errorf("Go source requires a local regular file or directory")
@@ -38,12 +45,15 @@ func ScanGoHTTP(ctx context.Context, path string) ([]HTTPHint, int, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if name != path && (entry.Name() == "vendor" || entry.Name() == "testdata" || strings.HasPrefix(entry.Name(), ".")) {
+			base := strings.ToLower(entry.Name())
+			if name != path && (base == "vendor" && !options.IncludeVendor ||
+				base == "testdata" && !options.IncludeTests || strings.HasPrefix(base, ".")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(name, ".go") ||
+			strings.HasSuffix(name, "_test.go") && !options.IncludeTests {
 			return nil
 		}
 		files++
@@ -63,23 +73,12 @@ func ScanGoHTTP(ctx context.Context, path string) ([]HTTPHint, int, error) {
 			skipped++
 			return nil
 		}
-		if ast.IsGenerated(file) {
+		if ast.IsGenerated(file) && !options.IncludeGenerated {
 			return nil
 		}
-		aliases := map[string]bool{}
-		for _, imported := range file.Imports {
-			importPath, _ := strconv.Unquote(imported.Path.Value)
-			if importPath != "net/http" {
-				continue
-			}
-			alias := "http"
-			if imported.Name != nil {
-				alias = imported.Name.Name
-			}
-			if alias != "." && alias != "_" {
-				aliases[alias] = true
-			}
-		}
+		httpAliases := importAliases(file, "net/http", "http")
+		osAliases := importAliases(file, "os", "os")
+		changed := reassignedIdentifiers(file)
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -90,22 +89,23 @@ func ScanGoHTTP(ctx context.Context, path string) ([]HTTPHint, int, error) {
 				return true
 			}
 			pkg, ok := selector.X.(*ast.Ident)
-			if !ok || pkg.Obj != nil || !aliases[pkg.Name] {
+			if !ok || pkg.Obj != nil || !httpAliases[pkg.Name] {
 				return true
 			}
 			i, supported := httpURLIndex(selector.Sel.Name)
 			if !supported || i >= len(call.Args) {
 				return true
 			}
-			literal, ok := call.Args[i].(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING {
+			hint := HTTPHint{File: filepath.Base(name), Line: flags.Position(call.Args[i].Pos()).Line}
+			if value, ok := stringLiteral(call.Args[i]); ok {
+				hint.Address = value
+			} else if key, ok := environmentLookup(call.Args[i], osAliases, changed); ok {
+				hint.Environment = key
+			} else {
 				skipped++
 				return true
 			}
-			addr, err := strconv.Unquote(literal.Value)
-			if err == nil {
-				hints = append(hints, HTTPHint{File: filepath.Base(name), Line: flags.Position(literal.Pos()).Line, Address: addr})
-			}
+			hints = append(hints, hint)
 			return len(hints) <= 10000
 		})
 		if len(hints) > 10000 {
@@ -117,6 +117,96 @@ func ScanGoHTTP(ctx context.Context, path string) ([]HTTPHint, int, error) {
 		err = fmt.Errorf("no supported Go source files")
 	}
 	return hints, skipped, err
+}
+
+func importAliases(file *ast.File, path, defaultName string) map[string]bool {
+	aliases := map[string]bool{}
+	for _, imported := range file.Imports {
+		name, _ := strconv.Unquote(imported.Path.Value)
+		if name != path {
+			continue
+		}
+		alias := defaultName
+		if imported.Name != nil {
+			alias = imported.Name.Name
+		}
+		if alias != "." && alias != "_" {
+			aliases[alias] = true
+		}
+	}
+	return aliases
+}
+
+func stringLiteral(e ast.Expr) (string, bool) {
+	value, ok := ast.Unparen(e).(*ast.BasicLit)
+	if !ok || value.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(value.Value)
+	return s, err == nil
+}
+
+func reassignedIdentifiers(file *ast.File) map[*ast.Object]bool {
+	changed := map[*ast.Object]bool{}
+	mark := func(e ast.Expr, initializer ast.Node) {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if ok && id.Obj != nil && id.Obj.Decl != initializer {
+			changed[id.Obj] = true
+		}
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				mark(lhs, n)
+			}
+		case *ast.RangeStmt:
+			if n.Key != nil {
+				mark(n.Key, n)
+			}
+			if n.Value != nil {
+				mark(n.Value, n)
+			}
+		case *ast.IncDecStmt:
+			mark(n.X, n)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X, n)
+			}
+		}
+		return true
+	})
+	return changed
+}
+
+func environmentLookup(arg ast.Expr, aliases map[string]bool, changed map[*ast.Object]bool) (string, bool) {
+	e := ast.Unparen(arg)
+	if id, ok := e.(*ast.Ident); ok && id.Obj != nil && !changed[id.Obj] {
+		// Only local short declarations have a clear initialization order here.
+		if decl, ok := id.Obj.Decl.(*ast.AssignStmt); ok && decl.Tok == token.DEFINE &&
+			decl.End() < id.Pos() && len(decl.Lhs) == len(decl.Rhs) {
+			for i, lhs := range decl.Lhs {
+				if original, ok := lhs.(*ast.Ident); ok && original.Obj == id.Obj {
+					e = ast.Unparen(decl.Rhs[i])
+					break
+				}
+			}
+		}
+	}
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	fn, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || fn.Sel.Name != "Getenv" {
+		return "", false
+	}
+	pkg, ok := fn.X.(*ast.Ident)
+	if !ok || pkg.Obj != nil || !aliases[pkg.Name] {
+		return "", false
+	}
+	key, ok := stringLiteral(call.Args[0])
+	return key, ok && key != "" && len(key) <= 253
 }
 
 func httpURLIndex(name string) (int, bool) {

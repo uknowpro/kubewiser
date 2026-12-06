@@ -27,6 +27,27 @@ func networkInputFlags(fs *flag.FlagSet, prefix string) *workloadreview.Input {
 	return input
 }
 
+func goSourceFlags(fs *flag.FlagSet) *network.GoSourceInput {
+	input := &network.GoSourceInput{}
+	fs.StringVar(&input.Path, "go-source", "", "local file or directory of Go net/http call sites")
+	fs.StringVar(&input.WorkloadID, "go-workload", "", "group/kind/namespace/name for source binding")
+	fs.StringVar(&input.Container, "go-container", "", "container to bind Go environment lookups within the workload")
+	fs.BoolVar(&input.IncludeTests, "go-include-tests", false, "include Go test files and testdata directories")
+	fs.BoolVar(&input.IncludeVendor, "go-include-vendor", false, "include Go source under vendor directories")
+	fs.BoolVar(&input.IncludeGenerated, "go-include-generated", false, "include Go files marked as generated")
+	return input
+}
+
+func configuredGoSource(input *network.GoSourceInput) (*network.GoSourceInput, error) {
+	if input == nil || *input == (network.GoSourceInput{}) {
+		return nil, nil
+	}
+	if input.Path == "" || input.WorkloadID == "" {
+		return nil, fmt.Errorf("Go source discovery requires both --go-source and --go-workload")
+	}
+	return input, nil
+}
+
 func runNetworkReview(ctx context.Context, args []string, comparison bool, out, errOut io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(errOut, err); return 2 }
 	fs := flag.NewFlagSet("network review", flag.ContinueOnError)
@@ -37,7 +58,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	var mapping *string
 	var gateFile *string
 	var hideAddresses *bool
-	var goSource, goWorkload *string
+	var goSource *network.GoSourceInput
 	if comparison {
 		current = networkInputFlags(fs, "before-")
 		target = networkInputFlags(fs, "after-")
@@ -46,8 +67,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		hideAddresses = fs.Bool("redact-external-addresses", false, "replace external hostnames and IP addresses in the report")
 	} else {
 		current = networkInputFlags(fs, "")
-		goSource = fs.String("go-source", "", "local file or directory of Go net/http call sites")
-		goWorkload = fs.String("go-workload", "", "group/kind/namespace/name for source binding")
+		goSource = goSourceFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -56,17 +76,16 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		(*format != "json" && *format != "text" && *format != "markdown" && *format != "html") {
 		return fail(fmt.Errorf("use named inputs, --format json|text|markdown|html and --lang en|ko"))
 	}
+	var err error
+	current.SourceCode, err = configuredGoSource(goSource)
+	if err != nil {
+		return fail(err)
+	}
 	before, err := workloadreview.Load(ctx, "current", *current)
 	if err != nil {
 		return fail(err)
 	}
 	if !comparison {
-		if (*goSource == "") != (*goWorkload == "") {
-			return fail(fmt.Errorf("Go source discovery requires both --go-source and --go-workload"))
-		}
-		if *goSource != "" {
-			before.SourceCode = &network.GoSourceInput{Path: *goSource, WorkloadID: *goWorkload}
-		}
 		report, err := network.Inspect(ctx, before)
 		if err != nil {
 			return fail(err)

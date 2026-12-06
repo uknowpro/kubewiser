@@ -23,6 +23,7 @@ type Input struct {
 	Namespace       string
 	Flows           string
 	PolicyInventory bool
+	SourceCode      *network.GoSourceInput
 }
 
 func Load(ctx context.Context, id string, source Input) (network.EnvironmentInput, error) {
@@ -35,7 +36,7 @@ func Load(ctx context.Context, id string, source Input) (network.EnvironmentInpu
 	if count != 1 || (source.Values != "" && source.Chart == "") {
 		return network.EnvironmentInput{}, fmt.Errorf("choose exactly one manifest source, snapshot or chart; values require a chart")
 	}
-	input := network.EnvironmentInput{FlowFile: source.Flows, Scope: network.InputScope{
+	input := network.EnvironmentInput{FlowFile: source.Flows, SourceCode: source.SourceCode, Scope: network.InputScope{
 		Environment: id, Namespace: source.Namespace, PoliciesKnown: source.PolicyInventory,
 	}}
 	var err error

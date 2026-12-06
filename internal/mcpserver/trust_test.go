@@ -90,7 +90,7 @@ func TestAllOfflineToolsThroughMCP(t *testing.T) {
 	}
 	// Optional capabilities cannot be requested by the model if the operator did not configure them.
 	ctx2, limited := trustClient(t, Config{Input: c.Input})
-	for _, name := range []string{"plan_aks", "scan_helm", "compare_drift", "compare_network", "collect_cluster", "generate"} {
+	for _, name := range []string{"plan_aks", "scan_helm", "compare_drift", "compare_network", "scan_dependencies", "collect_cluster", "generate"} {
 		r, e := limited.CallTool(ctx2, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
 		if e == nil && (r == nil || !r.IsError) {
 			t.Fatalf("unconfigured tool accepted: %s", name)

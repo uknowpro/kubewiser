@@ -44,3 +44,18 @@ metadata: {name: isolate-api, namespace: demo}
 spec:
   podSelector: {matchLabels: {app: api}}
   policyTypes: [Ingress]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: demo-app, namespace: demo}
+spec: {maxUnavailable: 0, selector: {matchLabels: {app: demo-app}}}
+---
+apiVersion: v1
+kind: Node
+metadata: {name: demo-node, labels: {agentpool: demo}}
+status:
+  nodeInfo:
+    operatingSystem: linux
+    architecture: arm64
+    kernelVersion: 6.12.0
+    containerRuntimeVersion: cri-o://1.33.0

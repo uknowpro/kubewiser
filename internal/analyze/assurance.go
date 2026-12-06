@@ -12,18 +12,40 @@ import (
 )
 
 type ShutdownRehearsal struct {
-	Workload        string `json:"workload"`
-	Environment     string `json:"environment"`
-	Protocol        string `json:"protocol"`
-	SIGTERM         string `json:"sigterm,omitempty"`
-	EndpointRemoved string `json:"endpoint_removed,omitempty"`
-	ProcessExited   string `json:"process_exited,omitempty"`
-	InFlight        int    `json:"in_flight"`
-	Completed       int    `json:"completed"`
-	Failed          int    `json:"failed"`
-	TimedOut        int    `json:"timed_out"`
-	NewAfterSignal  int    `json:"new_after_signal"`
-	SharedClock     bool   `json:"shared_clock"`
+	Workload        string             `json:"workload"`
+	Environment     string             `json:"environment"`
+	Protocol        string             `json:"protocol"`
+	SIGTERM         string             `json:"sigterm,omitempty"`
+	EndpointRemoved string             `json:"endpoint_removed,omitempty"`
+	ProcessExited   string             `json:"process_exited,omitempty"`
+	InFlight        int                `json:"in_flight"`
+	Completed       int                `json:"completed"`
+	Failed          int                `json:"failed"`
+	TimedOut        int                `json:"timed_out"`
+	NewAfterSignal  int                `json:"new_after_signal"`
+	SharedClock     bool               `json:"shared_clock"`
+	Transport       *ShutdownTransport `json:"transport,omitempty"`
+}
+
+type ShutdownTransport struct {
+	SSE       *SSEShutdownCounters       `json:"sse,omitempty"`
+	WebSocket *WebSocketShutdownCounters `json:"websocket,omitempty"`
+	GRPC      *GRPCShutdownCounters      `json:"grpc,omitempty"`
+}
+
+type SSEShutdownCounters struct {
+	FinalEventStreams *int `json:"final_event_streams"`
+	EventGapStreams   *int `json:"event_gap_streams"`
+}
+
+type WebSocketShutdownCounters struct {
+	CloseHandshakes     *int `json:"close_handshakes"`
+	AbnormalDisconnects *int `json:"abnormal_disconnects"`
+}
+
+type GRPCShutdownCounters struct {
+	TerminalStatuses *int `json:"terminal_statuses"`
+	TransportResets  *int `json:"transport_resets"`
 }
 
 type RestoreRehearsal struct {
@@ -57,18 +79,21 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 		"Storage portability comparison uses declared claims, volumes and StorageClasses; it does not transfer data or provision storage.",
 	}}
 	oldWorkloads, newWorkloads := assuranceWorkloads(before), assuranceWorkloads(after)
-	shutdown := map[string]map[string]ShutdownRehearsal{"current": {}, "target": {}}
+	shutdown := map[string]map[string]map[string]ShutdownRehearsal{"current": {}, "target": {}}
 	for _, item := range evidence.Shutdown {
 		side, ok := shutdown[item.Environment]
 		workloads := oldWorkloads
 		if item.Environment == "target" {
 			workloads = newWorkloads
 		}
-		if !ok || item.Protocol != "http" || !workloads[item.Workload] || side[item.Workload].Workload != "" ||
-			!reasonableShutdownCounts(item) {
-			return result, fmt.Errorf("invalid, duplicate or unmatched HTTP shutdown rehearsal")
+		if !ok || !workloads[item.Workload] || side[item.Workload][item.Protocol].Workload != "" ||
+			!reasonableShutdownCounts(item) || !validTransportCounters(item) {
+			return result, fmt.Errorf("invalid, duplicate or unmatched shutdown rehearsal")
 		}
-		side[item.Workload] = item
+		if side[item.Workload] == nil {
+			side[item.Workload] = make(map[string]ShutdownRehearsal)
+		}
+		side[item.Workload][item.Protocol] = item
 	}
 	for _, r := range after.Resources {
 		if err := ctx.Err(); err != nil {
@@ -79,12 +104,10 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 			continue
 		}
 		id := r.ID()
-		oldInput, newInput := shutdown["current"][id], shutdown["target"][id]
-		if oldInput.Workload == "" && newInput.Workload == "" {
+		previous, proposed := shutdown["current"][id], shutdown["target"][id]
+		if len(previous) == 0 && len(proposed) == 0 {
 			continue
 		}
-		oldStatus, oldEvidence := shutdownResult(oldInput)
-		newStatus, newEvidence := shutdownResult(newInput)
 		grace := spec["terminationGracePeriodSeconds"]
 		if grace == nil {
 			grace = "unspecified"
@@ -99,9 +122,26 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 				readiness++
 			}
 		}
-		result.Matrix = append(result.Matrix, MatrixRow{Topic: "shutdown", Resource: id, Current: oldStatus, Target: newStatus, Status: newStatus,
-			Evidence: fmt.Sprintf("%s → %s · grace %v · preStop containers %d · readiness containers %d", oldEvidence, newEvidence, grace, preStop, readiness),
-			Action:   "Confirm request handling during target rollout and correlate with the drain/PDB rows"})
+		for _, protocol := range []string{"http", "sse", "websocket", "grpc"} {
+			if previous[protocol].Workload != "" || proposed[protocol].Workload != "" {
+				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous[protocol], proposed[protocol],
+					fmt.Sprintf("grace %v · preStop containers %d · readiness containers %d", grace, preStop, readiness)))
+			}
+		}
+	}
+	var removed []string
+	for id := range shutdown["current"] {
+		if !newWorkloads[id] {
+			removed = append(removed, id)
+		}
+	}
+	slices.Sort(removed)
+	for _, id := range removed {
+		for _, protocol := range []string{"http", "sse", "websocket", "grpc"} {
+			if previous, ok := shutdown["current"][id][protocol]; ok {
+				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous, ShutdownRehearsal{}, "target workload evidence is unavailable"))
+			}
+		}
 	}
 	oldPVC := platformIndex(before, "PersistentVolumeClaim", "v1", ns)
 	newPVC := platformIndex(after, "PersistentVolumeClaim", "v1", ns)
@@ -181,6 +221,71 @@ func reasonableShutdownCounts(s ShutdownRehearsal) bool {
 		s.Failed <= s.InFlight-s.Completed && s.TimedOut >= 0 && s.TimedOut <= s.InFlight-s.Completed-s.Failed && s.NewAfterSignal >= 0
 }
 
+func shutdownMatrixRow(id, protocol string, previous, proposed ShutdownRehearsal, details string) MatrixRow {
+	oldStatus, oldEvidence := shutdownResult(previous)
+	newStatus, newEvidence := shutdownResult(proposed)
+	if protocol != "http" {
+		id += " (" + protocol + ")"
+	}
+	return MatrixRow{Topic: "shutdown", Resource: id, Current: oldStatus, Target: newStatus, Status: newStatus,
+		Evidence: fmt.Sprintf("%s → %s · %s", oldEvidence, newEvidence, details),
+		Action:   "Confirm protocol behavior during target rollout and correlate with the drain/PDB rows"}
+}
+
+func validTransportCounters(s ShutdownRehearsal) bool {
+	switch s.Protocol {
+	case "http":
+		return s.Transport == nil
+	case "sse", "websocket", "grpc":
+	default:
+		return false
+	}
+	if s.Transport == nil {
+		return true
+	}
+	transport := s.Transport
+	switch s.Protocol {
+	case "sse":
+		if transport.WebSocket != nil || transport.GRPC != nil {
+			return false
+		}
+	case "websocket":
+		if transport.SSE != nil || transport.GRPC != nil {
+			return false
+		}
+	case "grpc":
+		if transport.SSE != nil || transport.WebSocket != nil {
+			return false
+		}
+	}
+	_, _, completed, abnormal := transportCounters(s)
+	if completed != nil && (*completed < 0 || *completed > s.InFlight) ||
+		abnormal != nil && (*abnormal < 0 || *abnormal > s.InFlight) {
+		return false
+	}
+	return s.Protocol == "sse" || completed == nil || abnormal == nil || *completed <= s.InFlight-*abnormal
+}
+
+func transportCounters(s ShutdownRehearsal) (string, string, *int, *int) {
+	if s.Transport != nil {
+		switch s.Protocol {
+		case "sse":
+			if x := s.Transport.SSE; x != nil {
+				return "streams receiving final expected event", "streams with event gaps", x.FinalEventStreams, x.EventGapStreams
+			}
+		case "websocket":
+			if x := s.Transport.WebSocket; x != nil {
+				return "completed close handshakes", "abnormal disconnects", x.CloseHandshakes, x.AbnormalDisconnects
+			}
+		case "grpc":
+			if x := s.Transport.GRPC; x != nil {
+				return "terminal statuses received", "transport resets before status", x.TerminalStatuses, x.TransportResets
+			}
+		}
+	}
+	return "", "", nil, nil
+}
+
 func shutdownResult(s ShutdownRehearsal) (string, string) {
 	signal, e1 := time.Parse(time.RFC3339Nano, s.SIGTERM)
 	endpoint, e2 := time.Parse(time.RFC3339Nano, s.EndpointRemoved)
@@ -189,10 +294,20 @@ func shutdownResult(s ShutdownRehearsal) (string, string) {
 		return "input_missing", "comparable timestamp evidence unavailable"
 	}
 	evidence := fmt.Sprintf("endpoint %+d ms · exit %d ms · %d/%d requests completed · %d new after SIGTERM", endpoint.Sub(signal).Milliseconds(), exited.Sub(signal).Milliseconds(), s.Completed, s.InFlight, s.NewAfterSignal)
-	if s.Failed > 0 || s.TimedOut > 0 || s.NewAfterSignal > 0 {
+	completedName, abnormalName, completed, abnormal := transportCounters(s)
+	if completed != nil {
+		evidence += fmt.Sprintf(" · %d %s", *completed, completedName)
+	}
+	if abnormal != nil {
+		evidence += fmt.Sprintf(" · %d %s", *abnormal, abnormalName)
+	}
+	if s.Failed > 0 || s.TimedOut > 0 || s.NewAfterSignal > 0 || abnormal != nil && *abnormal > 0 {
 		return "action_required", evidence
 	}
-	if s.InFlight == 0 || s.Completed != s.InFlight {
+	if s.Protocol != "http" && (completed == nil || abnormal == nil) {
+		return "input_missing", evidence + " · protocol counters unavailable"
+	}
+	if s.InFlight == 0 || s.Completed != s.InFlight || completed != nil && *completed != s.InFlight {
 		return "review_required", evidence
 	}
 	return "baseline_met", evidence

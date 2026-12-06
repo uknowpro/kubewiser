@@ -45,6 +45,7 @@ const help = `Commands: kubewiser or kubewise
   plan aks --source PATH --profile project.json [--dockerfile FILE]
   generate --profile project.json --output NEW_DIRECTORY
   mcp --input PATH [--snapshot FILE] [--chart DIR] [--values FILE] [--flows FILE]
+  mcp --input PATH --dependency-review [--go-source PATH --go-workload ID] [--policy-inventory]
   mcp --input PATH --review-target PATH [--review-target-flows FILE] [--review-policy-inventory]
 Use --format json|text|markdown|html (default json); flags precede positional paths.
 Readable scan/plan/diff reports support --lang en|ko (default en).
@@ -142,6 +143,13 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	timeout := fs.Duration("timeout", 2*time.Minute, "overall collection deadline")
 	allowExec := fs.String("allow-exec-auth", "", "explicit absolute authentication executable; may contact identity services")
 	allowCluster := fs.Bool("allow-cluster", false, "explicitly enable scoped MCP collection")
+	var dependencyReview, dependencyInventory bool
+	var dependencySource *network.GoSourceInput
+	if cmd == "mcp" {
+		fs.BoolVar(&dependencyReview, "dependency-review", false, "enable scoped MCP dependency discovery")
+		fs.BoolVar(&dependencyInventory, "policy-inventory", false, "assert supplied policies cover both endpoints for dependency discovery")
+		dependencySource = goSourceFlags(fs)
+	}
 	if e := fs.Parse(restArgs); e != nil {
 		return 2
 	}
@@ -517,14 +525,14 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return fail(e)
 		}
 		var p analyze.Plan
+		var cgroupPools []analyze.CgroupPool
 		switch sub {
 		case "upgrade":
 			p, e = analyze.Upgrade(ctx, set, *from, *to)
 			if e == nil && *cgroupEvidence != "" {
-				var pools []analyze.CgroupPool
-				pools, e = analyze.ReadCgroups(*cgroupEvidence)
+				cgroupPools, e = analyze.ReadCgroups(*cgroupEvidence)
 				if e == nil {
-					e = analyze.AttachCgroups(&p, set, pools, *to)
+					e = analyze.AttachCgroups(&p, set, cgroupPools, *to)
 				}
 			}
 		case "aks":
@@ -577,7 +585,8 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 						if err := workloadreview.ReadJSON(*impactEvidence, "impact evidence", &evidence); err != nil {
 							return fail(err)
 						}
-						impact, err := analyze.ReviewImpact(ctx, set, proposed, *ns, result, evidence)
+						impact, err := analyze.ReviewImpact(ctx, set, proposed, *ns, result, evidence,
+							analyze.NodePoolImpactContext{Pools: cgroupPools, Cgroups: p.Cgroup, Actions: p.Actions})
 						if err != nil {
 							return fail(err)
 						}
@@ -654,6 +663,20 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return fail(fmt.Errorf("mcp requires --input or --snapshot"))
 		}
 		c := mcpserver.Config{Input: *input, Snapshot: *snapshot, Chart: *chart, Values: *values, Flows: *flows, Namespace: *ns, Profile: *profile}
+		goSource, err := configuredGoSource(dependencySource)
+		if err != nil {
+			return fail(err)
+		}
+		if (goSource != nil || dependencyInventory) && !dependencyReview {
+			return fail(fmt.Errorf("MCP dependency options require --dependency-review"))
+		}
+		if dependencyReview {
+			current := workloadreview.Input{Source: *input, Flows: *flows, Namespace: *ns, PolicyInventory: dependencyInventory, SourceCode: goSource}
+			if current.Source == "" {
+				current.Snapshot = *snapshot
+			}
+			c.DependencyReview = &current
+		}
 		if *reviewTarget != "" {
 			c.ReviewTarget, c.ReviewTargetFlows, c.ReviewPolicyInventory = *reviewTarget, *reviewTargetFlows, *reviewPolicyInventory
 		}

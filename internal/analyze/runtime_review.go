@@ -28,8 +28,9 @@ type NodeCgroupEvidence struct {
 }
 
 type ImageDockerfile struct {
-	Image      string `json:"image"`
-	Dockerfile string `json:"dockerfile"`
+	Image       string `json:"image"`
+	Dockerfile  string `json:"dockerfile"`
+	BuildTarget string `json:"build_target,omitempty"`
 }
 
 type RuntimeRehearsal struct {
@@ -123,7 +124,7 @@ func ReviewRuntime(ctx context.Context, before, after manifest.Set, evidence Run
 		}
 		seen[link.Image] = true
 		var plan Plan
-		if err := AttachDockerfile(&plan, link.Dockerfile); err != nil {
+		if err := attachDockerfile(&plan, link.Dockerfile, link.BuildTarget); err != nil {
 			return report, err
 		}
 		for _, row := range plan.ApplicationSources {

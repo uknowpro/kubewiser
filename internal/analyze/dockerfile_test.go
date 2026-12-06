@@ -77,6 +77,31 @@ func TestDockerfileStagesAndHints(t *testing.T) {
 		t.Fatal("missing matrix rows")
 	}
 }
+
+func TestDockerfileBuildTargetSeparatesStageEvidence(t *testing.T) {
+	const source = "FROM eclipse-temurin:11.0.16 AS builder\nFROM eclipse-temurin:17-jre AS runtime\nFROM eclipse-temurin:21-jre AS debug\n"
+	path := filepath.Join(t.TempDir(), "Dockerfile")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := Plan{}
+	if err := attachDockerfile(&p, path, "runtime"); err != nil {
+		t.Fatal(err)
+	}
+	scopes := []string{"preceding build-stage declaration", "user-selected output-stage declaration", "declaration after the selected output stage"}
+	for i, scope := range scopes {
+		if !strings.Contains(p.ApplicationSources[i].Evidence, scope) || !strings.Contains(p.Actions[i].Message, scope) {
+			t.Errorf("stage %d evidence = %s", i+1, p.ApplicationSources[i].Evidence)
+		}
+	}
+	p = Plan{}
+	if err := AttachDockerfile(&p, path); err != nil || !strings.Contains(p.ApplicationSources[2].Evidence, "default output-stage declaration") {
+		t.Fatalf("default final stage: %+v, %v", p.ApplicationSources, err)
+	}
+	if err := attachDockerfile(&Plan{}, path, "missing"); err == nil {
+		t.Fatal("unknown build target accepted")
+	}
+}
 func TestDockerfileUnsupportedNotInterpreted(t *testing.T) {
 	for _, s := range []string{
 		"FROM alpine\nRUN <<EOF\nFROM openjdk:8u222\nEOF\n",
