@@ -1,0 +1,2 @@
+{"flow":{"time":"2026-11-24T00:00:00Z","source":{"namespace":"demo","pod_name":"demo-app"},"destination":{"namespace":"demo","pod_name":"api-0"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":8080}}}}
+{"flow":{"time":"2026-11-24T00:00:01Z","source":{"namespace":"demo","pod_name":"demo-app"},"destination":{"namespace":"demo","pod_name":"cache-0"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":6379}}}}

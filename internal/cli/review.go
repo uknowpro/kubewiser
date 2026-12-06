@@ -67,6 +67,10 @@ func buildReview(value any, lang string) (review, bool) {
 		rows = list(root["actions"])
 		r.Title = tr(lang, "Change plan", "변경 계획과 권장 조치")
 		r.Scope = fmt.Sprintf("%v → %v", root["from"], root["to"])
+		if root["kind"] == "network_review" {
+			r.Title = tr(lang, "Network dependency review", "네트워크 의존성 검토")
+			r.Scope = tr(lang, "Policy intent and supplied observations", "정책 의도와 제공된 관측 근거")
+		}
 		if root["kind"] == "cgroup" {
 			r.Title = tr(lang, "Cgroup migration review", "cgroup 전환 영향 검토")
 			r.Scope = tr(lang, "Current and target node-pool evidence", "현재·목표 노드풀 근거 비교")

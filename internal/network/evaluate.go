@@ -192,7 +192,9 @@ func assessDependency(inventory evaluationInventory, scope InputScope, d Depende
 				i := direction(in, dst.pod, src.pod, dst.pod, true, inventory.namespaces, d.Destination.Protocol, port)
 				e := direction(out, src.pod, dst.pod, dst.pod, false, inventory.namespaces, d.Destination.Protocol, port)
 				row.Ingress, row.Egress = state(i), state(e)
-				if scope.PoliciesKnown && !inventory.invalid && !inventory.unsupportedPolicy {
+				inSnapshotScope := scope.InputKind != "snapshot" || scope.Namespace == "" ||
+					(src.pod.Namespace == scope.Namespace && dst.pod.Namespace == scope.Namespace)
+				if scope.PoliciesKnown && !inventory.invalid && !inventory.unsupportedPolicy && inSnapshotScope {
 					row.Result = state(tristate.And(i, e))
 				}
 				row.Policies = policyReferences(in, out, dst.pod, src.pod)

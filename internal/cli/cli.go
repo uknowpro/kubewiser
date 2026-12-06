@@ -30,6 +30,8 @@ const help = `Commands: kubewiser or kubewise
   scan snapshot --target-version VERSION SNAPSHOT
   scan network [--flows HUBBLE.jsonl] [--namespace NS] PATH
   scan network --snapshot FILE [--flows HUBBLE.jsonl]
+  scan dependencies --source PATH [--flows HUBBLE.jsonl] [--policy-inventory]
+  compare network --before-source PATH --after-source PATH [--before-flows HUBBLE.jsonl]
   scan path --source PATH --source-pod NS/NAME --destination-pod NS/NAME --port PORT [--protocol TCP]
   scan cgroup [--source PATH] [--dockerfile FILE] [--cgroup-evidence FILE] [--target-version VERSION]
   scan lifecycle --source PATH [--profile FILE] [--format html]
@@ -73,6 +75,14 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return emit(out, errOut, schema.Sources(), *format, 0, *lang)
 	}
 	cmd := args[0]
+	if len(args) >= 2 {
+		if cmd == "scan" && args[1] == "dependencies" {
+			return runNetworkReview(ctx, args[2:], false, out, errOut)
+		}
+		if cmd == "compare" && args[1] == "network" {
+			return runNetworkReview(ctx, args[2:], true, out, errOut)
+		}
+	}
 	restArgs := args[1:]
 	sub := ""
 	if cmd == "scan" || cmd == "plan" {
@@ -95,6 +105,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	crdDefaults := fs.Bool("crd-defaults", false, "normalize local CRD defaults during diff")
 	crdConversion := fs.Bool("crd-conversion", false, "simulate local CRD strategy None conversion during diff")
 	after := fs.String("after", "", "optional proposed manifest path for plan upgrade/aks comparison")
+	networkReview := fs.Bool("network-review", false, "include dependency comparison in an upgrade plan with --after")
+	networkInventory := fs.Bool("network-policy-inventory", false, "assert both supplied environments cover relevant NetworkPolicies")
+	afterFlows := fs.String("after-flows", "", "saved Hubble JSONL from the target environment")
 	dockerfile := fs.String("dockerfile", "", "local Dockerfile for offline cgroup v2 application hints")
 	cgroupEvidence := fs.String("cgroup-evidence", "", "local JSON current/target node-pool cgroup evidence")
 	profile := fs.String("profile", "", "local AKS project profile JSON")
@@ -127,6 +140,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if *after != "" && !(cmd == "plan" && (sub == "upgrade" || sub == "aks")) {
 		return fail(fmt.Errorf("--after requires plan upgrade or plan aks"))
+	}
+	if (*networkReview || *networkInventory || *afterFlows != "") && !(cmd == "plan" && sub == "upgrade" && *networkReview && *after != "") {
+		return fail(fmt.Errorf("network comparison options require plan upgrade --network-review --after"))
 	}
 	if *cgroupEvidence != "" && !((cmd == "scan" && sub == "cgroup") || (cmd == "plan" && sub == "upgrade")) {
 		return fail(fmt.Errorf("--cgroup-evidence is supported by scan cgroup and plan upgrade; use cgroup_pools in AKS profiles"))
@@ -513,6 +529,24 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				}
 				if err = analyze.CompareManifests(ctx, &p, set, proposed, *ns); err != nil {
 					return fail(err)
+				}
+				if *networkReview {
+					current := network.EnvironmentInput{Set: set, FlowFile: *flows, Scope: network.InputScope{Environment: "current", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
+					if *snapshot != "" {
+						current.Scope.InputKind = "snapshot"
+						saved, err := cluster.Read(*snapshot)
+						if err != nil {
+							return fail(err)
+						}
+						current.Scope.PoliciesKnown = *networkInventory && len(saved.Gaps) == 0 && len(saved.Redacted) == 0
+					}
+					target := network.EnvironmentInput{Set: proposed, FlowFile: *afterFlows, Scope: network.InputScope{Environment: "target", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
+					result, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{})
+					if err != nil {
+						return fail(err)
+					}
+					p.Network = &result
+					p.Matrix = append(p.Matrix, analyze.NetworkMatrix(result)...)
 				}
 			}
 		}

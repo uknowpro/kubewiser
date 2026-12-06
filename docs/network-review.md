@@ -1,0 +1,24 @@
+# Network dependency review / 네트워크 의존성 검토
+
+Run the example from the root of the repository. These inputs describe a synthetic environment.
+
+```sh
+kubewiser scan dependencies --source docs/examples/network-migration/before.yaml \
+  --flows docs/examples/network-migration/before.jsonl
+
+kubewiser compare network \
+  --before-source docs/examples/network-migration/before.yaml --before-policy-inventory \
+  --before-flows docs/examples/network-migration/before.jsonl \
+  --after-source docs/examples/network-migration/after.yaml --after-policy-inventory \
+  --format html --lang ko > network-review.html
+```
+
+The internal API is newly blocked by supplied policy, the external service requires target evidence, and the cache remains allowed by supplied policy. The saved flow history is limited to the current example environment. IP observations are kept distinct from hostnames unless a mapping establishes their relationship.
+
+Each side accepts exactly one local manifest, saved snapshot or unpacked Helm chart. The corresponding flags are `--before-source`, `--before-snapshot`, or `--before-chart`, and the same flags with the `--after-` prefix. Helm can take explicit values, release, namespace and target version. `--mapping` accepts a JSON object with `workloads`, `endpoints`, and `required`; mappings have `from` and `to` identities. Use the workload and destination objects from a JSON report as identity examples.
+
+Use the inventory flag only for supplied policies covering both endpoints. Namespace-scoped snapshots cannot establish cross-namespace policy coverage. A local policy result describes the supplied configuration. Saved Hubble records describe observations at their own times. External connectivity, DNS, routing and application behavior require target environment evidence. This command performs local analysis without sending packets or contacting either cluster.
+
+`plan upgrade --source PATH --after PATH --from VERSION --to VERSION --network-review` adds network rows to the upgrade matrix. `--network-policy-inventory` declares complete supplied inventories for both sides. `--flows` and `--after-flows` supply separate evidence. Reports default to JSON; use `--format text|markdown|html` and `--lang en|ko` for readable output.
+
+`demo-app` 예제에서는 내부 API가 정책상 새로 차단되고, 외부 서비스는 대상 근거 확인이 필요하며, 캐시는 정책상 허용이 유지됩니다. 실제 DNS·라우팅·서비스 동작은 대상 검증 결과가 필요합니다. 환경별 정책 판정과 저장된 관측 기록은 보고서에서 별도로 확인할 수 있습니다.

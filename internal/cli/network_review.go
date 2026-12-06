@@ -1,0 +1,108 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/uknowpro/kubewiser/internal/analyze"
+	"github.com/uknowpro/kubewiser/internal/network"
+	"github.com/uknowpro/kubewiser/internal/workloadreview"
+)
+
+func networkInputFlags(fs *flag.FlagSet, prefix string) *workloadreview.Input {
+	input := &workloadreview.Input{}
+	fs.StringVar(&input.Source, prefix+"source", "", "local manifest file or directory")
+	fs.StringVar(&input.Snapshot, prefix+"snapshot", "", "saved cluster snapshot")
+	fs.StringVar(&input.Chart, prefix+"chart", "", "unpacked local Helm chart")
+	fs.StringVar(&input.Values, prefix+"values", "", "local Helm values")
+	fs.StringVar(&input.Release, prefix+"release", "", "Helm release name")
+	fs.StringVar(&input.TargetVersion, prefix+"target-version", "", "Kubernetes version for Helm capabilities")
+	fs.StringVar(&input.Namespace, prefix+"namespace", "", "source workload namespace and default for unqualified manifests")
+	fs.StringVar(&input.Flows, prefix+"flows", "", "saved Hubble JSONL")
+	fs.BoolVar(&input.PolicyInventory, prefix+"policy-inventory", false, "assert supplied NetworkPolicies cover both endpoints")
+	return input
+}
+
+func runNetworkReview(ctx context.Context, args []string, comparison bool, out, errOut io.Writer) int {
+	fail := func(err error) int { fmt.Fprintln(errOut, err); return 2 }
+	fs := flag.NewFlagSet("network review", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	format := fs.String("format", "json", "json, text, markdown or html")
+	lang := fs.String("lang", "en", "en or ko")
+	var current, target *workloadreview.Input
+	var mapping *string
+	if comparison {
+		current = networkInputFlags(fs, "before-")
+		target = networkInputFlags(fs, "after-")
+		mapping = fs.String("mapping", "", "workload/endpoint mapping and required paths JSON")
+	} else {
+		current = networkInputFlags(fs, "")
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || (*lang != "en" && *lang != "ko") ||
+		(*format != "json" && *format != "text" && *format != "markdown" && *format != "html") {
+		return fail(fmt.Errorf("use named inputs, --format json|text|markdown|html and --lang en|ko"))
+	}
+	before, err := workloadreview.Load(ctx, "current", *current)
+	if err != nil {
+		return fail(err)
+	}
+	if !comparison {
+		report, err := network.Inspect(ctx, before)
+		if err != nil {
+			return fail(err)
+		}
+		if *format == "json" {
+			return emit(out, errOut, report, *format, 0, *lang)
+		}
+		rows := make([]network.ComparedPath, 0, len(report.Dependencies))
+		for i := range report.Dependencies {
+			dep := &report.Dependencies[i]
+			rows = append(rows, network.ComparedPath{Before: dep, Status: dep.Policy.Result, NextCheck: "review_policy_and_observation",
+				BeforeObservation: fmt.Sprintf("%d matching flow groups", len(dep.Observations))})
+		}
+		return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows}), append(report.Scope.CoverageIssues, report.Unchecked...)), *format, 0, *lang)
+	}
+	after, err := workloadreview.Load(ctx, "target", *target)
+	if err != nil {
+		return fail(err)
+	}
+	var options network.CompareOptions
+	if *mapping != "" {
+		if err := workloadreview.ReadJSON(*mapping, "network mapping", &options); err != nil {
+			return fail(err)
+		}
+	}
+	report, err := network.CompareEnvironments(ctx, before, after, options)
+	if err != nil {
+		return fail(err)
+	}
+	if *format == "json" {
+		return emit(out, errOut, report, *format, 0, *lang)
+	}
+	var unchecked []string
+	for _, side := range []struct {
+		name  string
+		items []string
+	}{{"AS-IS", append(report.Before.CoverageIssues, report.BeforeUnchecked...)}, {"TO-BE", append(report.After.CoverageIssues, report.AfterUnchecked...)}} {
+		for _, item := range side.items {
+			unchecked = append(unchecked, side.name+" · "+item)
+		}
+	}
+	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked), *format, 0, *lang)
+}
+
+func networkReviewView(rows []analyze.MatrixRow, unchecked []string) map[string]any {
+	return map[string]any{
+		"kind": "network_review", "actions": []any{}, "matrix": rows,
+		"unchecked": append([]string{strings.Join([]string{
+			"Policy intent and saved observations are evaluated separately.",
+			"DNS, routing and end-to-end connectivity require target environment evidence.",
+		}, " ")}, unchecked...),
+	}
+}

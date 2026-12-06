@@ -8,8 +8,21 @@ import (
 
 func matrixLabel(key, lang string) string {
 	labels := map[string][2]string{
-		"dockerfile": {"Dockerfile / application runtime", "Dockerfile · 앱 런타임"},
-		"manifest":   {"Manifest comparison", "Manifest 전후 비교"}, "api": {"API versions", "API 버전"}, "schema": {"Target schema", "목표 스키마"}, "defaults": {"Defaults / behavior", "기본값 / 동작 변경"}, "lifecycle": {"Support lifecycle", "유지보수 종료"}, "ingress": {"Ingress", "Ingress"}, "storage": {"Storage / CSI", "스토리지 / CSI"}, "cpu": {"CPU / image platform", "CPU / 이미지 플랫폼"}, "os": {"OS", "OS"}, "application": {"Application behavior", "애플리케이션 동작"}, "cgroup": {"Cgroup mode", "cgroup 모드"}, "kernel": {"Kernel", "커널"}, "runtime": {"Container runtime", "컨테이너 런타임"}, "drivers": {"Kubelet / runtime drivers", "kubelet / 런타임 드라이버"}, "manifest-field": {"Manifest field change", "Manifest 필드 변경"}, "target-validation": {"Proposed manifest validation", "변경 후 manifest 검증"},
+		"network-dependency":     {"Network dependency", "네트워크 의존성"},
+		"new_policy_block":       {"New policy block", "정책상 새 차단"},
+		"policy_block_remains":   {"Policy block remains", "정책상 차단 유지"},
+		"policy_block_resolved":  {"Policy block resolved", "정책상 차단 해소"},
+		"policy_allow_unchanged": {"Policy allowance unchanged", "정책상 허용 유지"},
+		"needs_target_evidence":  {"Target evidence required", "대상 근거 확인 필요"},
+		"partial_backend_block":  {"Partial backend block", "일부 백엔드 차단"},
+		"target_only":            {"Target only", "대상 환경에서만 확인"},
+		"current_only":           {"Current only", "현재 환경에서만 확인"},
+		"required_missing":       {"Required dependency missing", "필수 의존성 근거 없음"},
+		"allowed_by_policy":      {"Allowed by supplied policy", "제공된 정책상 허용"},
+		"denied_by_policy":       {"Denied by supplied policy", "제공된 정책상 차단"},
+		"mixed":                  {"Mixed policy results", "혼합 정책 판정"},
+		"dockerfile":             {"Dockerfile / application runtime", "Dockerfile · 앱 런타임"},
+		"manifest":               {"Manifest comparison", "Manifest 전후 비교"}, "api": {"API versions", "API 버전"}, "schema": {"Target schema", "목표 스키마"}, "defaults": {"Defaults / behavior", "기본값 / 동작 변경"}, "lifecycle": {"Support lifecycle", "유지보수 종료"}, "ingress": {"Ingress", "Ingress"}, "storage": {"Storage / CSI", "스토리지 / CSI"}, "cpu": {"CPU / image platform", "CPU / 이미지 플랫폼"}, "os": {"OS", "OS"}, "application": {"Application behavior", "애플리케이션 동작"}, "cgroup": {"Cgroup mode", "cgroup 모드"}, "kernel": {"Kernel", "커널"}, "runtime": {"Container runtime", "컨테이너 런타임"}, "drivers": {"Kubelet / runtime drivers", "kubelet / 런타임 드라이버"}, "manifest-field": {"Manifest field change", "Manifest 필드 변경"}, "target-validation": {"Proposed manifest validation", "변경 후 manifest 검증"},
 		"workload-pool": {"Workload / pool impact", "워크로드 · 노드풀 영향"}, "drain": {"Drain / PDB risk", "Drain · PDB 위험"}, "finding-transition": {"Finding progress", "문제 해결 상태"}, "resolved": {"Resolved in supported check", "해결됨 (검사 범위 내)"}, "remaining": {"Remaining", "남아 있음"}, "introduced": {"New finding", "새로 발생"}, "cannot_compare": {"Cannot compare", "비교 불가"},
 		"input_missing": {"Input missing", "입력 부족"}, "analyzer_unsupported": {"Analyzer not implemented", "판정기 미지원"}, "execution_required": {"Execution validation required", "실행 검증 필요"}, "action_required": {"Action required", "조치 필요"}, "review_required": {"Review required", "검토 필요"}, "not_detected": {"No finding in supported checks", "지원 범위 내 미발견"}, "baseline_met": {"Target baseline met (supplied evidence)", "목표 최소조건 충족 (제공 근거)"},
 	}

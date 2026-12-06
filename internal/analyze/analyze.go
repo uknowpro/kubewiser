@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/scan"
 	"reflect"
 	"sort"
@@ -271,6 +272,7 @@ type Action struct {
 	Before       string `json:"before_version,omitempty"`
 }
 type Plan struct {
+	Network            *network.Comparison `json:"network_comparison,omitempty"`
 	ApplicationSources []MatrixRow         `json:"application_sources,omitempty"`
 	Workloads          []MatrixRow         `json:"workloads,omitempty"`
 	Drain              []MatrixRow         `json:"drain,omitempty"`
