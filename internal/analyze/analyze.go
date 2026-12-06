@@ -272,6 +272,7 @@ type Action struct {
 	Before       string `json:"before_version,omitempty"`
 }
 type Plan struct {
+	AssuranceReview    *AssuranceReview    `json:"assurance_review,omitempty"`
 	PlatformReview     *PlatformReview     `json:"platform_review,omitempty"`
 	RuntimeReview      *RuntimeReview      `json:"runtime_review,omitempty"`
 	Network            *network.Comparison `json:"network_comparison,omitempty"`

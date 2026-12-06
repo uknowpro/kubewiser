@@ -112,6 +112,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	runtimeReview := fs.Bool("runtime-review", false, "compare supplied Node and workload runtime inventory")
 	runtimeEvidence := fs.String("runtime-evidence", "", "local image, cgroup and rehearsal evidence JSON")
 	platformEvidence := fs.String("platform-evidence", "", "local distribution, Route and SCC evidence JSON")
+	assuranceEvidence := fs.String("assurance-evidence", "", "local shutdown and storage rehearsal evidence JSON")
 	dockerfile := fs.String("dockerfile", "", "local Dockerfile for offline cgroup v2 application hints")
 	cgroupEvidence := fs.String("cgroup-evidence", "", "local JSON current/target node-pool cgroup evidence")
 	profile := fs.String("profile", "", "local AKS project profile JSON")
@@ -153,6 +154,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if *platformEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
 		return fail(fmt.Errorf("platform review requires plan upgrade --after"))
+	}
+	if *assuranceEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
+		return fail(fmt.Errorf("shutdown and storage review requires plan upgrade --after"))
 	}
 	if *cgroupEvidence != "" && !((cmd == "scan" && sub == "cgroup") || (cmd == "plan" && sub == "upgrade")) {
 		return fail(fmt.Errorf("--cgroup-evidence is supported by scan cgroup and plan upgrade; use cgroup_pools in AKS profiles"))
@@ -583,6 +587,19 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 						return fail(err)
 					}
 					p.PlatformReview = &result
+					p.Matrix = append(p.Matrix, result.Matrix...)
+					p.Unchecked = append(p.Unchecked, result.Unchecked...)
+				}
+				if *assuranceEvidence != "" {
+					var evidence analyze.AssuranceEvidence
+					if err := workloadreview.ReadJSON(*assuranceEvidence, "assurance evidence", &evidence); err != nil {
+						return fail(err)
+					}
+					result, err := analyze.ReviewAssurance(ctx, set, proposed, *ns, evidence)
+					if err != nil {
+						return fail(err)
+					}
+					p.AssuranceReview = &result
 					p.Matrix = append(p.Matrix, result.Matrix...)
 					p.Unchecked = append(p.Unchecked, result.Unchecked...)
 				}

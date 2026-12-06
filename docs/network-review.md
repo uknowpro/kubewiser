@@ -32,3 +32,7 @@ Add `--runtime-review` to an upgrade plan with `--after` to compare supplied Nod
 ## OpenShift migration review
 
 `plan upgrade --after PATH --platform-evidence FILE` adds an offline platform review. The JSON file includes `current` and `target` objects with `distribution` and `version`. Optional `route_mappings` map a `route` to a `target_service`, both as `namespace/name`. Optional `scc_bindings` associate a target `workload` (the exact resource ID in the manifest review) with an `scc` from the supplied target manifests. The report evaluates selected declared Route and SCC fields and surfaces target Pod Security Admission labels. Target admission and route behavior require separate validation.
+
+## Shutdown and storage
+
+Use `--assurance-evidence FILE` with `plan upgrade --after PATH`. The JSON object accepts `shutdown` entries for supplied HTTP staging rehearsals, `storage_classes` mappings using `from` and `to`, and `restore` evidence. Shutdown entries identify an exact `workload` resource ID, `environment`, `protocol` (`http`), RFC 3339 timestamps `sigterm`, `endpoint_removed`, and `process_exited`, a `shared_clock` assertion, and request counts. Restore entries identify a target `pvc` as `namespace/name` and provide RPO/RTO objectives, measured data age and recovery duration in seconds, and an integrity result. An empty object enables the static PVC and StorageClass comparison.
