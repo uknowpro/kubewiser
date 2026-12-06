@@ -19,6 +19,10 @@ func AttachObservations(ctx context.Context, report *Discovery, set manifest.Set
 	if err != nil {
 		return err
 	}
+	return attachFlows(ctx, report, set, flows)
+}
+
+func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, flows []Flow) error {
 	report.Scope.FlowSupplied = true
 	pods := buildPodInventory(set, report.Scope.Namespace)
 	deps := map[dependencyKey]*Dependency{}

@@ -1,0 +1,5 @@
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+pollInterval: 15s

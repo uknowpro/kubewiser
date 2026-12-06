@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kubewiser
+description: Namespaced controller for saved workload network reviews
+type: application
+version: 0.1.0

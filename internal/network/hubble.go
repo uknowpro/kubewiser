@@ -14,11 +14,18 @@ import (
 )
 
 func readFlows(ctx context.Context, flowFile string, excludeReplies bool) ([]Flow, error) {
-	result := []Flow{}
 	b, e := manifest.ReadBounded(flowFile, manifest.MaxFile)
 	if e != nil {
 		return nil, e
 	}
+	return parseFlows(ctx, b, excludeReplies)
+}
+
+func parseFlows(ctx context.Context, b []byte, excludeReplies bool) ([]Flow, error) {
+	if len(b) > manifest.MaxFile {
+		return nil, fmt.Errorf("flow input exceeds size limit")
+	}
+	result := []Flow{}
 	scanner := bufio.NewScanner(bytes.NewReader(b))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	flows := map[string]*Flow{}
@@ -93,7 +100,7 @@ func readFlows(ctx context.Context, flowFile string, excludeReplies bool) ([]Flo
 			}
 		}
 	}
-	if e = scanner.Err(); e != nil {
+	if scanner.Err() != nil {
 		return nil, fmt.Errorf("flow line exceeds limit")
 	}
 	keys := []string{}

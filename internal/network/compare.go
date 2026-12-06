@@ -13,6 +13,7 @@ type EnvironmentInput struct {
 	Set      manifest.Set
 	Scope    InputScope
 	FlowFile string
+	FlowData []byte
 }
 
 type DependencyRef struct {
@@ -64,7 +65,18 @@ func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment,
 	if err != nil {
 		return EvaluatedEnvironment{}, err
 	}
-	if err := AttachObservations(ctx, &discovered, input.Set, input.FlowFile); err != nil {
+	if input.FlowData != nil {
+		if input.FlowFile != "" {
+			return EvaluatedEnvironment{}, fmt.Errorf("provide one source of flow evidence")
+		}
+		flows, err := parseFlows(ctx, input.FlowData, true)
+		if err != nil {
+			return EvaluatedEnvironment{}, err
+		}
+		if err := attachFlows(ctx, &discovered, input.Set, flows); err != nil {
+			return EvaluatedEnvironment{}, err
+		}
+	} else if err := AttachObservations(ctx, &discovered, input.Set, input.FlowFile); err != nil {
 		return EvaluatedEnvironment{}, err
 	}
 	return Evaluate(ctx, input.Set, discovered)

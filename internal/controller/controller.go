@@ -1,0 +1,197 @@
+// Package controller reconciles opt-in, namespaced reviews of saved inputs.
+package controller
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+)
+
+var reviews = schema.GroupVersionResource{Group: "assurance.kubewiser.io", Version: "v1alpha1", Resource: "networkreviews"}
+var configMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+
+type Spec struct {
+	CurrentConfigMap       string `json:"currentConfigMap"`
+	TargetConfigMap        string `json:"targetConfigMap"`
+	CurrentPolicyInventory bool   `json:"currentPolicyInventory,omitempty"`
+	TargetPolicyInventory  bool   `json:"targetPolicyInventory,omitempty"`
+	IntervalSeconds        int    `json:"intervalSeconds,omitempty"`
+}
+
+type ReviewRow struct {
+	Workload        string `json:"workload"`
+	DestinationKind string `json:"destinationKind"`
+	Status          string `json:"status"`
+}
+
+type Status struct {
+	ObservedGeneration     int64              `json:"observedGeneration"`
+	LastAttempt            metav1.Time        `json:"lastAttempt"`
+	LastSuccess            *metav1.Time       `json:"lastSuccess,omitempty"`
+	Conditions             []metav1.Condition `json:"conditions"`
+	CurrentResourceVersion string             `json:"currentResourceVersion,omitempty"`
+	TargetResourceVersion  string             `json:"targetResourceVersion,omitempty"`
+	Counts                 map[string]int     `json:"counts,omitempty"`
+	Rows                   []ReviewRow        `json:"rows,omitempty"`
+	RemainingRows          int                `json:"remainingRows,omitempty"`
+}
+
+type Controller struct {
+	Client       dynamic.Interface
+	Namespace    string
+	PollInterval time.Duration
+	Observe      func(Status)
+}
+
+func (c Controller) Run(ctx context.Context) error {
+	if c.Client == nil || len(validation.IsDNS1123Label(c.Namespace)) > 0 || c.PollInterval < 5*time.Second || c.PollInterval > time.Minute {
+		return fmt.Errorf("operator requires one valid namespace and poll interval between 5 and 60 seconds")
+	}
+	ticker := time.NewTicker(c.PollInterval)
+	defer ticker.Stop()
+	for {
+		if err := c.sync(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("network review sync failed: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c Controller) sync(ctx context.Context) error {
+	res := c.Client.Resource(reviews).Namespace(c.Namespace)
+	token := ""
+	for {
+		page, err := res.List(ctx, metav1.ListOptions{Limit: 50, Continue: token})
+		if err != nil {
+			return err
+		}
+		for i := range page.Items {
+			request := &page.Items[i]
+			if err := c.reconcile(ctx, res, request, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				log.Printf("network review status update failed for %s: %v", request.GetName(), err)
+			}
+		}
+		token = page.GetContinue()
+		if token == "" {
+			return nil
+		}
+	}
+}
+
+func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface, request *unstructured.Unstructured, now time.Time) error {
+	var spec Spec
+	var status Status
+	value, _, _ := unstructured.NestedMap(request.Object, "spec")
+	specErr := runtime.DefaultUnstructuredConverter.FromUnstructured(value, &spec)
+	value, _, _ = unstructured.NestedMap(request.Object, "status")
+	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(value, &status)
+	interval := spec.IntervalSeconds
+	if interval == 0 {
+		interval = 300
+	}
+	if c.Observe != nil {
+		c.Observe(status)
+	}
+	elapsed := now.Sub(status.LastAttempt.Time)
+	if interval >= 30 && interval <= 86400 && request.GetGeneration() == status.ObservedGeneration &&
+		!status.LastAttempt.IsZero() && elapsed >= 0 && elapsed < time.Duration(interval)*time.Second {
+		return nil
+	}
+	status.ObservedGeneration = request.GetGeneration()
+	status.LastAttempt = metav1.NewTime(now)
+	status.Counts, status.Rows, status.CurrentResourceVersion, status.TargetResourceVersion, status.RemainingRows = nil, nil, "", "", 0
+	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, ObservedGeneration: status.ObservedGeneration, LastTransitionTime: metav1.NewTime(now)}
+	if specErr != nil || interval < 30 || interval > 86400 || len(validation.IsDNS1123Subdomain(spec.CurrentConfigMap)) > 0 ||
+		len(validation.IsDNS1123Subdomain(spec.TargetConfigMap)) > 0 {
+		condition.Reason, condition.Message = "InvalidSpec", "Use two local ConfigMap names and a supported interval."
+	} else {
+		err := c.evaluate(ctx, spec, &status)
+		if err != nil {
+			condition.Reason, condition.Message = "ReviewFailed", err.Error()
+		} else {
+			t := metav1.NewTime(now)
+			status.LastSuccess = &t
+			condition.Status, condition.Reason, condition.Message = metav1.ConditionTrue, "ReviewComplete", "Analysis completed. See comparison counts and review rows."
+		}
+	}
+	apimeta.SetStatusCondition(&status.Conditions, condition)
+	value, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
+	if err != nil {
+		return err
+	}
+	request.Object["status"] = value
+	_, err = res.UpdateStatus(ctx, request, metav1.UpdateOptions{})
+	if err == nil && c.Observe != nil {
+		c.Observe(status)
+	}
+	return err
+}
+
+func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status) error {
+	current, aVersion, err := c.input(ctx, "current", spec.CurrentConfigMap, spec.CurrentPolicyInventory)
+	if err != nil {
+		return err
+	}
+	target, bVersion, err := c.input(ctx, "target", spec.TargetConfigMap, spec.TargetPolicyInventory)
+	if err != nil {
+		return err
+	}
+	report, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{})
+	if err != nil {
+		return fmt.Errorf("saved inputs failed network evaluation")
+	}
+	status.CurrentResourceVersion, status.TargetResourceVersion = aVersion, bVersion
+	status.Counts = report.Counts
+	for _, row := range report.Rows {
+		if len(status.Rows) >= 20 {
+			status.RemainingRows = len(report.Rows) - len(status.Rows)
+			break
+		}
+		side := row.Before
+		if side == nil {
+			side = row.After
+		}
+		status.Rows = append(status.Rows, ReviewRow{Workload: side.Workload.ID(), DestinationKind: side.Destination.Kind, Status: row.Status})
+	}
+	return nil
+}
+
+func (c Controller) input(ctx context.Context, id, name string, policies bool) (network.EnvironmentInput, string, error) {
+	cm, err := c.Client.Resource(configMaps).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return network.EnvironmentInput{}, "", fmt.Errorf("%s input ConfigMap unavailable", id)
+	}
+	input, err := configMapInput(ctx, id, c.Namespace, cm, policies)
+	return input, cm.GetResourceVersion(), err
+}
+
+func configMapInput(ctx context.Context, id, namespace string, cm *unstructured.Unstructured, policies bool) (network.EnvironmentInput, error) {
+	data, _, err := unstructured.NestedStringMap(cm.Object, "data")
+	if err != nil || data["manifest.yaml"] == "" {
+		return network.EnvironmentInput{}, fmt.Errorf("%s ConfigMap requires a manifest.yaml key", id)
+	}
+	set, err := manifest.Decode(ctx, []byte(data["manifest.yaml"]), id+"/manifest.yaml")
+	if err != nil || len(set.Issues) > 0 {
+		return network.EnvironmentInput{}, fmt.Errorf("%s manifest.yaml contains invalid resources", id)
+	}
+	in := network.EnvironmentInput{Set: set, Scope: network.InputScope{Environment: id, InputKind: "configmap", Namespace: namespace, PoliciesKnown: policies}}
+	if flows, ok := data["flows.jsonl"]; ok {
+		in.FlowData = []byte(flows)
+	}
+	return in, nil
+}
