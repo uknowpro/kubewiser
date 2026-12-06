@@ -12,12 +12,15 @@ import (
 	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/render"
 	"github.com/uknowpro/kubewiser/internal/scan"
+	"github.com/uknowpro/kubewiser/internal/workloadreview"
 	"time"
 )
 
 type Config struct {
 	Input, Snapshot, Chart, Values, Flows, Namespace, Profile string
 	Cluster                                                   *cluster.Options
+	ReviewTarget, ReviewTargetFlows                           string
+	ReviewPolicyInventory                                     bool
 }
 type Args struct {
 	Target    string `json:"target_version" jsonschema:"Kubernetes target minor version from 1.16 through 1.37"`
@@ -139,6 +142,26 @@ func NewConfigured(c Config) *mcp.Server {
 		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
 		return nil, r, e
 	})
+	if c.ReviewTarget != "" {
+		mcp.AddTool(s, tool("compare_network", "Compare operator-selected local current/target inputs and saved observations. No network calls.", false),
+			func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.Comparison, error) {
+				current := workloadreview.Input{Source: c.Input, Flows: c.Flows, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory}
+				if current.Source == "" {
+					current.Snapshot = c.Snapshot
+				}
+				before, err := workloadreview.Load(ctx, "current", current)
+				if err != nil {
+					return nil, network.Comparison{}, err
+				}
+				after, err := workloadreview.Load(ctx, "target", workloadreview.Input{Source: c.ReviewTarget,
+					Flows: c.ReviewTargetFlows, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory})
+				if err != nil {
+					return nil, network.Comparison{}, err
+				}
+				result, err := network.CompareEnvironments(ctx, before, after, network.CompareOptions{})
+				return nil, result, err
+			})
+	}
 	if c.Input != "" {
 		mcp.AddTool(s, tool("scan_cel", "Evaluate supplied CRD CEL rules locally with bounded cost. Optional old snapshot is operator-fixed; no admission or conversion calls.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Plan, error) {
 			set, e := manifest.Load(ctx, c.Input)

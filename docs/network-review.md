@@ -36,3 +36,9 @@ Add `--runtime-review` to an upgrade plan with `--after` to compare supplied Nod
 ## Shutdown and storage
 
 Use `--assurance-evidence FILE` with `plan upgrade --after PATH`. The JSON object accepts `shutdown` entries for supplied HTTP staging rehearsals, `storage_classes` mappings using `from` and `to`, and `restore` evidence. Shutdown entries identify an exact `workload` resource ID, `environment`, `protocol` (`http`), RFC 3339 timestamps `sigterm`, `endpoint_removed`, and `process_exited`, a `shared_clock` assertion, and request counts. Restore entries identify a target `pvc` as `namespace/name` and provide RPO/RTO objectives, measured data age and recovery duration in seconds, and an integrity result. An empty object enables the static PVC and StorageClass comparison.
+
+## Source, change impact and MCP
+
+- Add `--go-source PATH --go-workload GROUP/KIND/NAMESPACE/NAME` to `scan dependencies` for local Go `net/http` literal URL calls. Use an empty group for built-in core resources, for example `/Pod/demo/demo-app`. This inspects supported package calls and records source line numbers. Dynamic expressions and client methods require further evidence.
+- Add `--impact-evidence FILE` to `plan upgrade --network-review --after PATH` to connect changed Service selectors, NetworkPolicies and ConfigMaps to supplied workload dependencies. An empty JSON object enables Kubernetes-only checks. Optional `terraform_plan` points to saved plan JSON and `services` maps managed `kubernetes_service_v1` `address` values to `namespace/name` `service` references. The command reads action names and displays workload links.
+- Start `kubewiser mcp --input PATH --namespace NAME --review-target PATH` to enable the fixed-scope `compare_network` tool. `--flows`, `--review-target-flows`, and `--review-policy-inventory` configure the saved evidence and coverage.

@@ -91,6 +91,12 @@ func newDiscovery(scope InputScope) Discovery {
 func sortedDependencies(deps map[dependencyKey]*Dependency) []Dependency {
 	out := make([]Dependency, 0, len(deps))
 	for _, d := range deps {
+		if d.Evidence == nil {
+			d.Evidence = []Evidence{}
+		}
+		if d.Observations == nil {
+			d.Observations = []Flow{}
+		}
 		slices.SortFunc(d.Evidence, evidenceOrder)
 		d.Evidence = slices.Compact(d.Evidence)
 		out = append(out, *d)

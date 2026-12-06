@@ -8,6 +8,7 @@ import (
 
 func matrixLabel(key, lang string) string {
 	labels := map[string][2]string{
+		"change-impact":          {"Change impact", "변경 영향"},
 		"shutdown":               {"Graceful shutdown review", "정상 종료 검토"},
 		"storage-portability":    {"Storage portability", "스토리지 이식성"},
 		"openshift-route":        {"OpenShift Route", "OpenShift Route"},

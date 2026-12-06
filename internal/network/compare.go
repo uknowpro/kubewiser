@@ -10,10 +10,11 @@ import (
 )
 
 type EnvironmentInput struct {
-	Set      manifest.Set
-	Scope    InputScope
-	FlowFile string
-	FlowData []byte
+	Set        manifest.Set
+	Scope      InputScope
+	FlowFile   string
+	FlowData   []byte
+	SourceCode *GoSourceInput
 }
 
 type DependencyRef struct {
@@ -64,6 +65,11 @@ func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment,
 	discovered, err := Discover(ctx, input.Set, input.Scope)
 	if err != nil {
 		return EvaluatedEnvironment{}, err
+	}
+	if input.SourceCode != nil {
+		if err := attachGoSource(ctx, &discovered, input.Set, *input.SourceCode); err != nil {
+			return EvaluatedEnvironment{}, err
+		}
 	}
 	if input.FlowData != nil {
 		if input.FlowFile != "" {
@@ -171,7 +177,10 @@ func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Com
 	}
 	slices.SortFunc(missing, dependencyOrder)
 	for _, key := range missing {
-		dep := &EvaluatedDependency{Dependency: Dependency{Workload: key.Workload, Destination: key.Destination}}
+		dep := &EvaluatedDependency{
+			Dependency: Dependency{Workload: key.Workload, Destination: key.Destination, Evidence: []Evidence{}, Observations: []Flow{}},
+			Policy:     PolicyAssessment{Result: PolicyUnknown, Backends: []BackendPolicy{}},
+		}
 		addComparisonRow(&result, ComparedPath{Before: dep, Required: true, Status: "required_missing", NextCheck: "supply_required_dependency"}, before.Scope, after.Scope)
 	}
 	return result, nil

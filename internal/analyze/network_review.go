@@ -19,16 +19,28 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 		if e.Namespace != "" {
 			dest = e.Namespace + "/" + dest
 		}
-		details := []string{row.Status}
-		for _, side := range []*network.EvaluatedDependency{row.Before, row.After} {
+		details := []string{dest + fmt.Sprintf(":%d/%s", e.Port, e.Protocol)}
+		for i, side := range []*network.EvaluatedDependency{row.Before, row.After} {
 			if side != nil {
 				details = append(details, side.Policy.Issues...)
+				for _, backend := range side.Policy.Backends[:min(3, len(side.Policy.Backends))] {
+					if backend.Result != network.PolicyAllowed {
+						stage := [2]string{"AS-IS", "TO-BE"}[i]
+						details = append(details, fmt.Sprintf("%s %s:%d %s %s", stage, backend.Backend, backend.Port,
+							backend.Result, strings.Join(backend.Policies, ", ")))
+					}
+				}
+				for _, ev := range side.Evidence[:min(2, len(side.Evidence))] {
+					if ev.File != "" {
+						details = append(details, fmt.Sprintf("%s:%d %s", ev.File, ev.Line, ev.Key))
+					}
+				}
 			}
 		}
 		rows = append(rows, MatrixRow{
 			Topic: "network-dependency", Resource: strings.TrimPrefix(ref.Workload.ID(), "/"),
 			Current: networkMatrixSide(row.Before, row.BeforeObservation), Target: networkMatrixSide(row.After, row.AfterObservation),
-			Status: row.Status, Evidence: fmt.Sprintf("%s:%d/%s · %s", dest, e.Port, e.Protocol, strings.Join(details, " · ")), Action: row.NextCheck,
+			Status: row.Status, Evidence: strings.Join(details, " · "), Action: row.NextCheck,
 		})
 	}
 	return rows

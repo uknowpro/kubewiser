@@ -77,6 +77,7 @@ func buildEvaluationInventory(set manifest.Set, defaultNS string) evaluationInve
 		inventory.sources[ref] = append(inventory.sources[ref], evaluationPod{pod: inventory.pods.pods[podRef], ref: podRef})
 	}
 	seen := map[Workload]bool{}
+	declared := map[Workload]bool{}
 	for _, r := range set.Resources {
 		ref := resourceIdentity(r, defaultNS)
 		switch ref.Kind {
@@ -110,7 +111,15 @@ func buildEvaluationInventory(set manifest.Set, defaultNS string) evaluationInve
 			inventory.unsupportedPolicy = true
 		}
 		_, path := scan.PodSpec(r)
-		if path == "" || ref.Kind == "Pod" || len(inventory.sources[ref]) > 0 {
+		if path == "" || ref.Kind == "Pod" {
+			continue
+		}
+		if declared[ref] {
+			inventory.invalid = true
+			continue
+		}
+		declared[ref] = true
+		if len(inventory.sources[ref]) > 0 {
 			continue
 		}
 		if pod, ok := declaredPod(r, ref); ok {

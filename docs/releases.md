@@ -25,6 +25,8 @@ bash scripts/release.sh v0.2.0-alpha.1
 
 Outputs are under `dist/v0.2.0-alpha.1/`: four tar.gz archives and two Windows ZIPs containing the executable, LICENSE, THIRD_PARTY_NOTICES and README, plus SHA-256 checksums and build metadata. Existing output directories are rejected. Build from a clean checkout for a release; archives embed the version and Git commit. Archives are not claimed to be byte-for-byte reproducible.
 
+Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. See [operator setup](operator.md) for building and supplying a controller image.
+
 ## GitHub release
 
 Commit and push the release preparation changes first. After reviewing CI:

@@ -31,6 +31,8 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 ## ✨ 주요 기능
 
+**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
+
 | 기능 | 할 수 있는 일 |
 | --- | --- |
 | 🔍 Manifest·API 검사 | Kubernetes 1.16~1.37 `.0`·일부 정확한 패치 스키마와 제공한 로컬 CRD로 스키마 오류, API 폐기·제거 여부를 확인합니다. |

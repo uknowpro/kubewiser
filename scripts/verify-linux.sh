@@ -21,6 +21,12 @@ if "$binary" generate --profile "$root/docs/examples/project/aks.json" --output 
   echo 'ERROR: output directory was overwritten' >&2; exit 1
 fi
 "$binary" scan helm --target-version 1.35 --namespace review "$verify_dir/drafts/chart" > "$verify_dir/helm.json"
+demo="$root/docs/examples/network-migration"
+gate_exit=0
+"$binary" compare network --before-source "$demo/before.yaml" --before-flows "$demo/before.jsonl" \
+  --after-source "$demo/after.yaml" --before-policy-inventory --after-policy-inventory \
+  --gate "$demo/ci-gate.json" > "$verify_dir/network-review.json" || gate_exit=$?
+if [ "$gate_exit" -ne 1 ]; then echo 'ERROR: network review gate exit code'; exit 1; fi
 VERIFY_DIR="$verify_dir" python3 - <<'PY'
 import json, os
 from pathlib import Path
@@ -38,6 +44,9 @@ assert any(a['id']=='KW-AKS-ROUTE' for a in plan['actions'])
 assert any(a['id']=='KW-API-REMOVED' and a['before_version']=='1.25' for a in plan['actions'])
 assert '<html' in (p/'plan.html').read_text()
 assert json.loads((p/'helm.json').read_text())['report']['documents']==0
+network=json.loads((p/'network-review.json').read_text())
+assert network['counts']=={'new_policy_block':1,'needs_target_evidence':1,'policy_allow_unchanged':1}
+assert network['gate']['status']=='failed'
 resources=[{'apiVersion':'v1','kind':'Service','metadata':{'name':f'service-{i}','namespace':'test'},'spec':{'ports':[{'port':80,'targetPort':8080}]}} for i in range(10000)]
 (p/'large.json').write_text(json.dumps({'apiVersion':'v1','kind':'List','items':resources}))
 PY
@@ -67,6 +76,11 @@ if command -v strace > /dev/null; then
   strace -f -qq -e signal=none -e trace=network -o "$verify_dir/cgroup-network.trace" "$binary" scan cgroup --source "$root/docs/examples/cgroup/workload.yaml" --cgroup-evidence "$root/docs/examples/cgroup/pools.json" --target-version 1.36 > /dev/null || cgroup_exit=$?
   if [ "$cgroup_exit" -ne 1 ] || test -s "$verify_dir/cgroup-network.trace"; then
     echo 'ERROR: cgroup review failed or made network calls' >&2; exit 1
+  fi
+  strace -f -qq -e signal=none -e trace=network -o "$verify_dir/dependency-network.trace" \
+    "$binary" compare network --before-source "$demo/before.yaml" --after-source "$demo/after.yaml" > /dev/null
+  if test -s "$verify_dir/dependency-network.trace"; then
+    echo 'ERROR: unexpected network call during dependency comparison' >&2; exit 1
   fi
   echo 'PASS: no network system calls during offline AKS plan, CEL, lifecycle and cgroup validation'
 else

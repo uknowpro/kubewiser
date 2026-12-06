@@ -31,6 +31,8 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 ## ✨ Features
 
+**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. See the [network review and demo](docs/network-review.md), [optional operator](docs/operator.md), and [14-stage implementation scope](docs/workload-assurance-roadmap.md).
+
 | Feature | What you can do |
 | --- | --- |
 | 🔍 Manifest & API inspection | Find schema errors and deprecated/removed APIs using official Kubernetes 1.16–1.37 `.0` schemas, selected exact patches and supplied local CRDs. |

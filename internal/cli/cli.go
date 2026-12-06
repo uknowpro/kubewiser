@@ -45,6 +45,7 @@ const help = `Commands: kubewiser or kubewise
   plan aks --source PATH --profile project.json [--dockerfile FILE]
   generate --profile project.json --output NEW_DIRECTORY
   mcp --input PATH [--snapshot FILE] [--chart DIR] [--values FILE] [--flows FILE]
+  mcp --input PATH --review-target PATH [--review-target-flows FILE] [--review-policy-inventory]
 Use --format json|text|markdown|html (default json); flags precede positional paths.
 Readable scan/plan/diff reports support --lang en|ko (default en).
 All analysis is offline except explicitly requested collect. No automatic downloads or apply.`
@@ -113,6 +114,10 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	runtimeEvidence := fs.String("runtime-evidence", "", "local image, cgroup and rehearsal evidence JSON")
 	platformEvidence := fs.String("platform-evidence", "", "local distribution, Route and SCC evidence JSON")
 	assuranceEvidence := fs.String("assurance-evidence", "", "local shutdown and storage rehearsal evidence JSON")
+	impactEvidence := fs.String("impact-evidence", "", "local change-impact evidence and optional Terraform Service mappings")
+	reviewTarget := fs.String("review-target", "", "operator-selected target manifests for MCP compare_network")
+	reviewTargetFlows := fs.String("review-target-flows", "", "operator-selected target Hubble JSONL for MCP compare_network")
+	reviewPolicyInventory := fs.Bool("review-policy-inventory", false, "assert complete policy inventories for MCP compare_network")
 	dockerfile := fs.String("dockerfile", "", "local Dockerfile for offline cgroup v2 application hints")
 	cgroupEvidence := fs.String("cgroup-evidence", "", "local JSON current/target node-pool cgroup evidence")
 	profile := fs.String("profile", "", "local AKS project profile JSON")
@@ -157,6 +162,12 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	if *assuranceEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
 		return fail(fmt.Errorf("shutdown and storage review requires plan upgrade --after"))
+	}
+	if *impactEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *networkReview && *after != "") {
+		return fail(fmt.Errorf("change-impact review requires plan upgrade --network-review --after"))
+	}
+	if (*reviewTarget != "" || *reviewTargetFlows != "" || *reviewPolicyInventory) && !(cmd == "mcp" && *reviewTarget != "") {
+		return fail(fmt.Errorf("scoped MCP comparison options require mcp --review-target"))
 	}
 	if *cgroupEvidence != "" && !((cmd == "scan" && sub == "cgroup") || (cmd == "plan" && sub == "upgrade")) {
 		return fail(fmt.Errorf("--cgroup-evidence is supported by scan cgroup and plan upgrade; use cgroup_pools in AKS profiles"))
@@ -561,6 +572,19 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 					}
 					p.Network = &result
 					p.Matrix = append(p.Matrix, analyze.NetworkMatrix(result)...)
+					if *impactEvidence != "" {
+						var evidence analyze.ImpactEvidence
+						if err := workloadreview.ReadJSON(*impactEvidence, "impact evidence", &evidence); err != nil {
+							return fail(err)
+						}
+						impact, err := analyze.ReviewImpact(ctx, set, proposed, *ns, result, evidence)
+						if err != nil {
+							return fail(err)
+						}
+						p.ImpactReview = &impact
+						p.Matrix = append(p.Matrix, impact.Matrix...)
+						p.Unchecked = append(p.Unchecked, impact.Unchecked...)
+					}
 				}
 				if *runtimeReview || *runtimeEvidence != "" {
 					var evidence analyze.RuntimeEvidence
@@ -630,6 +654,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return fail(fmt.Errorf("mcp requires --input or --snapshot"))
 		}
 		c := mcpserver.Config{Input: *input, Snapshot: *snapshot, Chart: *chart, Values: *values, Flows: *flows, Namespace: *ns, Profile: *profile}
+		if *reviewTarget != "" {
+			c.ReviewTarget, c.ReviewTargetFlows, c.ReviewPolicyInventory = *reviewTarget, *reviewTargetFlows, *reviewPolicyInventory
+		}
 		if *allowCluster {
 			explicitNS := false
 			fs.Visit(func(f *flag.Flag) {

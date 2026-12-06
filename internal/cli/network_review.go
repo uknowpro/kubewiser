@@ -37,6 +37,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	var mapping *string
 	var gateFile *string
 	var hideAddresses *bool
+	var goSource, goWorkload *string
 	if comparison {
 		current = networkInputFlags(fs, "before-")
 		target = networkInputFlags(fs, "after-")
@@ -45,6 +46,8 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		hideAddresses = fs.Bool("redact-external-addresses", false, "replace external hostnames and IP addresses in the report")
 	} else {
 		current = networkInputFlags(fs, "")
+		goSource = fs.String("go-source", "", "local file or directory of Go net/http call sites")
+		goWorkload = fs.String("go-workload", "", "group/kind/namespace/name for source binding")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -58,6 +61,12 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		return fail(err)
 	}
 	if !comparison {
+		if (*goSource == "") != (*goWorkload == "") {
+			return fail(fmt.Errorf("Go source discovery requires both --go-source and --go-workload"))
+		}
+		if *goSource != "" {
+			before.SourceCode = &network.GoSourceInput{Path: *goSource, WorkloadID: *goWorkload}
+		}
 		report, err := network.Inspect(ctx, before)
 		if err != nil {
 			return fail(err)

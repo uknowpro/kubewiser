@@ -122,9 +122,10 @@ func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
 
 func gateConditions(row ComparedPath) []string {
 	var result []string
-	switch {
-	case row.Status == "cannot_compare":
+	if row.Status == "cannot_compare" {
 		result = append(result, gateIncomparable)
+	}
+	switch {
 	case row.After == nil || row.After.Policy.Result == PolicyUnknown:
 		result = append(result, gateMissing)
 	case row.After.Policy.Result == PolicyDenied:
