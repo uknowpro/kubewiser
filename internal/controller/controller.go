@@ -2,8 +2,11 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"time"
 
@@ -26,6 +29,7 @@ type Spec struct {
 	TargetConfigMap        string `json:"targetConfigMap"`
 	CurrentPolicyInventory bool   `json:"currentPolicyInventory,omitempty"`
 	TargetPolicyInventory  bool   `json:"targetPolicyInventory,omitempty"`
+	GateConfigMap          string `json:"gateConfigMap,omitempty"`
 	IntervalSeconds        int    `json:"intervalSeconds,omitempty"`
 }
 
@@ -45,13 +49,14 @@ type Status struct {
 	Counts                 map[string]int     `json:"counts,omitempty"`
 	Rows                   []ReviewRow        `json:"rows,omitempty"`
 	RemainingRows          int                `json:"remainingRows,omitempty"`
+	GateBlocking           int                `json:"gateBlocking,omitempty"`
 }
 
 type Controller struct {
 	Client       dynamic.Interface
 	Namespace    string
 	PollInterval time.Duration
-	Observe      func(Status)
+	Metrics      *Metrics
 }
 
 func (c Controller) Run(ctx context.Context) error {
@@ -75,25 +80,35 @@ func (c Controller) Run(ctx context.Context) error {
 func (c Controller) sync(ctx context.Context) error {
 	res := c.Client.Resource(reviews).Namespace(c.Namespace)
 	token := ""
+	snapshot := metricSnapshot{complete: true}
 	for {
 		page, err := res.List(ctx, metav1.ListOptions{Limit: 50, Continue: token})
 		if err != nil {
+			if c.Metrics != nil {
+				c.Metrics.syncFailed()
+			}
 			return err
 		}
 		for i := range page.Items {
 			request := &page.Items[i]
-			if err := c.reconcile(ctx, res, request, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			status, err := c.reconcile(ctx, res, request, time.Now().UTC())
+			if err != nil && ctx.Err() == nil {
+				snapshot.complete = false
 				log.Printf("network review status update failed for %s: %v", request.GetName(), err)
 			}
+			snapshot.add(status)
 		}
 		token = page.GetContinue()
 		if token == "" {
+			if c.Metrics != nil {
+				c.Metrics.publish(snapshot)
+			}
 			return nil
 		}
 	}
 }
 
-func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface, request *unstructured.Unstructured, now time.Time) error {
+func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface, request *unstructured.Unstructured, now time.Time) (Status, error) {
 	var spec Spec
 	var status Status
 	value, _, _ := unstructured.NestedMap(request.Object, "spec")
@@ -104,23 +119,21 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	if interval == 0 {
 		interval = 300
 	}
-	if c.Observe != nil {
-		c.Observe(status)
-	}
 	elapsed := now.Sub(status.LastAttempt.Time)
 	if interval >= 30 && interval <= 86400 && request.GetGeneration() == status.ObservedGeneration &&
 		!status.LastAttempt.IsZero() && elapsed >= 0 && elapsed < time.Duration(interval)*time.Second {
-		return nil
+		return status, nil
 	}
 	status.ObservedGeneration = request.GetGeneration()
 	status.LastAttempt = metav1.NewTime(now)
 	status.Counts, status.Rows, status.CurrentResourceVersion, status.TargetResourceVersion, status.RemainingRows = nil, nil, "", "", 0
+	status.GateBlocking = 0
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, ObservedGeneration: status.ObservedGeneration, LastTransitionTime: metav1.NewTime(now)}
 	if specErr != nil || interval < 30 || interval > 86400 || len(validation.IsDNS1123Subdomain(spec.CurrentConfigMap)) > 0 ||
 		len(validation.IsDNS1123Subdomain(spec.TargetConfigMap)) > 0 {
 		condition.Reason, condition.Message = "InvalidSpec", "Use two local ConfigMap names and a supported interval."
 	} else {
-		err := c.evaluate(ctx, spec, &status)
+		err := c.evaluate(ctx, spec, &status, now)
 		if err != nil {
 			condition.Reason, condition.Message = "ReviewFailed", err.Error()
 		} else {
@@ -130,19 +143,19 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 		}
 	}
 	apimeta.SetStatusCondition(&status.Conditions, condition)
+	if c.Metrics != nil {
+		c.Metrics.attempt(condition.Status == metav1.ConditionTrue)
+	}
 	value, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
 	if err != nil {
-		return err
+		return status, err
 	}
 	request.Object["status"] = value
 	_, err = res.UpdateStatus(ctx, request, metav1.UpdateOptions{})
-	if err == nil && c.Observe != nil {
-		c.Observe(status)
-	}
-	return err
+	return status, err
 }
 
-func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status) error {
+func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now time.Time) error {
 	current, aVersion, err := c.input(ctx, "current", spec.CurrentConfigMap, spec.CurrentPolicyInventory)
 	if err != nil {
 		return err
@@ -151,12 +164,32 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status) err
 	if err != nil {
 		return err
 	}
-	report, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{})
+	var policy network.GatePolicy
+	if spec.GateConfigMap != "" {
+		if len(validation.IsDNS1123Subdomain(spec.GateConfigMap)) > 0 {
+			return fmt.Errorf("invalid gate ConfigMap name")
+		}
+		gate, err := c.Client.Resource(configMaps).Namespace(c.Namespace).Get(ctx, spec.GateConfigMap, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("gate ConfigMap unavailable")
+		}
+		raw, _, _ := unstructured.NestedString(gate.Object, "data", "gate.json")
+		d := json.NewDecoder(bytes.NewBufferString(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&policy) != nil || d.Decode(new(any)) != io.EOF || policy.Validate() != nil {
+			return fmt.Errorf("gate ConfigMap requires valid gate.json")
+		}
+	}
+	report, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{Required: policy.Required})
 	if err != nil {
 		return fmt.Errorf("saved inputs failed network evaluation")
 	}
 	status.CurrentResourceVersion, status.TargetResourceVersion = aVersion, bVersion
 	status.Counts = report.Counts
+	if spec.GateConfigMap != "" {
+		network.ApplyGate(&report, policy, now)
+		status.GateBlocking = report.Gate.Blocking
+	}
 	for _, row := range report.Rows {
 		if len(status.Rows) >= 20 {
 			status.RemainingRows = len(report.Rows) - len(status.Rows)

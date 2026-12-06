@@ -1,0 +1,65 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: kubewiser
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+spec:
+  selector:
+    app.kubernetes.io/name: kubewiser
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubewiser
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  endpoints:
+    - port: metrics
+      interval: 30s
+{{- if .Values.monitoring.alertsEnabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+    - name: {{ .Release.Name }}.workload-assurance
+      rules:
+        - alert: KubewiserRequiredPathReviewBlocked
+          expr: kubewiser_review_blocking_decisions{service="{{ .Release.Name }}-metrics"} > 0 and on(namespace,service,instance) kubewiser_review_sync_success == 1
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: A Kubewiser required path needs review
+            description: Inspect NetworkReview status and reproduce the comparison from the saved inputs.
+        - alert: KubewiserReviewRepeatedFailures
+          expr: increase(kubewiser_review_failures_total{service="{{ .Release.Name }}-metrics"}[15m]) >= 2
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: Kubewiser reviews are repeatedly failing
+            description: Inspect NetworkReview Ready conditions and controller logs.
+        - alert: KubewiserReviewEvidenceStale
+          expr: (time() - kubewiser_review_oldest_success_timestamp_seconds{service="{{ .Release.Name }}-metrics"} > {{ .Values.monitoring.staleAfterSeconds }}) and on(namespace,service,instance) (kubewiser_review_requests > 0) and on(namespace,service,instance) (kubewiser_review_sync_success == 1)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: Kubewiser review results are stale or missing
+            description: Check ConfigMap availability and the last successful NetworkReview result.
+{{- end }}
+{{- end }}

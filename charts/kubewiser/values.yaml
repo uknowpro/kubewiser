@@ -3,3 +3,7 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 pollInterval: 15s
+monitoring:
+  enabled: false
+  alertsEnabled: false
+  staleAfterSeconds: 1800

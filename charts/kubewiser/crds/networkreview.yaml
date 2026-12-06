@@ -29,6 +29,7 @@ spec:
                 targetConfigMap: {type: string, minLength: 1, maxLength: 253}
                 currentPolicyInventory: {type: boolean, default: false}
                 targetPolicyInventory: {type: boolean, default: false}
+                gateConfigMap: {type: string, minLength: 1, maxLength: 253}
                 intervalSeconds: {type: integer, minimum: 30, maximum: 86400, default: 300}
             status:
               type: object
