@@ -21,7 +21,7 @@ The CLI evaluates supplied Kubernetes and OpenShift inputs offline. CRI-O and co
 | 13 | 121–130 | Add shutdown rehearsal and storage portability evidence to workload reviews. |
 | 14 | 131–140 | Review supported source and change-impact inputs, verify CLI/MCP parity and prepare the single final release. |
 
-The 14 stage commits end at `fb951e6`. After `v0.3.0-alpha.1`, the approved follow-up `397bc28` shipped as `v0.3.0-alpha.2`. The audit below describes the local worktree, including changes since `v0.3.0-alpha.2`. Live OpenShift verification was deferred at the user's request.
+The 14 stage commits end at `fb951e6`. After `v0.3.0-alpha.1`, the approved follow-up `397bc28` shipped as `v0.3.0-alpha.2`. The following assurance changes reached `main` in `a208534`, the code base for `v0.3.0-alpha.3`. Live OpenShift verification was deferred at the user's request.
 
 ## Local package verification
 
@@ -31,13 +31,15 @@ An independent rebuild reconstructed the source from the `v0.3.0-alpha.2` Git sn
 
 The complete `scripts/verify-linux.sh` passed with the executables extracted from the Linux amd64 and arm64 archives in separate Alpine guests without network adapters. It covered the AKS plan, CEL, cgroup and lifecycle checks, draft generation, baseline and candidate gate exits, and a 10,000-resource schema scan. All five `strace` network probes produced empty traces on both architectures, and both positive controls recorded their intentional socket call. The demo's dependency comparison JSON was byte-identical across the two Linux builds (SHA-256 `0a0a1649b302941ab1364bbcad4adf2e5321f0bbb05b9d28aa3a88207e4dd692`). The amd64 guest also ran the shutdown rehearsal in a separate verification. [Linux verification](../scripts/verify-linux.sh)
 
-GitHub CI and the release workflow ran the CLI and Go race tests successfully on Intel and Apple Silicon for the published `397bc28` commit. macOS execution of the current worktree remains unverified. [Published CI](https://github.com/uknowpro/kubewiser/actions/runs/47647816666) · [Published release workflow](https://github.com/uknowpro/kubewiser/actions/runs/47648240187)
+GitHub CI ran Go race tests, vet, and both CLI builds and version commands successfully on Intel and Apple Silicon for `a208534`. Linux amd64 and arm64 and Windows amd64 and 386 also passed their CI jobs on that revision. [GitHub CI](https://github.com/uknowpro/kubewiser/actions/runs/47818195186)
 
 The published `v0.3.0-alpha.2` Windows amd64 archive, demo ZIP, checksum manifest and build metadata were replayed using the PowerShell commands from the offline transfer guide in a fresh directory with a Korean name. The resulting review ZIP contained the supplied inputs, the JSON and Korean HTML reports, and the original build metadata. The report showed one new policy block, one dependency that needed target evidence and one unchanged allowance. [Offline transfer guide](releases.md#offline-transfer-and-report-retention--폐쇄망-전달과-보고서-보관) · [Published assets](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.2)
 
 The standard release script produced `v0.3.0-alpha.2-local.audit.4` with the demo ZIP included in `checksums.txt`. All eight archive hashes and all 13 extracted demo file hashes matched. Both Windows executables and the Linux amd64 executable reproduced the English and Korean reports byte for byte. The bundled gate returned baseline 0 and candidate 1 with one policy block. In an isolated Linux guest with no network adapter, both the report and gate had empty network syscall traces, while a positive control recorded a socket call. Linux and macOS tarballs recorded mode 0755 for executables and 0644 for release documents.
 
 The exact verification commands from the release workflow passed on that candidate in an isolated Linux guest. The same commands rejected a ZIP with an incorrect hash. They also rejected a repackaged demo with valid outer and inner checksums when the changed candidate unexpectedly exited 0. [Release workflow](../.github/workflows/release.yml)
+
+The release script rebuilt the clean `a208534` source as `v0.3.0-alpha.2-main.a208534`. The eight archives verified against the checksum manifest, and every CLI and both Operator binaries reported that revision in their build metadata. The extracted `demo-app` reproduced both HTML reports and returned gate exits 0 and 1 on both Windows builds and on an isolated Linux amd64 guest.
 
 An isolated Alpine amd64 guest rebuilt the Linux and macOS archives and the Windows amd64 ZIP with Go 1.27.4 and a local module mirror. The emulated run reached its 25-minute limit during the Windows 386 build. A separate Linux run completed that build and verified its embedded Windows 386 target metadata. The full Go test suite and vet also passed in Alpine with loopback as the only network interface. The cluster and MCP tests used loopback for their local API fixtures.
 
