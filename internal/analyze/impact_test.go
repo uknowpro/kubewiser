@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,12 +37,66 @@ func TestImpactSavedTerraformDoesNotExposeValues(t *testing.T) {
 	if err := os.WriteFile(file, []byte(payload), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := ReviewImpact(context.Background(), set, set, "demo", network.Comparison{}, ImpactEvidence{
+	prior := network.EvaluatedDependency{
+		Dependency: network.Dependency{
+			Workload:    network.Workload{Kind: "Pod", Namespace: "demo", Name: "client"},
+			Destination: network.Endpoint{Kind: network.ServiceEndpoint, Namespace: "demo", Name: "api", Port: 80, Protocol: "TCP"},
+		},
+		Policy: network.PolicyAssessment{Result: network.PolicyAllowed},
+	}
+	target := prior
+	target.Policy.Result = network.PolicyDenied
+	comparison := network.Comparison{Rows: []network.ComparedPath{{
+		Before: &prior, After: &target, BeforeObservation: "observed_forwarded", AfterObservation: "no_flow_input",
+	}}}
+	result, err := ReviewImpact(context.Background(), set, set, "demo", comparison, ImpactEvidence{
 		TerraformPlan: file, Services: []TerraformServiceMapping{{"kubernetes_service_v1.api", "demo/api"}},
 	}, NodePoolImpactContext{})
 	if err != nil || len(result.Matrix) != 1 || !strings.Contains(result.Matrix[0].Evidence, "update") ||
-		strings.Contains(result.Matrix[0].Evidence, "example-private-value") {
+		!strings.Contains(result.Matrix[0].Evidence, "/Pod/demo/client") || strings.Contains(result.Matrix[0].Evidence, "example-private-value") {
 		t.Fatalf("impact report: %+v, %v", result, err)
+	}
+	paths := result.TerraformPaths["demo/api"]
+	if len(paths) != 1 || paths[0].Current == nil || paths[0].Target == nil ||
+		paths[0].Current.Policy != network.PolicyAllowed || paths[0].Current.Observation != "observed_forwarded" ||
+		paths[0].Target.Policy != network.PolicyDenied || paths[0].Target.Observation != "no_flow_input" {
+		t.Fatalf("mapped Terraform paths: %+v", paths)
+	}
+}
+
+func TestTerraformDeleteKeepsCurrentServiceDependencies(t *testing.T) {
+	const service = "apiVersion: v1\nkind: Service\nmetadata: {name: api, namespace: demo}"
+	before := decode(t, service)
+	after := decode(t, "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: config, namespace: demo}")
+	ambiguous := decode(t, service+"\n---\n"+service)
+	change := filepath.Join(t.TempDir(), "plan.json")
+	prior := network.EvaluatedDependency{Dependency: network.Dependency{
+		Workload:    network.Workload{Kind: "Pod", Namespace: "demo", Name: "client"},
+		Destination: network.Endpoint{Kind: network.ServiceEndpoint, Namespace: "demo", Name: "api", Port: 80, Protocol: "TCP"},
+	}}
+	comparison := network.Comparison{Rows: []network.ComparedPath{{Before: &prior, BeforeObservation: "observed_forwarded"}}}
+	evidence := ImpactEvidence{TerraformPlan: change, Services: []TerraformServiceMapping{{"kubernetes_service_v1.api", "demo/api"}}}
+	const payload = `{"format_version":"1.2","resource_changes":[{"address":"kubernetes_service_v1.api","mode":"managed","type":"kubernetes_service_v1","change":{"actions":["ACTION"]}}]}`
+	if err := os.WriteFile(change, []byte(strings.ReplaceAll(payload, "ACTION", "delete")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ReviewImpact(context.Background(), before, after, "demo", comparison, evidence, NodePoolImpactContext{})
+	row := slices.IndexFunc(result.Matrix, func(row MatrixRow) bool { return row.Resource == "terraform/demo/api" })
+	if err != nil || row < 0 || !strings.Contains(result.Matrix[row].Evidence, "delete · /Pod/demo/client") {
+		t.Fatalf("delete impact: %+v, %v", result, err)
+	}
+	paths := result.TerraformPaths["demo/api"]
+	if len(paths) != 1 || paths[0].Current == nil || paths[0].Current.Observation != "observed_forwarded" || paths[0].Target != nil {
+		t.Fatalf("delete paths: %+v", paths)
+	}
+	if _, err := ReviewImpact(context.Background(), before, ambiguous, "demo", comparison, evidence, NodePoolImpactContext{}); err == nil {
+		t.Fatal("accepted a delete mapping with an ambiguous target Service")
+	}
+	if err := os.WriteFile(change, []byte(strings.ReplaceAll(payload, "ACTION", "update")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReviewImpact(context.Background(), before, after, "demo", comparison, evidence, NodePoolImpactContext{}); err == nil {
+		t.Fatal("accepted an update mapping with no target Service")
 	}
 }
 

@@ -21,8 +21,7 @@ import (
 
 func trustClient(t *testing.T, c Config) (context.Context, *mcp.ClientSession) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	t.Cleanup(cancel)
+	ctx := t.Context()
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := NewConfigured(c).Connect(ctx, a, nil)
 	if err != nil {

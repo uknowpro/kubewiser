@@ -130,6 +130,19 @@ jobs:
           tar -xzf "kubewiser_${RELEASE_TAG}_linux_amd64.tar.gz" kubewiser kubewise
           ./kubewiser --version
           ./kubewise --version
+          cli="$PWD/kubewiser"
+          demo_dir="$RUNNER_TEMP/kubewiser-demo"
+          unzip -q "kubewiser_demo-app_${RELEASE_TAG}.zip" -d "$demo_dir"
+          (
+            cd "$demo_dir"
+            sha256sum -c SHA256SUMS.txt
+            grep -Fq '<html lang="en">' review.en.html
+            grep -Fq '<html lang="ko">' review.ko.html
+            gate_status=0
+            gate_result=$(bash docs/examples/network-migration/review-ci.sh "$cli" network-review) || gate_status=$?
+            printf '%s\n' "$gate_result"
+            [[ "$gate_status" -eq 1 && "$gate_result" == 'Network gate exits: baseline=0 candidate=1.'* ]]
+          )
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
           gh release create "$RELEASE_TAG" ./*.tar.gz ./*.zip checksums.txt build-info.txt \

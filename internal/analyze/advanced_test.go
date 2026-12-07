@@ -228,12 +228,12 @@ spec:
     - namespaceSelector: {matchLabels: {team: trusted}}
 `
 	r, e := network.NetworkPath(context.Background(), decode(t, pathPods+policy), "app/client", "app/server", "TCP", 8080)
-	if e != nil || r.Result != "unknown" {
+	if e != nil || r.Result != "unknown" || r.IngressNamespace.Namespace != "app" || r.IngressNamespace.Status != "namespace_labels_missing" {
 		t.Fatal(r, e)
 	}
 	ns := "---\napiVersion: v1\nkind: Namespace\nmetadata: {name: app, labels: {team: trusted}}\n"
 	r, e = network.NetworkPath(context.Background(), decode(t, pathPods+policy+ns), "app/client", "app/server", "TCP", 8080)
-	if e != nil || r.Result != "allowed_by_policy" {
+	if e != nil || r.Result != "allowed_by_policy" || r.IngressNamespace.Namespace != "app" || r.IngressNamespace.Status != "namespace_labels_supplied" {
 		t.Fatal(r, e)
 	}
 }

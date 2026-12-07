@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"net/netip"
 	"slices"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
@@ -16,27 +19,59 @@ import (
 )
 
 const (
-	PolicyAllowed = "allowed_by_policy"
-	PolicyDenied  = "denied_by_policy"
-	PolicyUnknown = "unknown"
-	PolicyMixed   = "mixed"
+	PolicyAllowed      = "allowed_by_policy"
+	PolicyDenied       = "denied_by_policy"
+	PolicyUnknown      = "unknown"
+	PolicyMixed        = "mixed"
+	PolicySourceEgress = "source_egress"
+
+	backendSelectionLimit = "backend_selection_limit"
+	pathCombinationLimit  = "path_combination_limit"
+	policyEvaluationLimit = "policy_evaluation_limit"
 )
 
 type BackendPolicy struct {
-	Source       string   `json:"source"`
-	Backend      string   `json:"backend"`
-	Port         int      `json:"target_port,omitempty"`
-	Ingress      string   `json:"ingress"`
-	Egress       string   `json:"egress"`
-	Result       string   `json:"policy_intent"`
-	Policies     []string `json:"policy_refs,omitempty"`
-	UsesTemplate bool     `json:"uses_template,omitempty"`
+	Scope            string                    `json:"scope,omitempty"`
+	Source           string                    `json:"source"`
+	Backend          string                    `json:"backend"`
+	Port             int                       `json:"target_port,omitempty"`
+	Ingress          string                    `json:"ingress"`
+	Egress           string                    `json:"egress"`
+	Result           string                    `json:"policy_intent"`
+	Policies         []string                  `json:"policy_refs,omitempty"`
+	UsesTemplate     bool                      `json:"uses_template,omitempty"`
+	IngressNamespace NamespaceSelectorEvidence `json:"ingress_namespace_selector,omitzero"`
+	EgressNamespace  NamespaceSelectorEvidence `json:"egress_namespace_selector,omitzero"`
+	Issues           []string                  `json:"issues,omitempty"`
 }
 
 type PolicyAssessment struct {
-	Result   string          `json:"policy_intent"`
-	Backends []BackendPolicy `json:"backends"`
-	Issues   []string        `json:"issues,omitempty"`
+	Result         string          `json:"policy_intent"`
+	Backends       []BackendPolicy `json:"backends"`
+	Issues         []string        `json:"issues,omitempty"`
+	CandidatePairs int             `json:"candidate_pairs,omitempty"`
+}
+
+type PolicyEvaluationCoverage struct {
+	TotalPaths              int `json:"total_paths"`
+	PathsWithBackendResults int `json:"paths_with_backend_results"`
+	LimitedPaths            int `json:"limited_paths"`
+	AssessedBackendPairs    int `json:"assessed_backend_pairs"`
+	WorkBudgetUsed          int `json:"work_budget_used"`
+	WorkBudgetLimit         int `json:"work_budget_limit"`
+}
+
+type evaluationBudget struct {
+	used  int
+	limit int
+}
+
+func (b *evaluationBudget) consume(cost int) bool {
+	if cost > b.limit-b.used {
+		return false
+	}
+	b.used += cost
+	return true
 }
 
 type EvaluatedDependency struct {
@@ -45,11 +80,12 @@ type EvaluatedDependency struct {
 }
 
 type EvaluatedEnvironment struct {
-	Scope           InputScope            `json:"scope"`
-	Version         string                `json:"schema_version"`
-	Dependencies    []EvaluatedDependency `json:"dependencies"`
-	UnassignedFlows int                   `json:"unassigned_flow_groups,omitempty"`
-	Unchecked       []string              `json:"unchecked"`
+	Scope           InputScope              `json:"scope"`
+	Version         string                  `json:"schema_version"`
+	Dependencies    []EvaluatedDependency   `json:"dependencies"`
+	Unresolved      []UnresolvedDestination `json:"unresolved_destinations,omitempty"`
+	UnassignedFlows int                     `json:"unassigned_flow_groups,omitempty"`
+	Unchecked       []string                `json:"unchecked"`
 }
 
 type evaluationPod struct {
@@ -64,6 +100,8 @@ type evaluationInventory struct {
 	declarations      []evaluationPod
 	namespaces        map[string]map[string]string
 	policies          map[string][]netv1.NetworkPolicy
+	egressWork        map[string]int
+	clusterIPs        map[netip.Addr]bool
 	unsupportedPolicy bool
 	invalid           bool
 }
@@ -72,14 +110,41 @@ func buildEvaluationInventory(set manifest.Set, defaultNS string) evaluationInve
 	inventory := evaluationInventory{
 		pods: buildPodInventory(set, defaultNS), sources: map[Workload][]evaluationPod{},
 		namespaces: map[string]map[string]string{}, policies: map[string][]netv1.NetworkPolicy{},
+		egressWork: map[string]int{}, clusterIPs: map[netip.Addr]bool{},
 	}
-	for podRef, ref := range inventory.pods.workloads {
+	rememberIP := func(s string) {
+		if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
+			inventory.clusterIPs[ip.Unmap()] = true
+		}
+	}
+	for _, pod := range inventory.pods.pods {
+		rememberIP(pod.Status.PodIP)
+		for _, ip := range pod.Status.PodIPs {
+			rememberIP(ip.IP)
+		}
+	}
+	for _, svc := range inventory.pods.services {
+		rememberIP(svc.Spec.ClusterIP)
+		for _, ip := range svc.Spec.ClusterIPs {
+			rememberIP(ip)
+		}
+		for _, ip := range svc.Spec.ExternalIPs {
+			rememberIP(ip)
+		}
+		for _, ingress := range svc.Status.LoadBalancer.Ingress {
+			rememberIP(ingress.IP)
+		}
+	}
+	for _, podRef := range slices.Sorted(maps.Keys(inventory.pods.workloads)) {
+		ref := inventory.pods.workloads[podRef]
 		inventory.sources[ref] = append(inventory.sources[ref], evaluationPod{pod: inventory.pods.pods[podRef], ref: podRef})
 	}
 	seen := map[Workload]bool{}
 	declared := map[Workload]bool{}
 	for _, r := range set.Resources {
 		ref := resourceIdentity(r, defaultNS)
+		api := manifest.String(r.Object, "apiVersion")
+		inventory.unsupportedPolicy = inventory.unsupportedPolicy || unsupportedNetworkPolicy(ref.Kind, api)
 		switch ref.Kind {
 		case "Namespace":
 			ns, ok := typedObject[core.Namespace](r)
@@ -95,8 +160,7 @@ func buildEvaluationInventory(set manifest.Set, defaultNS string) evaluationInve
 			labels["kubernetes.io/metadata.name"] = ref.Name
 			inventory.namespaces[ref.Name] = labels
 		case "NetworkPolicy":
-			if manifest.String(r.Object, "apiVersion") != "networking.k8s.io/v1" {
-				inventory.unsupportedPolicy = true
+			if api != "networking.k8s.io/v1" {
 				continue
 			}
 			var policy netv1.NetworkPolicy
@@ -107,8 +171,13 @@ func buildEvaluationInventory(set manifest.Set, defaultNS string) evaluationInve
 			seen[ref] = true
 			policy.Namespace = ref.Namespace
 			inventory.policies[ref.Namespace] = append(inventory.policies[ref.Namespace], policy)
-		case "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy", "GlobalNetworkPolicy", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy":
-			inventory.unsupportedPolicy = true
+			inventory.egressWork[ref.Namespace] += egressPolicyWork(policy)
+		case "Node":
+			if api == "v1" {
+				for _, address := range manifest.Slice(manifest.At(r.Object, "status", "addresses")) {
+					rememberIP(manifest.String(manifest.Map(address), "address"))
+				}
+			}
 		}
 		_, path := scan.PodSpec(r)
 		if path == "" || ref.Kind == "Pod" {
@@ -146,23 +215,44 @@ func declaredPod(r manifest.Resource, w Workload) (evaluationPod, bool) {
 
 // Evaluate uses supplied policy and endpoint declarations. Its result describes policy intent.
 func Evaluate(ctx context.Context, set manifest.Set, discovery Discovery) (EvaluatedEnvironment, error) {
+	return evaluatePolicies(ctx, set, discovery, maxEnvironmentEntries)
+}
+
+func evaluatePolicies(ctx context.Context, set manifest.Set, discovery Discovery, workLimit int) (EvaluatedEnvironment, error) {
 	result := EvaluatedEnvironment{
 		Scope: discovery.Scope, Version: discovery.Version, UnassignedFlows: discovery.UnassignedFlows,
-		Unchecked: discovery.Unchecked, Dependencies: []EvaluatedDependency{},
+		Unchecked: discovery.Unchecked, Dependencies: []EvaluatedDependency{}, Unresolved: discovery.Unresolved,
 	}
 	inventory := buildEvaluationInventory(set, discovery.Scope.Namespace)
-	work := 0
+	budget := evaluationBudget{limit: workLimit}
+	coverage := PolicyEvaluationCoverage{TotalPaths: len(discovery.Dependencies), WorkBudgetLimit: workLimit}
 	for _, d := range discovery.Dependencies {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		p := assessDependency(inventory, discovery.Scope, d, &work)
+		p := assessDependency(inventory, discovery.Scope, d, &budget)
+		for _, issue := range p.Issues {
+			if issue == backendSelectionLimit || issue == pathCombinationLimit || issue == policyEvaluationLimit {
+				coverage.LimitedPaths++
+				break
+			}
+		}
+		if len(p.Backends) > 0 {
+			coverage.PathsWithBackendResults++
+			coverage.AssessedBackendPairs += len(p.Backends)
+		}
 		result.Dependencies = append(result.Dependencies, EvaluatedDependency{Dependency: d, Policy: p})
+	}
+	if coverage.LimitedPaths > 0 {
+		coverage.WorkBudgetUsed = budget.used
+		result.Scope.PolicyCoverage = &coverage
+		result.Scope.CoverageIssues = append(slices.Clone(result.Scope.CoverageIssues), fmt.Sprintf(
+			"policy_evaluation_partial: %d of %d paths limited, %d backend pairs assessed", coverage.LimitedPaths, coverage.TotalPaths, coverage.AssessedBackendPairs))
 	}
 	return result, nil
 }
 
-func assessDependency(inventory evaluationInventory, scope InputScope, d Dependency, work *int) PolicyAssessment {
+func assessDependency(inventory evaluationInventory, scope InputScope, d Dependency, budget *evaluationBudget) PolicyAssessment {
 	result := PolicyAssessment{Result: PolicyUnknown, Backends: []BackendPolicy{}}
 	if !scope.PoliciesKnown || inventory.invalid {
 		result.Issues = append(result.Issues, "policy_inventory_incomplete")
@@ -170,36 +260,55 @@ func assessDependency(inventory evaluationInventory, scope InputScope, d Depende
 	if inventory.unsupportedPolicy {
 		result.Issues = append(result.Issues, "unsupported_policy_resources")
 	}
+	external := d.Destination.Kind == HostEndpoint || d.Destination.Kind == IPEndpoint
+	if external {
+		result.Issues = append(result.Issues, "external_path_requires_dns_routing_firewall_and_target_evidence")
+	}
 	sources := inventory.sources[d.Workload]
 	if len(sources) == 0 {
 		result.Issues = append(result.Issues, "source_workload_unavailable")
 		return result
 	}
-	backends, service, issue := inventory.targets(d.Destination, work)
+	if external {
+		return assessExternalEgress(inventory, scope, d.Destination, sources, result, budget)
+	}
+	backends, service, issue := inventory.targets(d.Destination, budget)
 	if issue != "" {
 		result.Issues = append(result.Issues, issue)
 		return result
 	}
-	if len(sources) > 200 || len(backends) > 200 || len(sources)*len(backends) > 1000 {
-		result.Issues = append(result.Issues, "path_combination_limit")
+	pairs := len(sources) * len(backends)
+	if len(sources) > 200 || len(backends) > 200 || pairs > 1000 {
+		result.CandidatePairs = pairs
+		result.Issues = append(result.Issues, pathCombinationLimit)
 		return result
 	}
-	allowed, denied, unknown := 0, 0, 0
+	slices.SortFunc(backends, func(a, b evaluationPod) int { return cmp.Compare(a.ref, b.ref) })
 	for _, src := range sources {
 		for _, dst := range backends {
+			in, out := inventory.policies[dst.pod.Namespace], inventory.policies[src.pod.Namespace]
+			if !budget.consume(1 + len(in) + len(out)) {
+				result.CandidatePairs = pairs
+				result.Issues = append(result.Issues, policyEvaluationLimit)
+				return result
+			}
 			port, resolved := d.Destination.Port, true
 			if service != nil {
 				port, resolved = serviceTargetPort(*service, dst.pod, port, d.Destination.Protocol)
 			}
-			in, out := inventory.policies[dst.pod.Namespace], inventory.policies[src.pod.Namespace]
-			*work += 1 + len(in) + len(out)
-			if *work > maxEnvironmentEntries {
-				return PolicyAssessment{Result: PolicyUnknown, Backends: []BackendPolicy{}, Issues: append(result.Issues, "policy_evaluation_limit")}
-			}
 			row := BackendPolicy{Source: src.ref, Backend: dst.ref, Port: port, Ingress: PolicyUnknown, Egress: PolicyUnknown, Result: PolicyUnknown, UsesTemplate: src.template || dst.template}
-			if resolved && !src.pod.Spec.HostNetwork && !dst.pod.Spec.HostNetwork {
-				i := direction(in, dst.pod, src.pod, dst.pod, true, inventory.namespaces, d.Destination.Protocol, port)
-				e := direction(out, src.pod, dst.pod, dst.pod, false, inventory.namespaces, d.Destination.Protocol, port)
+			if src.pod.Spec.HostNetwork {
+				row.Issues = append(row.Issues, "source_host_network_cni_specific")
+			}
+			if dst.pod.Spec.HostNetwork {
+				row.Issues = append(row.Issues, "backend_host_network_cni_specific")
+			}
+			if !resolved {
+				row.Issues = append(row.Issues, "service_target_port_unresolved")
+			}
+			if len(row.Issues) == 0 {
+				i := direction(in, dst.pod, src.pod, dst.pod, true, inventory.namespaces, d.Destination.Protocol, port, &row.IngressNamespace)
+				e := direction(out, src.pod, dst.pod, dst.pod, false, inventory.namespaces, d.Destination.Protocol, port, &row.EgressNamespace)
 				row.Ingress, row.Egress = state(i), state(e)
 				inSnapshotScope := scope.InputKind != "snapshot" || scope.Namespace == "" ||
 					(src.pod.Namespace == scope.Namespace && dst.pod.Namespace == scope.Namespace)
@@ -209,19 +318,24 @@ func assessDependency(inventory evaluationInventory, scope InputScope, d Depende
 				row.Policies = policyReferences(in, out, dst.pod, src.pod)
 			}
 			result.Backends = append(result.Backends, row)
-			switch row.Result {
-			case PolicyAllowed:
-				allowed++
-			case PolicyDenied:
-				denied++
-			default:
-				unknown++
-			}
 		}
 	}
-	slices.SortFunc(result.Backends, func(a, b BackendPolicy) int {
-		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Backend, b.Backend), cmp.Compare(a.Port, b.Port))
-	})
+	result.summarizeBackends()
+	return result
+}
+
+func (result *PolicyAssessment) summarizeBackends() {
+	allowed, denied, unknown := 0, 0, 0
+	for _, row := range result.Backends {
+		switch row.Result {
+		case PolicyAllowed:
+			allowed++
+		case PolicyDenied:
+			denied++
+		default:
+			unknown++
+		}
+	}
 	switch {
 	case allowed > 0 && denied > 0:
 		result.Result = PolicyMixed
@@ -232,10 +346,9 @@ func assessDependency(inventory evaluationInventory, scope InputScope, d Depende
 	case allowed > 0:
 		result.Result = PolicyAllowed
 	}
-	return result
 }
 
-func (i evaluationInventory) targets(e Endpoint, work *int) ([]evaluationPod, *core.Service, string) {
+func (i evaluationInventory) targets(e Endpoint, budget *evaluationBudget) ([]evaluationPod, *core.Service, string) {
 	switch e.Kind {
 	case PodEndpoint:
 		key := namespaceName(e.Namespace, e.Name)
@@ -244,13 +357,13 @@ func (i evaluationInventory) targets(e Endpoint, work *int) ([]evaluationPod, *c
 		}
 		return nil, nil, "destination_pod_unavailable"
 	case ServiceEndpoint:
-		return i.serviceTargets(namespaceName(e.Namespace, e.Name), work)
+		return i.serviceTargets(namespaceName(e.Namespace, e.Name), budget)
 	default:
-		return nil, nil, "external_path_requires_dns_routing_firewall_and_target_evidence"
+		return nil, nil, "unsupported_destination_kind"
 	}
 }
 
-func (i evaluationInventory) serviceTargets(key string, work *int) ([]evaluationPod, *core.Service, string) {
+func (i evaluationInventory) serviceTargets(key string, budget *evaluationBudget) ([]evaluationPod, *core.Service, string) {
 	s, ok := i.pods.services[key]
 	if !ok {
 		return nil, nil, "destination_service_unavailable"
@@ -258,9 +371,8 @@ func (i evaluationInventory) serviceTargets(key string, work *int) ([]evaluation
 	if len(s.Spec.Selector) == 0 || s.Spec.Type == core.ServiceTypeExternalName {
 		return nil, nil, "service_has_no_local_selector"
 	}
-	*work += len(i.pods.pods) + len(i.declarations)
-	if *work > maxEnvironmentEntries {
-		return nil, nil, "backend_selection_limit"
+	if !budget.consume(len(i.pods.pods) + len(i.declarations)) {
+		return nil, nil, backendSelectionLimit
 	}
 	var targets []evaluationPod
 	for name, pod := range i.pods.pods {

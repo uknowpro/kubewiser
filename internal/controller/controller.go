@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/network"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -23,6 +25,9 @@ import (
 
 var reviews = schema.GroupVersionResource{Group: "assurance.kubewiser.io", Version: "v1alpha1", Resource: "networkreviews"}
 var configMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+var errEvidenceMissing = errors.New("saved evidence missing")
+
+const reviewTimeout = 30 * time.Second
 
 type Spec struct {
 	CurrentConfigMap       string `json:"currentConfigMap"`
@@ -46,6 +51,7 @@ type Status struct {
 	Conditions             []metav1.Condition `json:"conditions"`
 	CurrentResourceVersion string             `json:"currentResourceVersion,omitempty"`
 	TargetResourceVersion  string             `json:"targetResourceVersion,omitempty"`
+	GateResourceVersion    string             `json:"gateResourceVersion,omitempty"`
 	Counts                 map[string]int     `json:"counts,omitempty"`
 	Rows                   []ReviewRow        `json:"rows,omitempty"`
 	RemainingRows          int                `json:"remainingRows,omitempty"`
@@ -90,6 +96,9 @@ func (c Controller) sync(ctx context.Context) error {
 			return err
 		}
 		for i := range page.Items {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			request := &page.Items[i]
 			status, err := c.reconcile(ctx, res, request, time.Now().UTC())
 			if err != nil && ctx.Err() == nil {
@@ -126,17 +135,25 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	}
 	status.ObservedGeneration = request.GetGeneration()
 	status.LastAttempt = metav1.NewTime(now)
-	status.Counts, status.Rows, status.CurrentResourceVersion, status.TargetResourceVersion, status.RemainingRows = nil, nil, "", "", 0
-	status.GateBlocking = 0
+	status.Counts, status.Rows = nil, nil
+	status.CurrentResourceVersion, status.TargetResourceVersion, status.GateResourceVersion = "", "", ""
+	status.RemainingRows, status.GateBlocking = 0, 0
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, ObservedGeneration: status.ObservedGeneration, LastTransitionTime: metav1.NewTime(now)}
 	if specErr != nil || interval < 30 || interval > 86400 || len(validation.IsDNS1123Subdomain(spec.CurrentConfigMap)) > 0 ||
 		len(validation.IsDNS1123Subdomain(spec.TargetConfigMap)) > 0 {
 		condition.Reason, condition.Message = "InvalidSpec", "Use two local ConfigMap names and a supported interval."
 	} else {
-		err := c.evaluate(ctx, spec, &status, now)
-		if err != nil {
+		evalCtx, cancel := context.WithTimeout(ctx, reviewTimeout)
+		err := c.evaluate(evalCtx, spec, &status, now)
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return status, ctx.Err()
+		case errors.Is(err, errEvidenceMissing):
+			condition.Reason, condition.Message = "EvidenceMissing", err.Error()
+		case err != nil:
 			condition.Reason, condition.Message = "ReviewFailed", err.Error()
-		} else {
+		default:
 			t := metav1.NewTime(now)
 			status.LastSuccess = &t
 			condition.Status, condition.Reason, condition.Message = metav1.ConditionTrue, "ReviewComplete", "Analysis completed. See comparison counts and review rows."
@@ -144,7 +161,7 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	}
 	apimeta.SetStatusCondition(&status.Conditions, condition)
 	if c.Metrics != nil {
-		c.Metrics.attempt(condition.Status == metav1.ConditionTrue)
+		c.Metrics.attempt(condition.Reason == "ReviewFailed" || condition.Reason == "InvalidSpec")
 	}
 	value, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
 	if err != nil {
@@ -165,13 +182,14 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 		return err
 	}
 	var policy network.GatePolicy
+	var gateVersion string
 	if spec.GateConfigMap != "" {
 		if len(validation.IsDNS1123Subdomain(spec.GateConfigMap)) > 0 {
 			return fmt.Errorf("invalid gate ConfigMap name")
 		}
 		gate, err := c.Client.Resource(configMaps).Namespace(c.Namespace).Get(ctx, spec.GateConfigMap, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("gate ConfigMap unavailable")
+			return configMapReadError("gate", err)
 		}
 		raw, _, _ := unstructured.NestedString(gate.Object, "data", "gate.json")
 		d := json.NewDecoder(bytes.NewBufferString(raw))
@@ -179,12 +197,14 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 		if d.Decode(&policy) != nil || d.Decode(new(any)) != io.EOF || policy.Validate() != nil {
 			return fmt.Errorf("gate ConfigMap requires valid gate.json")
 		}
+		gateVersion = gate.GetResourceVersion()
 	}
 	report, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{Required: policy.Required})
 	if err != nil {
 		return fmt.Errorf("saved inputs failed network evaluation")
 	}
 	status.CurrentResourceVersion, status.TargetResourceVersion = aVersion, bVersion
+	status.GateResourceVersion = gateVersion
 	status.Counts = report.Counts
 	if spec.GateConfigMap != "" {
 		network.ApplyGate(&report, policy, now)
@@ -207,10 +227,17 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 func (c Controller) input(ctx context.Context, id, name string, policies bool) (network.EnvironmentInput, string, error) {
 	cm, err := c.Client.Resource(configMaps).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return network.EnvironmentInput{}, "", fmt.Errorf("%s input ConfigMap unavailable", id)
+		return network.EnvironmentInput{}, "", configMapReadError(id, err)
 	}
 	input, err := configMapInput(ctx, id, c.Namespace, cm, policies)
 	return input, cm.GetResourceVersion(), err
+}
+
+func configMapReadError(input string, err error) error {
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("%s ConfigMap: %w", input, errEvidenceMissing)
+	}
+	return fmt.Errorf("%s ConfigMap unavailable", input)
 }
 
 func configMapInput(ctx context.Context, id, namespace string, cm *unstructured.Unstructured, policies bool) (network.EnvironmentInput, error) {
@@ -225,6 +252,9 @@ func configMapInput(ctx context.Context, id, namespace string, cm *unstructured.
 	in := network.EnvironmentInput{Set: set, Scope: network.InputScope{Environment: id, InputKind: "configmap", Namespace: namespace, PoliciesKnown: policies}}
 	if flows, ok := data["flows.jsonl"]; ok {
 		in.FlowData = []byte(flows)
+	}
+	if capture, ok := data["flow-capture.json"]; ok {
+		in.CaptureData = []byte(capture)
 	}
 	return in, nil
 }

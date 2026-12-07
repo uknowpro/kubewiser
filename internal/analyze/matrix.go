@@ -19,6 +19,7 @@ type MatrixRow struct {
 	Status   string `json:"status"`
 	Evidence string `json:"evidence"`
 	Action   string `json:"action"`
+	Required bool   `json:"required,omitempty"`
 }
 
 func BuildMatrix(p *Plan) {

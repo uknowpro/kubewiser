@@ -23,9 +23,7 @@ fi
 "$binary" scan helm --target-version 1.35 --namespace review "$verify_dir/drafts/chart" > "$verify_dir/helm.json"
 demo="$root/docs/examples/network-migration"
 gate_exit=0
-"$binary" compare network --before-source "$demo/before.yaml" --before-flows "$demo/before.jsonl" \
-  --after-source "$demo/after.yaml" --before-policy-inventory --after-policy-inventory \
-  --gate "$demo/ci-gate.json" > "$verify_dir/network-review.json" || gate_exit=$?
+bash "$demo/review-ci.sh" "$binary" "$verify_dir/network-review" || gate_exit=$?
 if [ "$gate_exit" -ne 1 ]; then echo 'ERROR: network review gate exit code'; exit 1; fi
 (
   cd "$root"
@@ -50,9 +48,12 @@ assert any(a['id']=='KW-AKS-ROUTE' for a in plan['actions'])
 assert any(a['id']=='KW-API-REMOVED' and a['before_version']=='1.25' for a in plan['actions'])
 assert '<html' in (p/'plan.html').read_text()
 assert json.loads((p/'helm.json').read_text())['report']['documents']==0
-network=json.loads((p/'network-review.json').read_text())
+baseline=json.loads((p/'network-review/baseline.json').read_text())
+network=json.loads((p/'network-review/candidate.json').read_text())
+assert baseline['gate']['status']=='passed' and baseline['gate']['required_rows']==1
 assert network['counts']=={'new_policy_block':1,'needs_target_evidence':1,'policy_allow_unchanged':1}
 assert network['gate']['status']=='failed'
+assert network['gate']['decisions'][0]['condition']=='target_policy_block'
 combined=json.loads((p/'combined-review.json').read_text())
 assert combined['network_comparison']['counts']['new_policy_block']==1
 assert combined['cgroup']['pools'][0]['status']=='mode_change'

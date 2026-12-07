@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -76,6 +77,9 @@ func ScanGoHTTP(ctx context.Context, path string, options GoHTTPOptions) ([]HTTP
 		if ast.IsGenerated(file) && !options.IncludeGenerated {
 			return nil
 		}
+		if info.IsDir() && requiresIgnoreBuildTag(file) {
+			return nil
+		}
 		httpAliases := importAliases(file, "net/http", "http")
 		osAliases := importAliases(file, "os", "os")
 		changed := reassignedIdentifiers(file)
@@ -117,6 +121,30 @@ func ScanGoHTTP(ctx context.Context, path string, options GoHTTPOptions) ([]HTTP
 		err = fmt.Errorf("no supported Go source files")
 	}
 	return hints, skipped, err
+}
+
+// A Go tool with the conventional ignore tag can still be run by naming its file.
+func requiresIgnoreBuildTag(file *ast.File) bool {
+	legacyIgnore := false
+	for _, group := range file.Comments {
+		if group.Pos() >= file.Package {
+			break
+		}
+		for _, comment := range group.List {
+			modern := constraint.IsGoBuild(comment.Text)
+			if !modern && (group == file.Doc || !constraint.IsPlusBuild(comment.Text)) {
+				continue
+			}
+			expr, _ := constraint.Parse(comment.Text)
+			tag, ok := expr.(*constraint.TagExpr)
+			ignore := ok && tag.Tag == "ignore"
+			if modern {
+				return ignore
+			}
+			legacyIgnore = legacyIgnore || ignore
+		}
+	}
+	return legacyIgnore
 }
 
 func importAliases(file *ast.File, path, defaultName string) map[string]bool {

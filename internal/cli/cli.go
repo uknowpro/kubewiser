@@ -31,8 +31,8 @@ const help = `Commands: kubewiser or kubewise
   scan snapshot --target-version VERSION SNAPSHOT
   scan network [--flows HUBBLE.jsonl] [--namespace NS] PATH
   scan network --snapshot FILE [--flows HUBBLE.jsonl]
-  scan dependencies --source PATH [--flows HUBBLE.jsonl] [--policy-inventory]
-  compare network --before-source PATH --after-source PATH [--before-flows HUBBLE.jsonl]
+  scan dependencies --source PATH [--flows HUBBLE.jsonl] [--policy-inventory] [--redact-addresses]
+  compare network --before-source PATH --after-source PATH [--before-flows HUBBLE.jsonl] [--before-flow-capture JSON] [--redact-addresses]
   scan path --source PATH --source-pod NS/NAME --destination-pod NS/NAME --port PORT [--protocol TCP]
   scan cgroup [--source PATH] [--dockerfile FILE] [--cgroup-evidence FILE] [--target-version VERSION]
   scan lifecycle --source PATH [--profile FILE] [--format html]
@@ -42,7 +42,7 @@ const help = `Commands: kubewiser or kubewise
   plan upgrade --source PATH --from VERSION --to VERSION [--after PATH] [--cgroup-evidence FILE] [--dockerfile FILE]
   plan upgrade --snapshot FILE --from VERSION --to VERSION
   plan migrate --source PATH --from eks --to aks
-  plan aks --source PATH --profile project.json [--dockerfile FILE]
+  plan aks --source PATH --profile project.json [--after PATH] [--platform-evidence FILE] [--dockerfile FILE]
   generate --profile project.json --output NEW_DIRECTORY
   mcp --input PATH [--snapshot FILE] [--chart DIR] [--values FILE] [--flows FILE]
   mcp --input PATH --dependency-review [--go-source PATH --go-workload ID] [--policy-inventory]
@@ -111,13 +111,16 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	networkReview := fs.Bool("network-review", false, "include dependency comparison in an upgrade plan with --after")
 	networkInventory := fs.Bool("network-policy-inventory", false, "assert both supplied environments cover relevant NetworkPolicies")
 	afterFlows := fs.String("after-flows", "", "saved Hubble JSONL from the target environment")
+	flowCapture := fs.String("flow-capture", "", "JSON scope for saved Hubble flows")
+	afterFlowCapture := fs.String("after-flow-capture", "", "JSON scope for saved target Hubble flows in plan upgrade")
 	runtimeReview := fs.Bool("runtime-review", false, "compare supplied Node and workload runtime inventory")
 	runtimeEvidence := fs.String("runtime-evidence", "", "local image, cgroup and rehearsal evidence JSON")
-	platformEvidence := fs.String("platform-evidence", "", "local distribution, Route and SCC evidence JSON")
+	platformEvidence := fs.String("platform-evidence", "", "local distribution, feature, Route and SCC evidence JSON")
 	assuranceEvidence := fs.String("assurance-evidence", "", "local shutdown and storage rehearsal evidence JSON")
 	impactEvidence := fs.String("impact-evidence", "", "local change-impact evidence and optional Terraform Service mappings")
 	reviewTarget := fs.String("review-target", "", "operator-selected target manifests for MCP compare_network")
 	reviewTargetFlows := fs.String("review-target-flows", "", "operator-selected target Hubble JSONL for MCP compare_network")
+	reviewTargetCapture := fs.String("review-target-flow-capture", "", "operator-selected JSON scope for target Hubble flows")
 	reviewPolicyInventory := fs.Bool("review-policy-inventory", false, "assert complete policy inventories for MCP compare_network")
 	dockerfile := fs.String("dockerfile", "", "local Dockerfile for offline cgroup v2 application hints")
 	cgroupEvidence := fs.String("cgroup-evidence", "", "local JSON current/target node-pool cgroup evidence")
@@ -145,10 +148,14 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	allowCluster := fs.Bool("allow-cluster", false, "explicitly enable scoped MCP collection")
 	var dependencyReview, dependencyInventory bool
 	var dependencySource *network.GoSourceInput
+	var reviewProject, reviewEnvironment, reviewTargetEnvironment string
 	if cmd == "mcp" {
 		fs.BoolVar(&dependencyReview, "dependency-review", false, "enable scoped MCP dependency discovery")
 		fs.BoolVar(&dependencyInventory, "policy-inventory", false, "assert supplied policies cover both endpoints for dependency discovery")
 		dependencySource = goSourceFlags(fs)
+		fs.StringVar(&reviewProject, "project", "", "stable project identifier for MCP network reports")
+		fs.StringVar(&reviewEnvironment, "environment", "", "stable label for the current MCP environment")
+		fs.StringVar(&reviewTargetEnvironment, "review-target-environment", "", "stable label for the target MCP environment")
 	}
 	if e := fs.Parse(restArgs); e != nil {
 		return 2
@@ -159,14 +166,15 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if *after != "" && !(cmd == "plan" && (sub == "upgrade" || sub == "aks")) {
 		return fail(fmt.Errorf("--after requires plan upgrade or plan aks"))
 	}
-	if (*networkReview || *networkInventory || *afterFlows != "") && !(cmd == "plan" && sub == "upgrade" && *networkReview && *after != "") {
+	upgradeNetwork := cmd == "plan" && sub == "upgrade" && *networkReview && *after != ""
+	if (*networkReview || *networkInventory || *afterFlows != "" || *afterFlowCapture != "") && !upgradeNetwork {
 		return fail(fmt.Errorf("network comparison options require plan upgrade --network-review --after"))
 	}
 	if (*runtimeReview || *runtimeEvidence != "") && !(cmd == "plan" && sub == "upgrade" && *after != "") {
 		return fail(fmt.Errorf("runtime review requires plan upgrade --after"))
 	}
-	if *platformEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
-		return fail(fmt.Errorf("platform review requires plan upgrade --after"))
+	if *platformEvidence != "" && !(cmd == "plan" && (sub == "upgrade" || sub == "aks") && *after != "") {
+		return fail(fmt.Errorf("platform review requires plan upgrade or plan aks with --after"))
 	}
 	if *assuranceEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *after != "") {
 		return fail(fmt.Errorf("shutdown and storage review requires plan upgrade --after"))
@@ -174,8 +182,15 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if *impactEvidence != "" && !(cmd == "plan" && sub == "upgrade" && *networkReview && *after != "") {
 		return fail(fmt.Errorf("change-impact review requires plan upgrade --network-review --after"))
 	}
-	if (*reviewTarget != "" || *reviewTargetFlows != "" || *reviewPolicyInventory) && !(cmd == "mcp" && *reviewTarget != "") {
+	if (*reviewTarget != "" || *reviewTargetFlows != "" || *reviewTargetCapture != "" || *reviewPolicyInventory || reviewTargetEnvironment != "") &&
+		!(cmd == "mcp" && *reviewTarget != "") {
 		return fail(fmt.Errorf("scoped MCP comparison options require mcp --review-target"))
+	}
+	if *flowCapture != "" && !upgradeNetwork && !(cmd == "mcp" && (dependencyReview || *reviewTarget != "")) {
+		return fail(fmt.Errorf("--flow-capture requires plan upgrade --network-review --after or a scoped MCP dependency or comparison tool"))
+	}
+	if *flowCapture != "" && *flows == "" || *afterFlowCapture != "" && *afterFlows == "" || *reviewTargetCapture != "" && *reviewTargetFlows == "" {
+		return fail(fmt.Errorf("Hubble capture scope requires saved flows for the same environment"))
 	}
 	if *cgroupEvidence != "" && !((cmd == "scan" && sub == "cgroup") || (cmd == "plan" && sub == "upgrade")) {
 		return fail(fmt.Errorf("--cgroup-evidence is supported by scan cgroup and plan upgrade; use cgroup_pools in AKS profiles"))
@@ -564,7 +579,8 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 					return fail(err)
 				}
 				if *networkReview {
-					current := network.EnvironmentInput{Set: set, FlowFile: *flows, Scope: network.InputScope{Environment: "current", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
+					current := network.EnvironmentInput{Set: set, FlowFile: *flows, CaptureFile: *flowCapture,
+						Scope: network.InputScope{Environment: "current", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
 					if *snapshot != "" {
 						current.Scope.InputKind = "snapshot"
 						saved, err := cluster.Read(*snapshot)
@@ -573,7 +589,8 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 						}
 						current.Scope.PoliciesKnown = *networkInventory && len(saved.Gaps) == 0 && len(saved.Redacted) == 0
 					}
-					target := network.EnvironmentInput{Set: proposed, FlowFile: *afterFlows, Scope: network.InputScope{Environment: "target", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
+					target := network.EnvironmentInput{Set: proposed, FlowFile: *afterFlows, CaptureFile: *afterFlowCapture,
+						Scope: network.InputScope{Environment: "target", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
 					result, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{})
 					if err != nil {
 						return fail(err)
@@ -602,7 +619,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 							return fail(err)
 						}
 					}
-					result, err := analyze.ReviewRuntime(ctx, set, proposed, evidence)
+					result, err := analyze.ReviewRuntime(ctx, set, proposed, evidence, cgroupPools)
 					if err != nil {
 						return fail(err)
 					}
@@ -670,8 +687,18 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if (goSource != nil || dependencyInventory) && !dependencyReview {
 			return fail(fmt.Errorf("MCP dependency options require --dependency-review"))
 		}
+		if (reviewProject != "" || reviewEnvironment != "") && !dependencyReview && *reviewTarget == "" {
+			return fail(fmt.Errorf("MCP report labels require --dependency-review or --review-target"))
+		}
+		if err := (network.InputScope{Project: reviewProject, Environment: reviewEnvironment}).ValidateIdentity(); err != nil {
+			return fail(err)
+		}
+		if err := (network.InputScope{Environment: reviewTargetEnvironment}).ValidateIdentity(); err != nil {
+			return fail(err)
+		}
 		if dependencyReview {
-			current := workloadreview.Input{Source: *input, Flows: *flows, Namespace: *ns, PolicyInventory: dependencyInventory, SourceCode: goSource}
+			current := workloadreview.Input{Source: *input, Flows: *flows, FlowCapture: *flowCapture, Namespace: *ns, PolicyInventory: dependencyInventory, SourceCode: goSource,
+				Project: reviewProject, Environment: reviewEnvironment}
 			if current.Source == "" {
 				current.Snapshot = *snapshot
 			}
@@ -679,6 +706,8 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		if *reviewTarget != "" {
 			c.ReviewTarget, c.ReviewTargetFlows, c.ReviewPolicyInventory = *reviewTarget, *reviewTargetFlows, *reviewPolicyInventory
+			c.ReviewCapture, c.ReviewTargetCapture = *flowCapture, *reviewTargetCapture
+			c.ReviewProject, c.ReviewEnvironment, c.ReviewTargetEnvironment = reviewProject, reviewEnvironment, reviewTargetEnvironment
 		}
 		if *allowCluster {
 			explicitNS := false

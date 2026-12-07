@@ -8,11 +8,13 @@ import (
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/scan"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 type PlatformEnvironment struct {
-	Distribution string `json:"distribution"`
-	Version      string `json:"version"`
+	Distribution string   `json:"distribution"`
+	Version      string   `json:"version"`
+	Features     []string `json:"features,omitzero"`
 }
 
 type RouteMapping struct {
@@ -25,10 +27,16 @@ type SCCReviewBinding struct {
 	SCC      string `json:"scc"`
 }
 
+type NamespaceMapping struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 type PlatformEvidence struct {
 	Current     PlatformEnvironment `json:"current"`
 	Target      PlatformEnvironment `json:"target"`
 	Routes      []RouteMapping      `json:"route_mappings,omitempty"`
+	Namespaces  []NamespaceMapping  `json:"namespace_mappings,omitempty"`
 	SCCBindings []SCCReviewBinding  `json:"scc_bindings,omitempty"`
 }
 
@@ -41,7 +49,7 @@ type PlatformReview struct {
 
 func ReviewPlatform(ctx context.Context, before, after manifest.Set, ns string, evidence PlatformEvidence) (PlatformReview, error) {
 	result := PlatformReview{Current: evidence.Current, Target: evidence.Target, Matrix: []MatrixRow{}, Unchecked: []string{
-		"Route review links supplied Services and TLS configuration; ingress controller behavior and routing require target evidence.",
+		"Route review uses supplied Service and endpoint port declarations. Check ingress controller behavior, endpoint readiness and routing in the target environment.",
 		"SCC review evaluates the explicitly named candidate's selected fields. Service-account authorization, admission mutations and SCC selection are outside static coverage.",
 	}}
 	if err := ctx.Err(); err != nil {
@@ -52,23 +60,22 @@ func ReviewPlatform(ctx context.Context, before, after manifest.Set, ns string, 
 			return result, fmt.Errorf("platform review requires a supported distribution and version for each side")
 		}
 	}
-	oldRoutes := platformIndex(before, "Route", "route.openshift.io/v1", ns)
-	newRoutes := platformIndex(after, "Route", "route.openshift.io/v1", ns)
-	currentServices := platformIndex(before, "Service", "v1", ns)
-	targetServices := platformIndex(after, "Service", "v1", ns)
-	mapping := map[string]string{}
-	for _, m := range evidence.Routes {
-		if !validNamespacedRef(m.Route) || !validNamespacedRef(m.TargetService) || mapping[m.Route] != "" || oldRoutes[m.Route] == nil {
-			return result, fmt.Errorf("invalid, duplicate or unmatched Route mapping")
-		}
-		mapping[m.Route] = m.TargetService
+	namespaces, rows, err := platformNamespaces(before, after, evidence.Namespaces)
+	if err != nil {
+		return result, err
 	}
-	for _, route := range sortedPlatformIDs(oldRoutes, newRoutes) {
-		old, next := oldRoutes[route], newRoutes[route]
-		oldState := routeState(old, route, currentServices, "")
-		newState := routeState(next, route, targetServices, mapping[route])
-		result.Matrix = append(result.Matrix, MatrixRow{Topic: "openshift-route", Resource: route, Current: oldState, Target: newState, Status: "review_required",
-			Evidence: "declared service references and TLS termination", Action: "Verify target routing, backend port, TLS termination and service reachability"})
+	routes, err := platformRoutes(ctx, before, after, ns, namespaces, evidence.Routes)
+	if err != nil {
+		return result, err
+	}
+	result.Matrix = append(result.Matrix, routes...)
+	result.Matrix = append(result.Matrix, rows...)
+	if evidence.Current.Features != nil || evidence.Target.Features != nil {
+		result.Matrix = append(result.Matrix, MatrixRow{
+			Topic: "platform-features", Resource: "platform",
+			Current: platformFeatureSummary(evidence.Current), Target: platformFeatureSummary(evidence.Target),
+			Status: "review_required", Evidence: "supplied platform feature lists", Action: "Verify availability and configuration for features the workload depends on",
+		})
 	}
 	bindings := map[string]string{}
 	for _, binding := range evidence.SCCBindings {
@@ -105,8 +112,17 @@ func ReviewPlatform(ctx context.Context, before, after manifest.Set, ns string, 
 			Evidence: "selected declared constraints", Action: "Verify service-account access, generated defaults and target admission"}
 		if scc := sccs[sccName]; scc == nil {
 			row.Status, row.Evidence = "input_missing", "named SCC unavailable or ambiguous"
-		} else if conflicts := sccConflicts(spec, scc); len(conflicts) > 0 {
-			row.Status, row.Evidence = "action_required", strings.Join(conflicts, " · ")
+		} else {
+			assessment := reviewSCC(spec, scc)
+			if len(assessment.missing) > 0 {
+				row.Status = "input_missing"
+			}
+			if len(assessment.conflicts) > 0 {
+				row.Status = "action_required"
+			}
+			if row.Status != "review_required" {
+				row.Evidence = strings.Join(append(assessment.conflicts, assessment.missing...), " · ")
+			}
 		}
 		result.Matrix = append(result.Matrix, row)
 	}
@@ -124,6 +140,18 @@ func ReviewPlatform(ctx context.Context, before, after manifest.Set, ns string, 
 		}
 	}
 	return result, nil
+}
+
+func platformFeatureSummary(environment PlatformEnvironment) string {
+	summary := environment.Distribution + " " + environment.Version
+	switch {
+	case environment.Features == nil:
+		return summary + " · feature inventory unavailable"
+	case len(environment.Features) == 0:
+		return summary + " · supplied feature list is empty"
+	default:
+		return summary + " · " + strings.Join(environment.Features, ", ")
+	}
 }
 
 func platformIndex(set manifest.Set, kind, api, fallback string) map[string]map[string]any {
@@ -165,92 +193,5 @@ func sortedPlatformIDs(indexes ...map[string]map[string]any) []string {
 
 func validNamespacedRef(s string) bool {
 	ns, name, ok := strings.Cut(s, "/")
-	return ok && ns != "" && name != "" && !strings.Contains(name, "/")
-}
-
-func routeState(route map[string]any, id string, services map[string]map[string]any, mapped string) string {
-	if route == nil {
-		if mapped != "" {
-			if services[mapped] == nil {
-				return "mapped Service missing or ambiguous"
-			}
-			return "mapped Service " + mapped + " · target ingress and TLS require verification"
-		}
-		return "no matching Route supplied"
-	}
-	ns, _, _ := strings.Cut(id, "/")
-	spec := manifest.Map(route["spec"])
-	to := manifest.Map(spec["to"])
-	target := ns + "/" + manifest.String(to, "name")
-	if kind := manifest.String(to, "kind"); kind != "" && kind != "Service" {
-		return "unsupported Route backend kind"
-	}
-	tls := manifest.String(manifest.Map(spec["tls"]), "termination")
-	if tls == "" {
-		tls = "undeclared"
-	}
-	port := manifest.Map(spec["port"])["targetPort"]
-	state := fmt.Sprintf("%s · port %v · TLS %s", target, port, tls)
-	if services[target] == nil {
-		state += " · Service missing or ambiguous"
-	} else if len(manifest.Slice(spec["alternateBackends"])) > 0 {
-		state += " · alternate backends require review"
-	}
-	return state
-}
-
-func sccConflicts(spec, policy map[string]any) []string {
-	var issues []string
-	for _, f := range [][2]string{{"hostNetwork", "allowHostNetwork"}, {"hostIPC", "allowHostIPC"}, {"hostPID", "allowHostPID"}} {
-		if spec[f[0]] == true && policy[f[1]] != true {
-			issues = append(issues, f[0]+" prohibited by supplied SCC")
-		}
-	}
-	sccUID := manifest.Map(policy["runAsUser"])
-	for _, group := range []string{"containers", "initContainers", "ephemeralContainers"} {
-		for _, raw := range manifest.Slice(spec[group]) {
-			c := manifest.Map(raw)
-			sc := manifest.Map(c["securityContext"])
-			if sc["privileged"] == true && policy["allowPrivilegedContainer"] != true {
-				issues = append(issues, "privileged container prohibited by supplied SCC")
-			}
-			uid, ok := sc["runAsUser"].(float64)
-			if !ok {
-				uid, ok = manifest.At(spec, "securityContext", "runAsUser").(float64)
-			}
-			if ok {
-				switch manifest.String(sccUID, "type") {
-				case "MustRunAsNonRoot":
-					if uid == 0 {
-						issues = append(issues, "explicit root UID conflicts with supplied SCC")
-					}
-				case "MustRunAsRange":
-					min, minOK := sccUID["uidRangeMin"].(float64)
-					max, maxOK := sccUID["uidRangeMax"].(float64)
-					if minOK && maxOK && (uid < min || uid > max) {
-						issues = append(issues, "explicit UID is outside supplied SCC range")
-					}
-				}
-			}
-			for _, rawCap := range manifest.Slice(manifest.At(sc, "capabilities", "add")) {
-				capability, ok := rawCap.(string)
-				if !ok {
-					continue
-				}
-				allowed := manifest.Slice(policy["allowedCapabilities"])
-				defaults := manifest.Slice(policy["defaultAddCapabilities"])
-				if !slices.Contains(allowed, any("*")) && !slices.Contains(allowed, any(capability)) && !slices.Contains(defaults, any(capability)) {
-					issues = append(issues, "added capability outside supplied SCC allow list")
-				}
-			}
-		}
-	}
-	for _, raw := range manifest.Slice(spec["volumes"]) {
-		volume := manifest.Map(raw)
-		if volume["hostPath"] != nil && policy["allowHostDirVolumePlugin"] != true {
-			issues = append(issues, "hostPath prohibited by supplied SCC")
-		}
-	}
-	slices.Sort(issues)
-	return slices.Compact(issues)
+	return ok && len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
 }

@@ -22,8 +22,12 @@ func AttachObservations(ctx context.Context, report *Discovery, set manifest.Set
 	return attachFlows(ctx, report, set, flows)
 }
 
-func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, flows []Flow) error {
+func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, capture flowCapture) error {
 	report.Scope.FlowSupplied = true
+	report.Scope.FlowCoverage = capture.coverage
+	if capture.coverage != nil {
+		report.Scope.CoverageIssues = append(report.Scope.CoverageIssues, capture.coverage.notice())
+	}
 	pods := buildPodInventory(set, report.Scope.Namespace)
 	deps := map[dependencyKey]*Dependency{}
 	servicesBySource := map[Workload][]dependencyKey{}
@@ -36,11 +40,15 @@ func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, flows
 		}
 	}
 	effective := 0
-	for _, flow := range flows {
+	unknownDirection := 0
+	for _, flow := range capture.flows {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		updateObservationRange(&report.Scope, flow)
+		if flow.Direction == "" {
+			unknownDirection += flow.Count
+		}
 		source, known := pods.workloads[flow.Source]
 		if !known || (report.Scope.Namespace != "" && source.Namespace != report.Scope.Namespace) || flow.Protocol == "" || flow.DestinationPort == 0 {
 			report.UnassignedFlows++
@@ -77,6 +85,9 @@ func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, flows
 			deps[key] = &Dependency{Workload: key.Workload, Destination: key.Destination}
 		}
 		deps[key].Observations = append(deps[key].Observations, flow)
+	}
+	if unknownDirection > 0 {
+		report.Unchecked = append(report.Unchecked, fmt.Sprintf("flow_direction_unknown: %d", unknownDirection))
 	}
 	report.Dependencies = sortedDependencies(deps)
 	return nil

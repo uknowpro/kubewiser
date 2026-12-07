@@ -2,8 +2,10 @@ package network
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const DependencyReportVersion = "v1"
@@ -35,14 +37,22 @@ type Endpoint struct {
 }
 
 type Evidence struct {
-	Kind       string `json:"kind"`
-	Resource   string `json:"resource,omitempty"`
-	Container  string `json:"container,omitempty"`
-	Key        string `json:"key,omitempty"`
-	File       string `json:"file,omitempty"`
-	Line       int    `json:"line,omitempty"`
-	Scheme     string `json:"scheme,omitempty"`
-	PortSource string `json:"port_source,omitempty"`
+	Kind           string `json:"kind"`
+	Resource       string `json:"resource,omitempty"`
+	Container      string `json:"container,omitempty"`
+	Key            string `json:"key,omitempty"`
+	EnvironmentKey string `json:"environment_key,omitempty"`
+	File           string `json:"file,omitempty"`
+	Line           int    `json:"line,omitempty"`
+	Field          string `json:"field,omitempty"`
+	Scheme         string `json:"scheme,omitempty"`
+	PortSource     string `json:"port_source,omitempty"`
+}
+
+type UnresolvedDestination struct {
+	Workload Workload `json:"workload"`
+	Evidence Evidence `json:"declaration_evidence"`
+	Reason   string   `json:"reason"`
 }
 
 type Dependency struct {
@@ -60,22 +70,36 @@ type dependencyKey struct {
 func (d Dependency) key() dependencyKey { return dependencyKey{d.Workload, d.Destination} }
 
 type InputScope struct {
-	Environment    string   `json:"environment"`
-	InputKind      string   `json:"input_kind"`
-	Namespace      string   `json:"namespace,omitempty"`
-	PoliciesKnown  bool     `json:"policy_inventory_complete"`
-	FlowSupplied   bool     `json:"flow_input_supplied"`
-	FirstObserved  string   `json:"first_observed,omitempty"`
-	LastObserved   string   `json:"last_observed,omitempty"`
-	CoverageIssues []string `json:"coverage_issues"`
+	Project        string                    `json:"project,omitempty"`
+	Environment    string                    `json:"environment"`
+	InputKind      string                    `json:"input_kind"`
+	Namespace      string                    `json:"namespace,omitempty"`
+	PoliciesKnown  bool                      `json:"policy_inventory_complete"`
+	FlowSupplied   bool                      `json:"flow_input_supplied"`
+	FlowCapture    *FlowCaptureScope         `json:"flow_capture_scope,omitempty"`
+	FlowCoverage   *FlowCoverage             `json:"flow_coverage,omitempty"`
+	PolicyCoverage *PolicyEvaluationCoverage `json:"policy_evaluation_coverage,omitempty"`
+	FirstObserved  string                    `json:"first_observed,omitempty"`
+	LastObserved   string                    `json:"last_observed,omitempty"`
+	CoverageIssues []string                  `json:"coverage_issues"`
+}
+
+func (s InputScope) ValidateIdentity() error {
+	for _, item := range [][2]string{{"project", s.Project}, {"environment", s.Environment}} {
+		if item[1] != strings.TrimSpace(item[1]) || strings.IndexFunc(item[1], func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0 {
+			return fmt.Errorf("%s label must be single-line printable text with no surrounding whitespace", item[0])
+		}
+	}
+	return nil
 }
 
 type Discovery struct {
-	Version         string       `json:"schema_version"`
-	Scope           InputScope   `json:"scope"`
-	Dependencies    []Dependency `json:"dependencies"`
-	UnassignedFlows int          `json:"unassigned_flow_groups,omitempty"`
-	Unchecked       []string     `json:"unchecked"`
+	Version         string                  `json:"schema_version"`
+	Scope           InputScope              `json:"scope"`
+	Dependencies    []Dependency            `json:"dependencies"`
+	Unresolved      []UnresolvedDestination `json:"unresolved_destinations,omitempty"`
+	UnassignedFlows int                     `json:"unassigned_flow_groups,omitempty"`
+	Unchecked       []string                `json:"unchecked"`
 }
 
 func newDiscovery(scope InputScope) Discovery {
@@ -116,7 +140,13 @@ func dependencyOrder(a, b dependencyKey) int {
 
 func evidenceOrder(a, b Evidence) int {
 	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Resource, b.Resource),
-		cmp.Compare(a.Container, b.Container), cmp.Compare(a.Key, b.Key),
-		cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line),
+		cmp.Compare(a.Container, b.Container), cmp.Compare(a.Key, b.Key), cmp.Compare(a.EnvironmentKey, b.EnvironmentKey),
+		cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Field, b.Field),
 		cmp.Compare(a.Scheme, b.Scheme), cmp.Compare(a.PortSource, b.PortSource))
+}
+
+func sortUnresolvedDestinations(items []UnresolvedDestination) {
+	slices.SortFunc(items, func(a, b UnresolvedDestination) int {
+		return cmp.Or(cmp.Compare(a.Workload.ID(), b.Workload.ID()), evidenceOrder(a.Evidence, b.Evidence), cmp.Compare(a.Reason, b.Reason))
+	})
 }

@@ -1,6 +1,6 @@
 # Releases
 
-End users do not need Go, Helm, or kubectl for the currently implemented offline CLI and MCP tool. Build maintainers need Go (pinned in `.go-version`), Git, Bash, tar, zip and a SHA-256 utility.
+End users do not need Go, Helm, or kubectl for the offline CLI and MCP tool. Build maintainers need Go (pinned in `.go-version`), Git, Bash, tar, gzip, zip and a SHA-256 utility. On Windows, use GNU tar from Git Bash to record the executable modes in Linux and macOS archives.
 
 ## Platforms
 
@@ -23,7 +23,7 @@ go vet ./...
 bash scripts/release.sh v0.2.0-alpha.1
 ```
 
-Outputs are under `dist/v0.2.0-alpha.1/`: four tar.gz archives and two Windows ZIPs containing the executable, LICENSE, THIRD_PARTY_NOTICES and README, plus SHA-256 checksums and build metadata. Existing output directories are rejected. Build from a clean checkout for a release; archives embed the version and Git commit. Archives are not claimed to be byte-for-byte reproducible.
+Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected.
 
 Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. See [operator setup](operator.md) for building and supplying a controller image.
 
@@ -40,7 +40,7 @@ The tag workflow tests all six test jobs, packages the binaries, verifies checks
 
 ## Installation without Go
 
-Download the matching archive and `checksums.txt` from the same release. Verify the chosen archive against its entry (or download all six archives to verify the entire checksum list):
+Download the matching archive and `checksums.txt` from the same release. Verify the chosen archive against its entry. To verify every checksum, also download the other platform archives and the Helm chart archive.
 
 ```sh
 # Linux: compare this output with the corresponding checksums.txt entry.
@@ -80,6 +80,54 @@ cd .\kubewiser
 ```
 
 Use an absolute executable path in your MCP client configuration; JSON Windows paths require escaped backslashes (for example `C:\\Tools\\kubewiser\\kubewiser.exe`). No Go, WSL, Bash, Helm or kubectl installation is needed for the current executable. It is a console application: run it from PowerShell or CMD rather than double-clicking. The executable is not Authenticode-signed; Windows may display a SmartScreen prompt.
+
+## Offline transfer and report retention / 폐쇄망 전달과 보고서 보관
+
+On a connected machine, obtain the platform archive, `checksums.txt`, `build-info.txt`, and `kubewiser_demo-app_v0.3.0-alpha.2.zip` from the same release. Transfer these files through your approved channel. For operational reviews, transfer your own authorized manifests and saved evidence in place of the synthetic demo. [v0.3.0-alpha.2 release](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.2)
+
+연결된 환경에서 실행 파일과 체크섬, 빌드 정보, 예제 입력 ZIP을 받은 뒤 승인된 경로로 반입합니다. 운영 검토에 사용할 매니페스트와 관측 기록은 별도로 준비합니다.
+
+On Windows, perform the following from a staging folder containing the transferred files. Use the matching ZIP filename for Windows x86. The example verifies the Windows archive against `checksums.txt` and checks the demo archive against the SHA-256 of the published asset. It uses a portable installation in `tool` with no PATH changes.
+
+```powershell
+$tag = 'v0.3.0-alpha.2'
+$zip = "kubewiser_${tag}_windows_amd64.zip"
+$demoZip = "kubewiser_demo-app_$tag.zip"
+$demoSha = 'a122106cf60cfafc83409d0c82535ac7ddeb321235a655d28a37424cc2d26324'
+$entry = @(Get-Content -LiteralPath checksums.txt | Where-Object { (($_ -split '\s+')[-1] -replace '^\*','') -eq "./$zip" })
+if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip).Hash -ne ($entry[0] -split '\s+')[0]) { throw 'Windows archive checksum mismatch' }
+if ((Get-FileHash -LiteralPath $demoZip).Hash -ne $demoSha) { throw 'Demo archive checksum mismatch' }
+
+Expand-Archive -LiteralPath $zip -DestinationPath tool
+Expand-Archive -LiteralPath $demoZip -DestinationPath review-inputs
+$exe = (Resolve-Path -LiteralPath .\tool\kubewiser.exe).Path
+$version = & $exe --version
+if ($LASTEXITCODE -ne 0 -or !$version.StartsWith("kubewiser $tag ")) { throw 'Unexpected Kubewiser version' }
+
+New-Item -ItemType Directory -Path review-output | Out-Null
+$report = (Resolve-Path -LiteralPath review-output).Path
+$version | Set-Content -LiteralPath (Join-Path $report 'version.txt') -Encoding utf8
+Copy-Item -LiteralPath checksums.txt,build-info.txt -Destination $report
+Push-Location -LiteralPath review-inputs
+try {
+    $demo = 'docs/examples/network-migration'
+    $review = @('plan','upgrade','--source',"$demo/before.yaml",'--after',"$demo/after.yaml",'--namespace','demo','--from','1.24','--to','1.33',
+        '--network-review','--network-policy-inventory','--flows',"$demo/before.jsonl",'--cgroup-evidence',"$demo/runtime/cgroups.json",
+        '--runtime-evidence',"$demo/runtime/evidence.json")
+    $json = & $exe @review --format json
+    if ($LASTEXITCODE -ne 0) { throw 'JSON report failed' }
+    $json | Set-Content -LiteralPath (Join-Path $report 'review.json') -Encoding utf8
+    $html = & $exe @review --format html --lang ko
+    if ($LASTEXITCODE -ne 0) { throw 'HTML report failed' }
+    $html | Set-Content -LiteralPath (Join-Path $report 'review.ko.html') -Encoding utf8
+} finally {
+    Pop-Location
+}
+Compress-Archive -LiteralPath review-inputs,review-output -DestinationPath "kubewiser-review-$tag.zip"
+Get-FileHash -LiteralPath "kubewiser-review-$tag.zip" -Algorithm SHA256
+```
+
+Keep the resulting ZIP and its SHA-256 together. The archive contains the exact input files, JSON and HTML reports, version and release build metadata. Treat copies of operational input and output as deployment records and store them under the same access controls. On Linux or macOS, verify the platform tarball, extract the executable to a local directory, and run the equivalent command in `review-inputs/START.md`.
 
 Before tagging a release, add bilingual notes at `docs/release-notes/<tag>.md`. The release workflow uses that file and fails instead of publishing without it.
 

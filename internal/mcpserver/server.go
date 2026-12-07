@@ -20,6 +20,8 @@ type Config struct {
 	Input, Snapshot, Chart, Values, Flows, Namespace, Profile string
 	Cluster                                                   *cluster.Options
 	ReviewTarget, ReviewTargetFlows                           string
+	ReviewCapture, ReviewTargetCapture                        string
+	ReviewProject, ReviewEnvironment, ReviewTargetEnvironment string
 	ReviewPolicyInventory                                     bool
 	DependencyReview                                          *workloadreview.Input
 }
@@ -162,7 +164,8 @@ func NewConfigured(c Config) *mcp.Server {
 	if c.ReviewTarget != "" {
 		mcp.AddTool(s, tool("compare_network", "Compare operator-selected local current/target inputs and saved observations. No network calls.", false),
 			func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.Comparison, error) {
-				current := workloadreview.Input{Source: c.Input, Flows: c.Flows, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory}
+				current := workloadreview.Input{Source: c.Input, Flows: c.Flows, FlowCapture: c.ReviewCapture, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory,
+					Project: c.ReviewProject, Environment: c.ReviewEnvironment}
 				if current.Source == "" {
 					current.Snapshot = c.Snapshot
 				}
@@ -171,7 +174,8 @@ func NewConfigured(c Config) *mcp.Server {
 					return nil, network.Comparison{}, err
 				}
 				after, err := workloadreview.Load(ctx, "target", workloadreview.Input{Source: c.ReviewTarget,
-					Flows: c.ReviewTargetFlows, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory})
+					Flows: c.ReviewTargetFlows, FlowCapture: c.ReviewTargetCapture, Namespace: c.Namespace, PolicyInventory: c.ReviewPolicyInventory,
+					Project: c.ReviewProject, Environment: c.ReviewTargetEnvironment})
 				if err != nil {
 					return nil, network.Comparison{}, err
 				}

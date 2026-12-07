@@ -8,7 +8,10 @@ helm upgrade --install kubewiser ./charts/kubewiser -n demo --create-namespace \
 kubectl -n demo create configmap demo-current --from-file=manifest.yaml=docs/examples/network-migration/before.yaml \
   --from-file=flows.jsonl=docs/examples/network-migration/before.jsonl
 kubectl -n demo create configmap demo-target --from-file=manifest.yaml=docs/examples/network-migration/after.yaml
+kubectl -n demo create configmap demo-gate --from-file=gate.json=docs/examples/network-migration/ci-gate.json
 ```
+
+If a capture request was saved with a flow export, include it as `flow-capture.json` in the ConfigMap containing `flows.jsonl`. [Capture scope format](network-review.md)
 
 ```yaml
 apiVersion: assurance.kubewiser.io/v1alpha1
@@ -21,15 +24,24 @@ spec:
   targetConfigMap: demo-target
   currentPolicyInventory: true
   targetPolicyInventory: true
+  gateConfigMap: demo-gate
   intervalSeconds: 300
 ```
 
-Inspect the status with `kubectl -n demo get networkreview demo-app -o yaml`. Status reports the observed generation, input resource versions, last attempt, last successful calculation, counts and up to 20 summary rows. A Ready condition indicates the analysis ran. Consult the findings for the actual policy results. Use the same saved files with the CLI for full evidence and report export.
+Inspect the status with `kubectl -n demo get networkreview demo-app -o yaml`. Status reports the observed generation, resource versions of the inputs and optional gate, last attempt, last successful calculation, counts and up to 20 summary rows. A request without a Ready condition is awaiting its first run. The Ready reason identifies a completed review, missing ConfigMap, invalid spec or failed evaluation. Consult the findings for the actual policy results.
+
+The controller attempts a new generation on its next poll and rechecks an existing generation after `spec.intervalSeconds`. Helm's `pollInterval` controls how often the controller lists requests. The default is 15 seconds, and the supported range is 5 to 60 seconds. Evaluation has a 30-second deadline. A concurrent Kubernetes status update is retried against the next list result. Save the input and gate files with the exported report to retain a reproducible result across runs. The comparison guide shows how to write the HTML report to a local path of your choice. [Network comparison](network-review.md)
 
 The service account lists review requests, gets ConfigMaps and updates review status in its own namespace. Supply non-secret saved evidence in a namespace with intentional access controls. The controller performs no network connectivity probes and creates no test workloads. Helm keeps the CRD on chart uninstall; follow normal cluster ownership procedures when retiring it.
 
+The chart was installed and upgraded with Helm 3.19 against an isolated upstream Kubernetes 1.35 API server and etcd on Windows. The reconciler used the chart's service-account token to evaluate the demo and persist a `ReviewComplete` condition, input resource versions and one blocking gate decision. The API denied access outside the review namespace and to Secrets, Pods, Nodes and the review spec. Helm uninstall removed the release-owned resources and kept the CRD and its review. [Upstream envtest release](https://github.com/kubernetes-sigs/controller-tools/releases/tag/envtest-v1.35.0)
+
+In a separate network-isolated Linux guest, K3s 1.35.0 with containerd 2.2.0 scheduled the Operator image built from the current worktree. The Pod used a bridge CNI address and a local forwarder for the Kubernetes API Service. It evaluated the same demo with its mounted service account and wrote `ReviewComplete` with one blocking gate decision. Helm upgraded the Deployment and uninstalled it while retaining the CRD and review. [K3s release](https://github.com/k3s-io/k3s/releases/tag/v1.35.0%2Bk3s1)
+
 ## OpenShift monitoring
 
-With User Workload Monitoring enabled, set `monitoring.enabled=true` for the namespaced Service and ServiceMonitor. Set `monitoring.alertsEnabled=true` for PrometheusRule resources. The controller reports aggregate review state, freshness and errors without workload or destination labels. Set `spec.gateConfigMap` to a local ConfigMap containing `gate.json` to monitor checks for required paths. Use a staleness threshold above the expected reconciliation interval.
+With User Workload Monitoring enabled, set `monitoring.enabled=true` for the namespaced Service and ServiceMonitor. Set `monitoring.alertsEnabled=true` for PrometheusRule resources. The controller exposes aggregate metrics for pending requests, missing ConfigMaps, missing path evidence, blocking gate decisions, attempts and failures, and oldest and latest successful reviews. Metrics have no workload or destination labels. Set `spec.gateConfigMap` to a local ConfigMap containing `gate.json` to monitor checks for required paths. Use a staleness threshold above the expected reconciliation interval.
+
+Each alert rule filters on the scrape target's namespace and Service. Helm releases with the same name in different namespaces evaluate their own targets.
 
 Review the metrics and rules in the OpenShift Observe pages. For end-to-end acceptance, run the demo with a gate, confirm the metric and alert state, and verify delivery through the site's configured Alertmanager routing. This chart leaves notification receivers under cluster administration. The console and the CLI HTML report cover the initial workflow; a Console plugin is a future extension for repeated cross-run exploration.

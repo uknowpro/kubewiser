@@ -62,7 +62,7 @@ func attachGoSource(ctx context.Context, report *Discovery, set manifest.Set, in
 	}
 	if len(keys) != 0 && container != nil {
 		entries := 0
-		env, err = discoverEnvironmentMatching(container, resource, base, w, index, map[string]int{}, &entries, keys)
+		env, err = discoverEnvironmentMatching(container, resource, base, w, index, nil, &entries, keys)
 		if err != nil {
 			return err
 		}

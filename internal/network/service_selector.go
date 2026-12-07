@@ -27,12 +27,12 @@ func ReviewServiceSelectors(ctx context.Context, set manifest.Set, namespace str
 		return result, nil
 	}
 	inventory := buildEvaluationInventory(set, namespace)
-	work := 0
+	budget := evaluationBudget{limit: maxEnvironmentEntries}
 	for _, service := range services {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		targets, _, issue := inventory.serviceTargets(service, &work)
+		targets, _, issue := inventory.serviceTargets(service, &budget)
 		selection := ServiceSelectorResult{Candidates: []ServiceSelectorCandidate{}, Issue: issue}
 		if (selection.Issue == "" || selection.Issue == "service_backends_unavailable") && (inventory.invalid || len(set.Issues) > 0) {
 			selection.Issue = "selector_inventory_incomplete"

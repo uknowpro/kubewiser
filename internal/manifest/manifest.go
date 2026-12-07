@@ -244,18 +244,29 @@ func flatten(s *Set, r Resource, depth int) {
 		s.Issues = append(s.Issues, Issue{r.File, r.Document, r.Line, "list_items_required"})
 		return
 	}
+	locationsByItem := make(map[string]map[string]int, len(items))
+	for path, line := range r.Locations {
+		relative, ok := strings.CutPrefix(path, "/items/")
+		if !ok {
+			continue
+		}
+		index, _, _ := strings.Cut(relative, "/")
+		locations := locationsByItem[index]
+		if locations == nil {
+			locations = map[string]int{}
+			locationsByItem[index] = locations
+		}
+		locations[relative[len(index):]] = line
+	}
 	for i, item := range items {
 		m, ok := item.(map[string]any)
 		if !ok {
 			s.Issues = append(s.Issues, Issue{r.File, r.Document, r.Line, "list_item_mapping"})
 			continue
 		}
-		prefix := "/items/" + strconv.Itoa(i)
-		loc := map[string]int{}
-		for p, l := range r.Locations {
-			if p == prefix || strings.HasPrefix(p, prefix+"/") {
-				loc[strings.TrimPrefix(p, prefix)] = l
-			}
+		loc := locationsByItem[strconv.Itoa(i)]
+		if loc == nil {
+			loc = map[string]int{}
 		}
 		flatten(s, Resource{m, r.File, r.Document, loc[""], loc}, depth+1)
 	}

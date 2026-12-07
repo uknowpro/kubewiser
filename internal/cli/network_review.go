@@ -21,8 +21,10 @@ func networkInputFlags(fs *flag.FlagSet, prefix string) *workloadreview.Input {
 	fs.StringVar(&input.Values, prefix+"values", "", "local Helm values")
 	fs.StringVar(&input.Release, prefix+"release", "", "Helm release name")
 	fs.StringVar(&input.TargetVersion, prefix+"target-version", "", "Kubernetes version for Helm capabilities")
+	fs.StringVar(&input.Environment, prefix+"environment", "", "stable label for the supplied environment")
 	fs.StringVar(&input.Namespace, prefix+"namespace", "", "source workload namespace and default for unqualified manifests")
 	fs.StringVar(&input.Flows, prefix+"flows", "", "saved Hubble JSONL")
+	fs.StringVar(&input.FlowCapture, prefix+"flow-capture", "", "JSON scope for the saved Hubble capture")
 	fs.BoolVar(&input.PolicyInventory, prefix+"policy-inventory", false, "assert supplied NetworkPolicies cover both endpoints")
 	return input
 }
@@ -54,6 +56,8 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	fs.SetOutput(errOut)
 	format := fs.String("format", "json", "json, text, markdown or html")
 	lang := fs.String("lang", "en", "en or ko")
+	project := fs.String("project", "", "stable project identifier for collecting reports")
+	hideAllAddresses := fs.Bool("redact-addresses", false, "replace destination, observed and backend addresses with report-local aliases")
 	var current, target *workloadreview.Input
 	var mapping *string
 	var gateFile *string
@@ -77,6 +81,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		return fail(fmt.Errorf("use named inputs, --format json|text|markdown|html and --lang en|ko"))
 	}
 	var err error
+	current.Project = *project
 	current.SourceCode, err = configuredGoSource(goSource)
 	if err != nil {
 		return fail(err)
@@ -90,6 +95,9 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		if err != nil {
 			return fail(err)
 		}
+		if *hideAllAddresses {
+			network.RedactDiscoveryAddresses(&report)
+		}
 		if *format == "json" {
 			return emit(out, errOut, report, *format, 0, *lang)
 		}
@@ -99,8 +107,11 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 			rows = append(rows, network.ComparedPath{Before: dep, Status: dep.Policy.Result, NextCheck: "review_policy_and_observation",
 				BeforeObservation: fmt.Sprintf("%d matching flow groups", len(dep.Observations))})
 		}
-		return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows}), append(report.Scope.CoverageIssues, report.Unchecked...)), *format, 0, *lang)
+		view := networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows, Before: report.Scope, BeforeUnresolved: report.Unresolved}),
+			append(report.Scope.CoverageIssues, report.Unchecked...), report.Scope, network.InputScope{})
+		return emit(out, errOut, view, *format, 0, *lang)
 	}
+	target.Project = *project
 	after, err := workloadreview.Load(ctx, "target", *target)
 	if err != nil {
 		return fail(err)
@@ -133,7 +144,9 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 			code = 1
 		}
 	}
-	if *hideAddresses {
+	if *hideAllAddresses {
+		network.RedactComparisonAddresses(&report)
+	} else if *hideAddresses {
 		network.RedactExternalAddresses(&report)
 	}
 	if *format == "json" {
@@ -141,7 +154,8 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	}
 	var unchecked []string
 	if report.Gate != nil {
-		unchecked = append(unchecked, fmt.Sprintf("%s: %s · %d/%d", tr(*lang, "CI gate", "CI 판정"), report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
+		unchecked = append(unchecked, fmt.Sprintf(tr(*lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
+			report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
 	}
 	for _, side := range []struct {
 		name  string
@@ -151,15 +165,19 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 			unchecked = append(unchecked, side.name+" · "+item)
 		}
 	}
-	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked), *format, code, *lang)
+	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After), *format, code, *lang)
 }
 
-func networkReviewView(rows []analyze.MatrixRow, unchecked []string) map[string]any {
-	return map[string]any{
+func networkReviewView(rows []analyze.MatrixRow, unchecked []string, before, after network.InputScope) map[string]any {
+	view := map[string]any{
 		"kind": "network_review", "actions": []any{}, "matrix": rows,
 		"unchecked": append([]string{strings.Join([]string{
 			"Policy intent and saved observations are evaluated separately.",
 			"DNS, routing and end-to-end connectivity require target environment evidence.",
 		}, " ")}, unchecked...),
 	}
+	if before.Project != "" || before.Environment != "current" || after.Environment != "" && after.Environment != "target" {
+		view["project"], view["from"], view["to"] = before.Project, before.Environment, after.Environment
+	}
+	return view
 }

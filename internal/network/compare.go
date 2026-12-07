@@ -10,11 +10,13 @@ import (
 )
 
 type EnvironmentInput struct {
-	Set        manifest.Set
-	Scope      InputScope
-	FlowFile   string
-	FlowData   []byte
-	SourceCode *GoSourceInput
+	Set         manifest.Set
+	Scope       InputScope
+	FlowFile    string
+	FlowData    []byte
+	CaptureFile string
+	CaptureData []byte
+	SourceCode  *GoSourceInput
 }
 
 type DependencyRef struct {
@@ -38,33 +40,79 @@ type CompareOptions struct {
 	Required  []DependencyRef   `json:"required,omitempty"`
 }
 
+type mappingGaps struct {
+	workloads map[Workload]bool
+	endpoints map[Endpoint]bool
+}
+
+func (g mappingGaps) affects(key dependencyKey) bool {
+	return g.workloads[key.Workload] || g.endpoints[key.Destination]
+}
+
+func missingMappingInputs(dependencies []EvaluatedDependency, workloads map[Workload]Workload, endpoints map[Endpoint]Endpoint) mappingGaps {
+	var gaps mappingGaps
+	if len(workloads)+len(endpoints) == 0 {
+		return gaps
+	}
+	presentWorkloads, presentEndpoints := map[Workload]bool{}, map[Endpoint]bool{}
+	for _, dep := range dependencies {
+		presentWorkloads[dep.Workload] = true
+		presentEndpoints[dep.Destination] = true
+	}
+	gaps.workloads = map[Workload]bool{}
+	for expected, counterpart := range workloads {
+		if !presentWorkloads[expected] {
+			gaps.workloads[counterpart] = true
+		}
+	}
+	gaps.endpoints = map[Endpoint]bool{}
+	for expected, counterpart := range endpoints {
+		if !presentEndpoints[expected] {
+			gaps.endpoints[counterpart] = true
+		}
+	}
+	return gaps
+}
+
 type ComparedPath struct {
 	Before            *EvaluatedDependency `json:"before,omitempty"`
 	After             *EvaluatedDependency `json:"after,omitempty"`
 	BeforeObservation string               `json:"before_observation,omitempty"`
 	AfterObservation  string               `json:"after_observation,omitempty"`
 	Required          bool                 `json:"required"`
+	RequiredPaths     []DependencyRef      `json:"required_paths,omitempty"`
 	Status            string               `json:"status"`
 	NextCheck         string               `json:"next_check"`
 }
 
 type Comparison struct {
-	Gate                  *GateReport    `json:"gate,omitempty"`
-	Version               string         `json:"schema_version"`
-	Before                InputScope     `json:"before_scope"`
-	After                 InputScope     `json:"after_scope"`
-	BeforeUnchecked       []string       `json:"before_unchecked"`
-	AfterUnchecked        []string       `json:"after_unchecked"`
-	BeforeUnassignedFlows int            `json:"before_unassigned_flow_groups"`
-	AfterUnassignedFlows  int            `json:"after_unassigned_flow_groups"`
-	Rows                  []ComparedPath `json:"rows"`
-	Counts                map[string]int `json:"counts"`
+	Gate                  *GateReport             `json:"gate,omitempty"`
+	Version               string                  `json:"schema_version"`
+	Before                InputScope              `json:"before_scope"`
+	After                 InputScope              `json:"after_scope"`
+	BeforeUnchecked       []string                `json:"before_unchecked"`
+	AfterUnchecked        []string                `json:"after_unchecked"`
+	BeforeUnresolved      []UnresolvedDestination `json:"before_unresolved_destinations,omitempty"`
+	AfterUnresolved       []UnresolvedDestination `json:"after_unresolved_destinations,omitempty"`
+	BeforeUnassignedFlows int                     `json:"before_unassigned_flow_groups"`
+	AfterUnassignedFlows  int                     `json:"after_unassigned_flow_groups"`
+	Rows                  []ComparedPath          `json:"rows"`
+	Counts                map[string]int          `json:"counts"`
 }
 
 func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment, error) {
 	discovered, err := Discover(ctx, input.Set, input.Scope)
 	if err != nil {
 		return EvaluatedEnvironment{}, err
+	}
+	if input.CaptureFile != "" || input.CaptureData != nil {
+		if input.FlowFile == "" && input.FlowData == nil {
+			return EvaluatedEnvironment{}, fmt.Errorf("Hubble capture scope requires saved flows")
+		}
+		discovered.Scope.FlowCapture, err = readFlowCaptureScope(input.CaptureFile, input.CaptureData)
+		if err != nil {
+			return EvaluatedEnvironment{}, err
+		}
 	}
 	if input.SourceCode != nil {
 		if err := attachGoSource(ctx, &discovered, input.Set, *input.SourceCode); err != nil {
@@ -85,6 +133,9 @@ func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment,
 	} else if err := AttachObservations(ctx, &discovered, input.Set, input.FlowFile); err != nil {
 		return EvaluatedEnvironment{}, err
 	}
+	if discovered.Scope.FlowCapture != nil {
+		checkFlowCaptureScope(&discovered.Scope)
+	}
 	return Evaluate(ctx, input.Set, discovered)
 }
 
@@ -104,24 +155,33 @@ func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Com
 	result := Comparison{
 		Version: DependencyReportVersion, Before: before.Scope, After: after.Scope,
 		BeforeUnchecked: before.Unchecked, AfterUnchecked: after.Unchecked,
+		BeforeUnresolved: before.Unresolved, AfterUnresolved: after.Unresolved,
 		BeforeUnassignedFlows: before.UnassignedFlows, AfterUnassignedFlows: after.UnassignedFlows,
 		Rows: []ComparedPath{}, Counts: map[string]int{},
 	}
 	workloads := map[Workload]Workload{}
-	targetWorkloads := map[Workload]bool{}
+	targetWorkloads := map[Workload]Workload{}
 	for _, m := range o.Workloads {
-		if !validWorkload(m.From) || !validWorkload(m.To) || workloads[m.From].Name != "" || targetWorkloads[m.To] {
+		if !validWorkload(m.From) || !validWorkload(m.To) || workloads[m.From].Name != "" || targetWorkloads[m.To].Name != "" {
 			return result, fmt.Errorf("invalid or conflicting workload mapping")
 		}
-		workloads[m.From], targetWorkloads[m.To] = m.To, true
+		workloads[m.From], targetWorkloads[m.To] = m.To, m.From
 	}
 	endpoints := map[Endpoint]Endpoint{}
-	targetEndpoints := map[Endpoint]bool{}
+	targetEndpoints := map[Endpoint]Endpoint{}
 	for _, m := range o.Endpoints {
-		if !validEndpoint(m.From) || !validEndpoint(m.To) || endpoints[m.From].Name != "" || targetEndpoints[m.To] {
+		if !validEndpoint(m.From) || !validEndpoint(m.To) || endpoints[m.From].Name != "" || targetEndpoints[m.To].Name != "" {
 			return result, fmt.Errorf("invalid or conflicting endpoint mapping")
 		}
-		endpoints[m.From], targetEndpoints[m.To] = m.To, true
+		endpoints[m.From], targetEndpoints[m.To] = m.To, m.From
+	}
+	beforeMissing := missingMappingInputs(before.Dependencies, workloads, endpoints)
+	afterMissing := missingMappingInputs(after.Dependencies, targetWorkloads, targetEndpoints)
+	if n := len(beforeMissing.workloads) + len(beforeMissing.endpoints); n > 0 {
+		result.BeforeUnchecked = append(slices.Clone(result.BeforeUnchecked), fmt.Sprintf("mapping_source_not_in_dependency_inventory: %d", n))
+	}
+	if n := len(afterMissing.workloads) + len(afterMissing.endpoints); n > 0 {
+		result.AfterUnchecked = append(slices.Clone(result.AfterUnchecked), fmt.Sprintf("mapping_target_not_in_dependency_inventory: %d", n))
 	}
 	required := map[dependencyKey]bool{}
 	for _, path := range o.Required {
@@ -150,26 +210,54 @@ func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Com
 	}
 	seen := map[dependencyKey]bool{}
 	missingRequired := maps.Clone(required)
+	markRequired := func(row *ComparedPath, keys ...dependencyKey) {
+		for _, key := range keys {
+			ref := DependencyRef(key)
+			if required[key] && !slices.Contains(row.RequiredPaths, ref) {
+				row.RequiredPaths = append(row.RequiredPaths, ref)
+				delete(missingRequired, key)
+			}
+		}
+		row.Required = len(row.RequiredPaths) != 0
+	}
 	for i := range before.Dependencies {
 		dep := &before.Dependencies[i]
 		from, to := dep.key(), toKey(dep.key())
-		row := ComparedPath{Before: dep, After: targets[to], Required: required[from] || required[to]}
+		row := ComparedPath{Before: dep, After: targets[to]}
+		markRequired(&row, from, to)
 		seen[to] = true
 		if counts[to] > 1 {
 			row.After = nil
 			row.Status, row.NextCheck = "cannot_compare", "resolve_mapping_collision"
+		} else if row.After == nil && afterMissing.affects(from) {
+			row.Status, row.NextCheck = "cannot_compare", "resolve_missing_mapping_target"
 		}
 		addComparisonRow(&result, row, before.Scope, after.Scope)
-		delete(missingRequired, from)
-		delete(missingRequired, to)
+	}
+	orphanedSources := map[dependencyKey][]dependencyKey{}
+	for key := range missingRequired {
+		mapped := toKey(key)
+		if mapped != key && targets[key] == nil && targets[mapped] != nil && !seen[mapped] {
+			orphanedSources[mapped] = append(orphanedSources[mapped], key)
+		}
 	}
 	for i := range after.Dependencies {
 		dep := &after.Dependencies[i]
 		key := dep.key()
 		if !seen[key] {
-			addComparisonRow(&result, ComparedPath{After: dep, Required: required[key]}, before.Scope, after.Scope)
+			row := ComparedPath{After: dep}
+			sources := orphanedSources[key]
+			markRequired(&row, key)
+			// One absent source may refer to this target. Several sources need
+			// independent evidence to disambiguate their required paths.
+			if len(sources) == 1 {
+				markRequired(&row, sources[0])
+			}
+			if len(sources) > 0 || beforeMissing.affects(key) {
+				row.Status, row.NextCheck = "cannot_compare", "resolve_missing_mapping_source"
+			}
+			addComparisonRow(&result, row, before.Scope, after.Scope)
 		}
-		delete(missingRequired, key)
 	}
 	missing := make([]dependencyKey, 0, len(missingRequired))
 	for key := range missingRequired {
@@ -181,7 +269,8 @@ func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Com
 			Dependency: Dependency{Workload: key.Workload, Destination: key.Destination, Evidence: []Evidence{}, Observations: []Flow{}},
 			Policy:     PolicyAssessment{Result: PolicyUnknown, Backends: []BackendPolicy{}},
 		}
-		addComparisonRow(&result, ComparedPath{Before: dep, Required: true, Status: "required_missing", NextCheck: "supply_required_dependency"}, before.Scope, after.Scope)
+		addComparisonRow(&result, ComparedPath{Before: dep, Required: true, RequiredPaths: []DependencyRef{DependencyRef(key)},
+			Status: "required_missing", NextCheck: "supply_required_dependency"}, before.Scope, after.Scope)
 	}
 	return result, nil
 }
@@ -259,6 +348,8 @@ func observationState(scope InputScope, dep *EvaluatedDependency) string {
 		return "observed_dropped"
 	case len(dep.Observations) > 0:
 		return "observed_other"
+	case scope.FlowCoverage != nil:
+		return "flow_capture_incomplete"
 	default:
 		return "no_matching_flow"
 	}

@@ -108,8 +108,8 @@ func addNodePoolImpact(ctx context.Context, result *ImpactReview, before, after 
 	}
 	var oldDrain, newDrain map[string][]MatrixRow
 	if len(placements) != 0 {
-		oldDrain = impactDrainIndex(before, ns)
-		newDrain = impactDrainIndex(after, ns)
+		oldDrain = workloadDrainIndex(before, ns)
+		newDrain = workloadDrainIndex(after, ns)
 	}
 	cgroups := map[string]*CgroupComparison{}
 	if support.Cgroups != nil {
@@ -187,20 +187,6 @@ func nodePoolInventory(set manifest.Set, pools []CgroupPool) (map[string]map[str
 		inventory[pool][node.Name] = poolNodeState{node.Labels, node.Spec.Unschedulable, node.Spec.Taints, node.Status.NodeInfo}
 	}
 	return inventory, complete && len(inventory) != 0
-}
-
-func impactDrainIndex(set manifest.Set, ns string) map[string][]MatrixRow {
-	result := map[string][]MatrixRow{}
-	for _, finding := range workloadDrainFindings(set, ns) {
-		ids := finding.SelectedWorkloads
-		if len(ids) == 0 {
-			ids = []string{finding.Resource}
-		}
-		for _, id := range ids {
-			result[id] = append(result[id], finding.MatrixRow)
-		}
-	}
-	return result
 }
 
 func poolImpactMatrix(entry NodePoolImpact) MatrixRow {

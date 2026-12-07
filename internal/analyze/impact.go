@@ -25,10 +25,24 @@ type ImpactEvidence struct {
 }
 
 type ImpactReview struct {
-	Matrix           []MatrixRow             `json:"matrix"`
-	NodePools        []NodePoolImpact        `json:"node_pools,omitempty"`
-	ServiceSelectors []ServiceSelectorImpact `json:"service_selectors,omitempty"`
-	Unchecked        []string                `json:"unchecked"`
+	Matrix           []MatrixRow                `json:"matrix"`
+	NodePools        []NodePoolImpact           `json:"node_pools,omitempty"`
+	ServiceSelectors []ServiceSelectorImpact    `json:"service_selectors,omitempty"`
+	TerraformPaths   map[string][]TerraformPath `json:"terraform_paths_by_service,omitempty"`
+	Unchecked        []string                   `json:"unchecked"`
+}
+
+type TerraformPath struct {
+	Current *TerraformPathEvidence `json:"current,omitempty"`
+	Target  *TerraformPathEvidence `json:"target,omitempty"`
+}
+
+type TerraformPathEvidence struct {
+	Workload    string `json:"workload"`
+	Port        int    `json:"port,omitempty"`
+	Protocol    string `json:"protocol,omitempty"`
+	Policy      string `json:"policy_intent"`
+	Observation string `json:"observation"`
 }
 
 type ServiceSelectorImpact struct {
@@ -128,8 +142,9 @@ func ReviewImpact(ctx context.Context, before, after manifest.Set, ns string, re
 		}
 	}
 	if evidence.TerraformPlan != "" {
-		services := platformIndex(after, "Service", "v1", ns)
-		if err := appendTerraformImpact(&result, evidence, services, paths); err != nil {
+		currentServices := platformIndex(before, "Service", "v1", ns)
+		targetServices := platformIndex(after, "Service", "v1", ns)
+		if err := appendTerraformImpact(ctx, &result, evidence, currentServices, targetServices, paths, report.Rows); err != nil {
 			return result, err
 		}
 	} else if len(evidence.Services) > 0 {
@@ -237,7 +252,7 @@ func appendImpact(report *ImpactReview, id, detail string, affected map[string]b
 		Status: "review_required", Evidence: detail + " · " + strings.Join(names, " · "), Action: "Recheck identified dependencies and target behavior"})
 }
 
-func appendTerraformImpact(result *ImpactReview, evidence ImpactEvidence, services map[string]map[string]any, paths map[string]map[string]bool) error {
+func appendTerraformImpact(ctx context.Context, result *ImpactReview, evidence ImpactEvidence, currentServices, targetServices map[string]map[string]any, paths map[string]map[string]bool, comparison []network.ComparedPath) error {
 	b, err := manifest.ReadBounded(evidence.TerraformPlan, manifest.MaxFile)
 	if err != nil {
 		return err
@@ -257,8 +272,9 @@ func appendTerraformImpact(result *ImpactReview, evidence ImpactEvidence, servic
 		return fmt.Errorf("unsupported Terraform plan JSON")
 	}
 	mappings := map[string]string{}
+	affected := map[string][]TerraformPath{}
 	for _, m := range evidence.Services {
-		if m.Address == "" || mappings[m.Address] != "" || services[m.Service] == nil {
+		if m.Address == "" || mappings[m.Address] != "" || !validNamespacedRef(m.Service) {
 			return fmt.Errorf("invalid, duplicate or unmatched Terraform Service mapping")
 		}
 		mappings[m.Address] = m.Service
@@ -271,6 +287,13 @@ func appendTerraformImpact(result *ImpactReview, evidence ImpactEvidence, servic
 		if item.Type != "kubernetes_service_v1" || item.Mode != "managed" || len(item.Change.Actions) == 0 {
 			return fmt.Errorf("mapped Terraform change must be a managed kubernetes_service_v1")
 		}
+		matched, exists := targetServices[service]
+		if !exists && slices.Equal(item.Change.Actions, []string{"delete"}) {
+			matched = currentServices[service]
+		}
+		if matched == nil {
+			return fmt.Errorf("invalid, duplicate or unmatched Terraform Service mapping")
+		}
 		changed := false
 		for _, action := range item.Change.Actions {
 			if !slices.Contains([]string{"no-op", "create", "update", "delete"}, action) {
@@ -280,11 +303,42 @@ func appendTerraformImpact(result *ImpactReview, evidence ImpactEvidence, servic
 		}
 		if changed {
 			appendImpact(result, "terraform/"+service, "mapped Terraform actions: "+strings.Join(item.Change.Actions, ", "), paths["service/"+service])
+			affected[service] = []TerraformPath{}
 		}
 		delete(mappings, item.Address)
 	}
 	if len(mappings) != 0 {
 		return fmt.Errorf("Terraform mapping not found in supplied resource changes")
 	}
+	for _, row := range comparison {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		beforeService, before := terraformPath(affected, row.Before, row.BeforeObservation)
+		afterService, after := terraformPath(affected, row.After, row.AfterObservation)
+		if beforeService == afterService && before != nil {
+			affected[beforeService] = append(affected[beforeService], TerraformPath{Current: before, Target: after})
+			continue
+		}
+		if before != nil {
+			affected[beforeService] = append(affected[beforeService], TerraformPath{Current: before})
+		}
+		if after != nil {
+			affected[afterService] = append(affected[afterService], TerraformPath{Target: after})
+		}
+	}
+	result.TerraformPaths = affected
 	return nil
+}
+
+func terraformPath(affected map[string][]TerraformPath, side *network.EvaluatedDependency, observation string) (string, *TerraformPathEvidence) {
+	if side == nil || side.Destination.Kind != network.ServiceEndpoint {
+		return "", nil
+	}
+	d := side.Destination
+	service := d.Namespace + "/" + d.Name
+	if _, ok := affected[service]; !ok {
+		return "", nil
+	}
+	return service, &TerraformPathEvidence{Workload: side.Workload.ID(), Port: d.Port, Protocol: d.Protocol, Policy: side.Policy.Result, Observation: observation}
 }

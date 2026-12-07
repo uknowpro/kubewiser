@@ -23,6 +23,7 @@ type Isolation struct {
 type Flow struct {
 	Protocol        string `json:"protocol,omitempty"`
 	DestinationPort int    `json:"destination_port,omitempty"`
+	Direction       string `json:"direction,omitempty"`
 	Source          string `json:"source"`
 	Destination     string `json:"destination"`
 	Verdict         string `json:"verdict"`
@@ -31,10 +32,11 @@ type Flow struct {
 	Last            string `json:"last_observed"`
 }
 type Network struct {
-	Exposures []Exposure  `json:"exposures"`
-	Isolation []Isolation `json:"isolation"`
-	Flows     []Flow      `json:"observed_flows"`
-	Unchecked []string    `json:"unchecked"`
+	FlowCoverage *FlowCoverage `json:"flow_coverage,omitempty"`
+	Exposures    []Exposure    `json:"exposures"`
+	Isolation    []Isolation   `json:"isolation"`
+	Flows        []Flow        `json:"observed_flows"`
+	Unchecked    []string      `json:"unchecked"`
 }
 
 func NetworkScan(ctx context.Context, set manifest.Set, flowFile, defaultNS string) (Network, error) {
@@ -132,11 +134,13 @@ func NetworkScan(ctx context.Context, set manifest.Set, flowFile, defaultNS stri
 		n.Isolation = append(n.Isolation, row)
 	}
 	if flowFile != "" {
-		var err error
-		n.Flows, err = readFlows(ctx, flowFile, false)
+		capture, err := readFlows(ctx, flowFile, false)
 		if err != nil {
-			n.Flows = []Flow{}
 			return n, err
+		}
+		n.Flows, n.FlowCoverage = capture.flows, capture.coverage
+		if capture.coverage != nil {
+			n.Unchecked = append(n.Unchecked, capture.coverage.notice())
 		}
 	}
 	return n, nil

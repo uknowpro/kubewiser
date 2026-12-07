@@ -70,6 +70,15 @@ func buildReview(value any, lang string) (review, bool) {
 		if root["kind"] == "network_review" {
 			r.Title = tr(lang, "Network dependency review", "네트워크 의존성 검토")
 			r.Scope = tr(lang, "Policy intent and supplied observations", "정책 의도와 제공된 관측 근거")
+			if from := str(root, "from"); from != "" {
+				r.Scope += " · " + from
+				if to := str(root, "to"); to != "" {
+					r.Scope += " → " + to
+				}
+			}
+			if project := str(root, "project"); project != "" {
+				r.Scope += " · " + tr(lang, "Project", "프로젝트") + " " + project
+			}
 		}
 		if root["kind"] == "cgroup" {
 			r.Title = tr(lang, "Cgroup migration review", "cgroup 전환 영향 검토")

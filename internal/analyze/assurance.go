@@ -86,7 +86,7 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 		if item.Environment == "target" {
 			workloads = newWorkloads
 		}
-		if !ok || !workloads[item.Workload] || side[item.Workload][item.Protocol].Workload != "" ||
+		if !ok || workloads[item.Workload].Object == nil || side[item.Workload][item.Protocol].Workload != "" ||
 			!reasonableShutdownCounts(item) || !validTransportCounters(item) {
 			return result, fmt.Errorf("invalid, duplicate or unmatched shutdown rehearsal")
 		}
@@ -95,43 +95,34 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 		}
 		side[item.Workload][item.Protocol] = item
 	}
+	var oldDrain, newDrain map[string][]MatrixRow
+	if len(evidence.Shutdown) > 0 {
+		oldDrain = workloadDrainIndex(before, ns)
+		newDrain = workloadDrainIndex(after, ns)
+	}
 	for _, r := range after.Resources {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		spec, _ := scan.PodSpec(r)
-		if spec == nil {
+		id := r.ID()
+		if newWorkloads[id].Object == nil {
 			continue
 		}
-		id := r.ID()
 		previous, proposed := shutdown["current"][id], shutdown["target"][id]
 		if len(previous) == 0 && len(proposed) == 0 {
 			continue
 		}
-		grace := spec["terminationGracePeriodSeconds"]
-		if grace == nil {
-			grace = "unspecified"
-		}
-		preStop, readiness := 0, 0
-		for _, raw := range manifest.Slice(spec["containers"]) {
-			c := manifest.Map(raw)
-			if manifest.At(c, "lifecycle", "preStop") != nil {
-				preStop++
-			}
-			if c["readinessProbe"] != nil {
-				readiness++
-			}
-		}
+		details := "current declarations: " + shutdownWorkloadContext(oldWorkloads[id], oldDrain[id]) +
+			" · target declarations: " + shutdownWorkloadContext(r, newDrain[id])
 		for _, protocol := range []string{"http", "sse", "websocket", "grpc"} {
 			if previous[protocol].Workload != "" || proposed[protocol].Workload != "" {
-				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous[protocol], proposed[protocol],
-					fmt.Sprintf("grace %v · preStop containers %d · readiness containers %d", grace, preStop, readiness)))
+				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous[protocol], proposed[protocol], details))
 			}
 		}
 	}
 	var removed []string
 	for id := range shutdown["current"] {
-		if !newWorkloads[id] {
+		if newWorkloads[id].Object == nil {
 			removed = append(removed, id)
 		}
 	}
@@ -139,22 +130,43 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 	for _, id := range removed {
 		for _, protocol := range []string{"http", "sse", "websocket", "grpc"} {
 			if previous, ok := shutdown["current"][id][protocol]; ok {
-				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous, ShutdownRehearsal{}, "target workload evidence is unavailable"))
+				details := "current declarations: " + shutdownWorkloadContext(oldWorkloads[id], oldDrain[id]) + " · target workload evidence is unavailable"
+				result.Matrix = append(result.Matrix, shutdownMatrixRow(id, protocol, previous, ShutdownRehearsal{}, details))
 			}
 		}
 	}
 	oldPVC := platformIndex(before, "PersistentVolumeClaim", "v1", ns)
 	newPVC := platformIndex(after, "PersistentVolumeClaim", "v1", ns)
-	oldClasses := storageInventory(before, "storage.k8s.io/v1", "StorageClass")
-	newClasses := storageInventory(after, "storage.k8s.io/v1", "StorageClass")
-	oldVolumes := storageInventory(before, "v1", "PersistentVolume")
-	newVolumes := storageInventory(after, "v1", "PersistentVolume")
+	oldClasses := clusterResourceIndex(before, "storage.k8s.io/v1", "StorageClass")
+	newClasses := clusterResourceIndex(after, "storage.k8s.io/v1", "StorageClass")
+	oldVolumes := clusterResourceIndex(before, "v1", "PersistentVolume")
+	newVolumes := clusterResourceIndex(after, "v1", "PersistentVolume")
+	currentStorage := storageInventory{claims: oldPVC, classes: oldClasses, volumes: oldVolumes}
+	targetStorage := storageInventory{claims: newPVC, classes: newClasses, volumes: newVolumes}
 	mappings := map[string]string{}
 	for _, m := range evidence.StorageClasses {
-		if m.From == "" || m.To == "" || mappings[m.From] != "" || oldClasses[m.From] == nil || newClasses[m.To] == nil {
-			return result, fmt.Errorf("invalid, duplicate or unmatched StorageClass mapping")
+		if m.From == "" || m.To == "" {
+			return result, fmt.Errorf("StorageClass mapping requires source and target names")
+		}
+		if mappings[m.From] != "" {
+			return result, fmt.Errorf("duplicate StorageClass mapping for %q", m.From)
 		}
 		mappings[m.From] = m.To
+		currentClass, targetClass := oldClasses[m.From], newClasses[m.To]
+		row := MatrixRow{Topic: "storage-class-mapping", Resource: m.From,
+			Current: strings.Join(append([]string{m.From}, storageClassEvidence(currentClass)...), " · "),
+			Target:  strings.Join(append([]string{m.To}, storageClassEvidence(targetClass)...), " · "), Status: "review_required",
+			Evidence: "explicit StorageClass mapping and supplied class declarations", Action: "Verify provisioner, binding mode and restore on the target platform"}
+		if changes := storageClassChanges(currentClass, targetClass); len(changes) > 0 {
+			row.Evidence += " · " + strings.Join(changes, " · ")
+		}
+		for _, issue := range []string{mappingResourceIssue(oldClasses, m.From, "source StorageClass"), mappingResourceIssue(newClasses, m.To, "target StorageClass")} {
+			if issue != "" {
+				row.Status = "input_missing"
+				row.Evidence += " · " + issue
+			}
+		}
+		result.Matrix = append(result.Matrix, row)
 	}
 	restore := map[string]RestoreRehearsal{}
 	for _, r := range evidence.Restore {
@@ -165,20 +177,36 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 		restore[r.PVC] = r
 	}
 	for _, id := range sortedPlatformIDs(oldPVC, newPVC) {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		old, next := oldPVC[id], newPVC[id]
 		a := storageSummary(old, oldClasses, oldVolumes)
 		b := storageSummary(next, newClasses, newVolumes)
 		status, finding := "review_required", "verify target CSI, access modes, topology and restore"
-		from := manifest.String(manifest.Map(old["spec"]), "storageClassName")
-		to := manifest.String(manifest.Map(next["spec"]), "storageClassName")
+		from, to := claimStorageClass(old), claimStorageClass(next)
 		if expected := mappings[from]; expected != "" && expected != to {
 			status, finding = "action_required", "target claim differs from explicit StorageClass mapping"
-		} else if old == nil || next == nil || newClasses[to] == nil {
-			status, finding = "input_missing", "claim or target StorageClass evidence missing"
+		} else if claimVolumeConflict(id, old, oldVolumes) || claimVolumeConflict(id, next, newVolumes) {
+			status, finding = "action_required", "supplied PersistentVolume claimRef conflicts with its referenced PVC"
+		} else if missing := unsupportedClaimAccessModes(next, newVolumes); len(missing) > 0 {
+			status, finding = "action_required", "target PV lacks requested access modes "+strings.Join(missing, ", ")
+		} else if old == nil || next == nil || from != "" && oldClasses[from] == nil ||
+			to != "" && newClasses[to] == nil || to == "" && claimVolumeName(next) == "" {
+			status, finding = "input_missing", "claim or StorageClass evidence missing or ambiguous"
+		} else if claimVolumeMissing(old, oldVolumes) {
+			status, finding = "input_missing", "current bound PersistentVolume evidence missing or ambiguous"
+		} else if claimVolumeMissing(next, newVolumes) {
+			status, finding = "input_missing", "target bound PersistentVolume evidence missing or ambiguous"
+		}
+		changes := storageClaimChanges(old, next, currentStorage, targetStorage)
+		if len(changes) > 0 {
+			finding += " · " + strings.Join(changes, " · ")
 		}
 		if r, ok := restore[id]; ok {
 			restoreStatus, restoreFinding := restoreResult(r)
-			if restoreStatus == "action_required" || status == "review_required" {
+			if restoreStatus == "action_required" || status == "review_required" &&
+				(restoreStatus != "baseline_met" || len(changes) == 0) {
 				status = restoreStatus
 			}
 			finding += " · " + restoreFinding
@@ -186,6 +214,11 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 		result.Matrix = append(result.Matrix, MatrixRow{Topic: "storage-portability", Resource: id, Current: a, Target: b, Status: status,
 			Evidence: finding, Action: "Verify workload access and data recovery on the target platform"})
 	}
+	statefulRows, err := statefulStorageRows(ctx, before, after, ns, currentStorage, targetStorage, mappings)
+	if err != nil {
+		return result, err
+	}
+	result.Matrix = append(result.Matrix, statefulRows...)
 	for _, r := range after.Resources {
 		spec, _ := scan.PodSpec(r)
 		if spec == nil {
@@ -206,14 +239,43 @@ func ReviewAssurance(ctx context.Context, before, after manifest.Set, ns string,
 	return result, nil
 }
 
-func assuranceWorkloads(set manifest.Set) map[string]bool {
-	found := map[string]bool{}
+func assuranceWorkloads(set manifest.Set) map[string]manifest.Resource {
+	found := map[string]manifest.Resource{}
 	for _, r := range set.Resources {
 		if spec, _ := scan.PodSpec(r); spec != nil {
-			found[r.ID()] = true
+			found[r.ID()] = r
 		}
 	}
 	return found
+}
+
+func shutdownWorkloadContext(r manifest.Resource, drain []MatrixRow) string {
+	if r.Object == nil {
+		return "workload unavailable"
+	}
+	spec, _ := scan.PodSpec(r)
+	grace := spec["terminationGracePeriodSeconds"]
+	if grace == nil {
+		grace = "unspecified"
+	}
+	preStop, readiness := 0, 0
+	for _, raw := range manifest.Slice(spec["containers"]) {
+		c := manifest.Map(raw)
+		if manifest.At(c, "lifecycle", "preStop") != nil {
+			preStop++
+		}
+		if c["readinessProbe"] != nil {
+			readiness++
+		}
+	}
+	details := fmt.Sprintf("grace %v · preStop containers %d · readiness containers %d", grace, preStop, readiness)
+	for _, row := range drain[:min(len(drain), 5)] {
+		details += " · " + row.Resource + ": " + row.Current
+	}
+	if len(drain) > 5 {
+		details += fmt.Sprintf(" · %d additional drain/PDB findings", len(drain)-5)
+	}
+	return details
 }
 
 func reasonableShutdownCounts(s ShutdownRehearsal) bool {
@@ -293,7 +355,8 @@ func shutdownResult(s ShutdownRehearsal) (string, string) {
 	if !s.SharedClock || e1 != nil || e2 != nil || e3 != nil || exited.Before(signal) {
 		return "input_missing", "comparable timestamp evidence unavailable"
 	}
-	evidence := fmt.Sprintf("endpoint %+d ms · exit %d ms · %d/%d requests completed · %d new after SIGTERM", endpoint.Sub(signal).Milliseconds(), exited.Sub(signal).Milliseconds(), s.Completed, s.InFlight, s.NewAfterSignal)
+	evidence := fmt.Sprintf("endpoint %+d ms · exit %d ms · %d/%d requests completed · %d failed · %d timed out · %d new after SIGTERM",
+		endpoint.Sub(signal).Milliseconds(), exited.Sub(signal).Milliseconds(), s.Completed, s.InFlight, s.Failed, s.TimedOut, s.NewAfterSignal)
 	completedName, abnormalName, completed, abnormal := transportCounters(s)
 	if completed != nil {
 		evidence += fmt.Sprintf(" · %d %s", *completed, completedName)
@@ -313,7 +376,7 @@ func shutdownResult(s ShutdownRehearsal) (string, string) {
 	return "baseline_met", evidence
 }
 
-func storageInventory(set manifest.Set, api, kind string) map[string]map[string]any {
+func clusterResourceIndex(set manifest.Set, api, kind string) map[string]map[string]any {
 	index := map[string]map[string]any{}
 	for _, r := range set.Resources {
 		if manifest.String(r.Object, "apiVersion") == api && manifest.String(r.Object, "kind") == kind {
@@ -333,13 +396,26 @@ func storageSummary(pvc map[string]any, classes, pvs map[string]map[string]any) 
 		return "claim missing or ambiguous"
 	}
 	spec := manifest.Map(pvc["spec"])
-	name := manifest.String(spec, "storageClassName")
+	name := claimStorageClass(pvc)
 	sc := classes[name]
-	pv := manifest.Map(pvs[manifest.String(spec, "volumeName")]["spec"])
-	parts := []string{"class " + name, "provisioner " + manifest.String(sc, "provisioner"),
-		"binding " + manifest.String(sc, "volumeBindingMode"), fmt.Sprintf("access modes %v", spec["accessModes"])}
-	if len(manifest.Slice(sc["allowedTopologies"])) > 0 || pv["nodeAffinity"] != nil {
-		parts = append(parts, "topology constrained")
+	pvName := claimVolumeName(pvc)
+	pv := manifest.Map(pvs[pvName]["spec"])
+	parts := []string{"requested access modes unavailable"}
+	if modes := storageStrings(spec["accessModes"]); len(modes) != 0 {
+		parts[0] = "requested access modes [" + strings.Join(modes, ", ") + "]"
+	}
+	if name != "" {
+		parts = append(parts, "class "+name)
+	}
+	parts = append(parts, storageClassEvidence(sc)...)
+	if pvName != "" {
+		parts = append(parts, "volume "+pvName)
+	}
+	if modes := storageStrings(pv["accessModes"]); len(modes) > 0 {
+		parts = append(parts, "PV access modes ["+strings.Join(modes, ", ")+"]")
+	}
+	if topology := volumeTopology(pv); len(topology) > 0 {
+		parts = append(parts, "topology constrained by PV node affinity "+strings.Join(topology, " OR "))
 	}
 	if pv["local"] != nil || pv["hostPath"] != nil {
 		parts = append(parts, "node-local volume")
@@ -355,12 +431,37 @@ func validObjective(limit int, actual *int) bool {
 }
 
 func restoreResult(r RestoreRehearsal) (string, string) {
-	if r.Integrity == "failed" || r.DataAgeSeconds != nil && *r.DataAgeSeconds > r.RPOSeconds ||
-		r.RecoverySeconds != nil && *r.RecoverySeconds > r.RTOSeconds {
-		return "action_required", "supplied rehearsal missed recovery or integrity objective"
+	details := fmt.Sprintf("RPO %ds · RTO %ds · integrity %s", r.RPOSeconds, r.RTOSeconds, r.Integrity)
+	if r.DataAgeSeconds != nil {
+		details += fmt.Sprintf(" · data age %ds", *r.DataAgeSeconds)
 	}
-	if r.DataAgeSeconds == nil || r.RecoverySeconds == nil || r.Integrity != "passed" {
-		return "input_missing", "restore timing or integrity evidence incomplete"
+	if r.RecoverySeconds != nil {
+		details += fmt.Sprintf(" · recovery %ds", *r.RecoverySeconds)
 	}
-	return "baseline_met", "supplied rehearsal met RPO, RTO and integrity checks"
+	var failures, missing []string
+	switch {
+	case r.DataAgeSeconds == nil:
+		missing = append(missing, "measured data age unavailable")
+	case *r.DataAgeSeconds > r.RPOSeconds:
+		failures = append(failures, "RPO exceeded")
+	}
+	switch {
+	case r.RecoverySeconds == nil:
+		missing = append(missing, "measured recovery duration unavailable")
+	case *r.RecoverySeconds > r.RTOSeconds:
+		failures = append(failures, "RTO exceeded")
+	}
+	switch r.Integrity {
+	case "failed":
+		failures = append(failures, "integrity check failed")
+	case "unknown":
+		missing = append(missing, "integrity result unavailable")
+	}
+	if len(failures) > 0 {
+		return "action_required", strings.Join(append(append(failures, missing...), details), " · ")
+	}
+	if len(missing) > 0 {
+		return "input_missing", strings.Join(append(missing, details), " · ")
+	}
+	return "baseline_met", "supplied rehearsal met RPO, RTO and integrity checks · " + details
 }

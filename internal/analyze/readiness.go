@@ -144,7 +144,9 @@ func poolForNode(n core.Node, pools []CgroupPool) (string, bool) {
 }
 
 type workloadPoolPlacement struct {
-	Pool string
+	Pool     string
+	Nodes    []string
+	Observed bool
 	MatrixRow
 }
 
@@ -161,7 +163,7 @@ func workloadPoolPlacements(set manifest.Set, pools []CgroupPool, report *Cgroup
 	rows := []workloadPoolPlacement{}
 	nodes := []core.Node{}
 	for _, r := range set.Resources {
-		if manifest.String(r.Object, "kind") == "Node" {
+		if manifest.String(r.Object, "apiVersion") == "v1" && manifest.String(r.Object, "kind") == "Node" {
 			var n core.Node
 			if typed(r.Object, &n) && n.Name != "" {
 				nodes = append(nodes, n)
@@ -256,7 +258,8 @@ func workloadPoolPlacements(set manifest.Set, pools []CgroupPool, report *Cgroup
 					}
 				}
 			}
-			rows = append(rows, workloadPoolPlacement{Pool: pool, MatrixRow: MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: current, Target: target, Status: status, Evidence: "Supplied Nodes: " + strings.Join(groups[pool], ", "), Action: "Current inventory only; candidates are not target scheduling guarantees. Verify capacity, pod affinity, topology, volume constraints, finite tolerations and canary behavior"}})
+			rows = append(rows, workloadPoolPlacement{Pool: pool, Nodes: groups[pool], Observed: observed,
+				MatrixRow: MatrixRow{Topic: "workload-pool", Resource: r.ID(), Current: current, Target: target, Status: status, Evidence: "Supplied Nodes: " + strings.Join(groups[pool], ", "), Action: "Current inventory only; candidates are not target scheduling guarantees. Verify capacity, pod affinity, topology, volume constraints, finite tolerations and canary behavior"}})
 		}
 	}
 	return rows
@@ -286,6 +289,20 @@ func AttachReadiness(p *Plan, set manifest.Set, namespace string) {
 type workloadDrainFinding struct {
 	MatrixRow
 	SelectedWorkloads []string
+}
+
+func workloadDrainIndex(set manifest.Set, ns string) map[string][]MatrixRow {
+	result := map[string][]MatrixRow{}
+	for _, finding := range workloadDrainFindings(set, ns) {
+		ids := finding.SelectedWorkloads
+		if len(ids) == 0 {
+			ids = []string{finding.Resource}
+		}
+		for _, id := range ids {
+			result[id] = append(result[id], finding.MatrixRow)
+		}
+	}
+	return result
 }
 
 func drainMatrix(set manifest.Set, namespace string) []MatrixRow {

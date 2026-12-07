@@ -2,8 +2,8 @@ package network
 
 import (
 	"fmt"
-	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -22,10 +22,14 @@ type GateException struct {
 }
 
 type GateDecision struct {
-	Row                int    `json:"row"`
-	Condition          string `json:"condition"`
-	Decision           string `json:"decision"`
-	ExceptionExpiresOn string `json:"exception_expires_on,omitempty"`
+	Row                      int            `json:"row"`
+	Condition                string         `json:"condition"`
+	Decision                 string         `json:"decision"`
+	ExceptionExpiresOn       string         `json:"exception_expires_on,omitempty"`
+	ExceptionPath            *DependencyRef `json:"exception_path,omitempty"`
+	ExceptionOwner           string         `json:"exception_owner,omitempty"`
+	ExceptionReason          string         `json:"exception_reason,omitempty"`
+	ExceptionDetailsRedacted bool           `json:"exception_details_redacted,omitempty"`
 }
 
 type GateReport struct {
@@ -45,6 +49,11 @@ const (
 
 var validGateConditions = []string{gateBlocked, gatePartial, gateMissing, gateIncomparable, gateObservedDrop}
 
+type gateExceptionKey struct {
+	path      DependencyRef
+	condition string
+}
+
 func (p GatePolicy) Validate() error {
 	if len(p.Required) == 0 {
 		return fmt.Errorf("CI gate requires at least one declared required dependency")
@@ -63,15 +72,12 @@ func (p GatePolicy) Validate() error {
 		}
 		conditions[c] = true
 	}
-	type key struct {
-		path      DependencyRef
-		condition string
-	}
-	seen := map[key]bool{}
+	seen := map[gateExceptionKey]bool{}
 	for _, e := range p.Exceptions {
-		id := key{e.Path, e.Condition}
+		id := gateExceptionKey{e.Path, e.Condition}
 		_, err := time.Parse(time.DateOnly, e.ExpiresOn)
-		if !required[e.Path] || !slices.Contains(validGateConditions, e.Condition) || e.Owner == "" || e.Reason == "" || err != nil || seen[id] {
+		if !required[e.Path] || !slices.Contains(validGateConditions, e.Condition) ||
+			strings.TrimSpace(e.Owner) == "" || strings.TrimSpace(e.Reason) == "" || err != nil || seen[id] {
 			return fmt.Errorf("invalid, duplicate or out-of-scope CI exception")
 		}
 		seen[id] = true
@@ -85,6 +91,10 @@ func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
 		failOn = validGateConditions[:4]
 	}
 	gate := GateReport{Status: "passed", Decisions: []GateDecision{}}
+	exceptions := make(map[gateExceptionKey]GateException, len(policy.Exceptions))
+	for _, exception := range policy.Exceptions {
+		exceptions[gateExceptionKey{exception.Path, exception.Condition}] = exception
+	}
 	today := now.UTC().Format(time.DateOnly)
 	for i, row := range report.Rows {
 		if !row.Required {
@@ -96,17 +106,16 @@ func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
 				continue
 			}
 			decision := GateDecision{Row: i + 1, Condition: condition, Decision: "blocking"}
-			for _, exception := range policy.Exceptions {
-				if exception.Condition != condition || !pathMatches(row, exception.Path) {
-					continue
-				}
+			if exception := matchingGateException(row, condition, exceptions); exception.ExpiresOn != "" {
+				decision.ExceptionPath = &exception.Path
+				decision.ExceptionOwner = exception.Owner
+				decision.ExceptionReason = exception.Reason
 				decision.ExceptionExpiresOn = exception.ExpiresOn
 				if exception.ExpiresOn >= today {
 					decision.Decision = "accepted_exception"
 				} else {
 					decision.Decision = "expired_exception"
 				}
-				break
 			}
 			if decision.Decision != "accepted_exception" {
 				gate.Blocking++
@@ -139,41 +148,22 @@ func gateConditions(row ComparedPath) []string {
 	return result
 }
 
-func pathMatches(row ComparedPath, path DependencyRef) bool {
-	for _, side := range []*EvaluatedDependency{row.Before, row.After} {
-		if side != nil && side.Workload == path.Workload && side.Destination == path.Destination {
-			return true
+func matchingGateException(row ComparedPath, condition string, exceptions map[gateExceptionKey]GateException) GateException {
+	paths := row.RequiredPaths
+	if len(paths) == 0 {
+		for _, side := range []*EvaluatedDependency{row.Before, row.After} {
+			if side != nil {
+				paths = append(paths, DependencyRef{side.Workload, side.Destination})
+			}
 		}
 	}
-	return false
-}
-
-// RedactExternalAddresses is applied to a copy after evaluation and matching.
-func RedactExternalAddresses(report *Comparison) {
-	for i := range report.Rows {
-		row := &report.Rows[i]
-		row.Before = redactSide(row.Before)
-		row.After = redactSide(row.After)
-	}
-}
-
-func redactSide(side *EvaluatedDependency) *EvaluatedDependency {
-	if side == nil {
-		return nil
-	}
-	copy := *side
-	if side.Destination.Kind == HostEndpoint || side.Destination.Kind == IPEndpoint {
-		copy.Destination.Name = "[redacted]"
-	}
-	copy.Observations = slices.Clone(side.Observations)
-	for i := range copy.Observations {
-		flow := &copy.Observations[i]
-		if _, err := netip.ParseAddr(flow.Source); err == nil {
-			flow.Source = "[redacted]"
-		}
-		if _, err := netip.ParseAddr(flow.Destination); err == nil {
-			flow.Destination = "[redacted]"
+	var selected GateException
+	for _, path := range paths {
+		if exception, ok := exceptions[gateExceptionKey{path, condition}]; ok &&
+			(exception.ExpiresOn > selected.ExpiresOn || exception.ExpiresOn == selected.ExpiresOn &&
+				dependencyOrder(dependencyKey(exception.Path), dependencyKey(selected.Path)) < 0) {
+			selected = exception
 		}
 	}
-	return &copy
+	return selected
 }

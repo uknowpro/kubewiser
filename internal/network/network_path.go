@@ -17,16 +17,23 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
+type NamespaceSelectorEvidence struct {
+	Namespace string `json:"namespace"`
+	Status    string `json:"status"`
+}
+
 type PathReview struct {
-	Flows       []Flow   `json:"matching_observed_flows,omitempty"`
-	Source      string   `json:"source"`
-	Destination string   `json:"destination"`
-	Protocol    string   `json:"protocol"`
-	Port        int      `json:"port"`
-	Ingress     string   `json:"ingress"`
-	Egress      string   `json:"egress"`
-	Result      string   `json:"policy_intent"`
-	Unchecked   []string `json:"unchecked"`
+	Flows            []Flow                    `json:"matching_observed_flows,omitempty"`
+	Source           string                    `json:"source"`
+	Destination      string                    `json:"destination"`
+	Protocol         string                    `json:"protocol"`
+	Port             int                       `json:"port"`
+	Ingress          string                    `json:"ingress"`
+	Egress           string                    `json:"egress"`
+	Result           string                    `json:"policy_intent"`
+	Unchecked        []string                  `json:"unchecked"`
+	IngressNamespace NamespaceSelectorEvidence `json:"ingress_namespace_selector,omitzero"`
+	EgressNamespace  NamespaceSelectorEvidence `json:"egress_namespace_selector,omitzero"`
 }
 
 func state(t tristate.Value) string {
@@ -68,11 +75,14 @@ func NetworkPath(ctx context.Context, set manifest.Set, src, dst, protocol strin
 	pods := map[string]core.Pod{}
 	namespaces := map[string]map[string]string{}
 	policies := []netv1.NetworkPolicy{}
+	customPolicies := false
 	for _, r := range set.Resources {
 		if e := ctx.Err(); e != nil {
 			return result, e
 		}
-		switch manifest.String(r.Object, "kind") {
+		kind, api := manifest.String(r.Object, "kind"), manifest.String(r.Object, "apiVersion")
+		customPolicies = customPolicies || unsupportedNetworkPolicy(kind, api)
+		switch kind {
 		case "Pod":
 			var p core.Pod
 			if e := decodeObject(r.Object, &p); e != nil {
@@ -101,7 +111,7 @@ func NetworkPath(ctx context.Context, set manifest.Set, src, dst, protocol strin
 			ls["kubernetes.io/metadata.name"] = n.Name
 			namespaces[n.Name] = ls
 		case "NetworkPolicy":
-			if manifest.String(r.Object, "apiVersion") != "networking.k8s.io/v1" {
+			if api != "networking.k8s.io/v1" {
 				continue
 			}
 			if manifest.At(r.Object, "spec", "podSelector") == nil {
@@ -129,16 +139,8 @@ func NetworkPath(ctx context.Context, set manifest.Set, src, dst, protocol strin
 		result.Unchecked = append(result.Unchecked, "hostNetwork behavior is CNI-specific")
 		return result, nil
 	}
-	customPolicies := false
-	for _, r := range set.Resources {
-		kind := manifest.String(r.Object, "kind")
-		api := manifest.String(r.Object, "apiVersion")
-		if kind == "CiliumNetworkPolicy" || kind == "CiliumClusterwideNetworkPolicy" || kind == "GlobalNetworkPolicy" || (kind == "NetworkPolicy" && api != "networking.k8s.io/v1") {
-			customPolicies = true
-		}
-	}
-	ingress := direction(policies, b, a, b, true, namespaces, protocol, port)
-	egress := direction(policies, a, b, b, false, namespaces, protocol, port)
+	ingress := direction(policies, b, a, b, true, namespaces, protocol, port, &result.IngressNamespace)
+	egress := direction(policies, a, b, b, false, namespaces, protocol, port, &result.EgressNamespace)
 	result.Ingress = state(ingress)
 	result.Egress = state(egress)
 	result.Result = state(tristate.And(ingress, egress))
@@ -148,7 +150,31 @@ func NetworkPath(ctx context.Context, set manifest.Set, src, dst, protocol strin
 	}
 	return result, nil
 }
-func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, ingress bool, namespaces map[string]map[string]string, protocol string, port int) tristate.Value {
+
+func unsupportedNetworkPolicy(kind, api string) bool {
+	switch kind {
+	case "NetworkPolicy":
+		return api != "networking.k8s.io/v1"
+	case "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy", "GlobalNetworkPolicy", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy":
+		return true
+	}
+	return false
+}
+
+func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, ingress bool, namespaces map[string]map[string]string, protocol string, port int, evidence *NamespaceSelectorEvidence) tristate.Value {
+	matchRule := func(ports []netv1.NetworkPolicyPort, peers []netv1.NetworkPolicyPeer, policyNamespace string) tristate.Value {
+		portMatch := matchPorts(ports, &dest, protocol, port)
+		if portMatch == tristate.No {
+			return portMatch
+		}
+		return tristate.And(portMatch, matchPeers(peers, policyNamespace, peer, namespaces, evidence))
+	}
+	return evaluateDirection(policies, selected, ingress, matchRule, nil)
+}
+
+func evaluateDirection(policies []netv1.NetworkPolicy, selected core.Pod, ingress bool,
+	matchRule func([]netv1.NetworkPolicyPort, []netv1.NetworkPolicyPeer, string) tristate.Value,
+	recordPolicy func(netv1.NetworkPolicy)) tristate.Value {
 	isolated := false
 	allow := tristate.No
 	for _, p := range policies {
@@ -179,13 +205,16 @@ func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, in
 			continue
 		}
 		isolated = true
+		if recordPolicy != nil {
+			recordPolicy(p)
+		}
 		if ingress {
 			for _, r := range p.Spec.Ingress {
-				allow = tristate.Or(allow, tristate.And(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.From, p.Namespace, peer, namespaces)))
+				allow = tristate.Or(allow, matchRule(r.Ports, r.From, p.Namespace))
 			}
 		} else {
 			for _, r := range p.Spec.Egress {
-				allow = tristate.Or(allow, tristate.And(matchPorts(r.Ports, dest, protocol, port), matchPeers(r.To, p.Namespace, peer, namespaces)))
+				allow = tristate.Or(allow, matchRule(r.Ports, r.To, p.Namespace))
 			}
 		}
 	}
@@ -194,7 +223,7 @@ func direction(policies []netv1.NetworkPolicy, selected, peer, dest core.Pod, in
 	}
 	return allow
 }
-func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string, port int) tristate.Value {
+func matchPorts(ports []netv1.NetworkPolicyPort, dest *core.Pod, protocol string, port int) tristate.Value {
 	if len(ports) == 0 {
 		return tristate.Yes
 	}
@@ -216,7 +245,7 @@ func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string,
 			continue
 		}
 		if p.Port.Type == intstr.String {
-			if p.EndPort != nil {
+			if p.EndPort != nil || dest == nil {
 				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
@@ -248,7 +277,7 @@ func matchPorts(ports []netv1.NetworkPolicyPort, dest core.Pod, protocol string,
 	}
 	return result
 }
-func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namespaces map[string]map[string]string) tristate.Value {
+func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namespaces map[string]map[string]string, evidence *NamespaceSelectorEvidence) tristate.Value {
 	if len(peers) == 0 {
 		return tristate.Yes
 	}
@@ -260,30 +289,17 @@ func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namesp
 				result = tristate.Or(result, tristate.Unknown)
 				continue
 			}
-			prefix, e := netip.ParsePrefix(p.IPBlock.CIDR)
-			ip, ie := netip.ParseAddr(pod.Status.PodIP)
-			if e != nil || ie != nil {
-				result = tristate.Or(result, tristate.Unknown)
-				continue
-			}
-			if !prefix.Contains(ip) {
-				m = tristate.No
-			}
-			for _, ex := range p.IPBlock.Except {
-				x, e := netip.ParsePrefix(ex)
-				if e != nil {
-					m = tristate.And(m, tristate.Unknown)
-				} else if x.Contains(ip) {
-					m = tristate.No
-				}
-			}
+			ip, _ := netip.ParseAddr(pod.Status.PodIP)
+			m = matchIPBlock(p.IPBlock, ip)
 		} else {
 			if p.NamespaceSelector != nil {
 				if len(p.NamespaceSelector.MatchLabels) == 0 && len(p.NamespaceSelector.MatchExpressions) == 0 {
 					m = tristate.Yes
 				} else if ls, ok := namespaces[pod.Namespace]; ok {
+					*evidence = NamespaceSelectorEvidence{Namespace: pod.Namespace, Status: "namespace_labels_supplied"}
 					m = matchSelector(p.NamespaceSelector, ls)
 				} else {
+					*evidence = NamespaceSelectorEvidence{Namespace: pod.Namespace, Status: "namespace_labels_missing"}
 					m = tristate.Unknown
 				}
 			} else if p.PodSelector != nil && pod.Namespace != ns {
@@ -296,6 +312,26 @@ func matchPeers(peers []netv1.NetworkPolicyPeer, ns string, pod core.Pod, namesp
 		result = tristate.Or(result, m)
 	}
 	return result
+}
+
+func matchIPBlock(block *netv1.IPBlock, ip netip.Addr) tristate.Value {
+	prefix, err := netip.ParsePrefix(block.CIDR)
+	if err != nil || !ip.IsValid() {
+		return tristate.Unknown
+	}
+	if !prefix.Contains(ip) {
+		return tristate.No
+	}
+	match := tristate.Yes
+	for _, except := range block.Except {
+		x, err := netip.ParsePrefix(except)
+		if err != nil || x.Bits() <= prefix.Bits() || !prefix.Contains(x.Addr()) {
+			match = tristate.Unknown
+		} else if x.Contains(ip) {
+			return tristate.No
+		}
+	}
+	return match
 }
 
 func AttachFlowEvidence(path *PathReview, flows []Flow) {

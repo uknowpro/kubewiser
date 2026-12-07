@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -18,6 +19,24 @@ import (
 
 const maxDependencies = 10000
 const maxEnvironmentEntries = 100000
+const maxUnresolvedDestinations = 1000
+
+type discoveryGaps struct {
+	counts map[string]int
+	items  []UnresolvedDestination
+}
+
+func (g *discoveryGaps) add(workload Workload, evidence Evidence, reason string) {
+	if g == nil {
+		return
+	}
+	g.counts[reason]++
+	if len(g.items) == maxUnresolvedDestinations {
+		g.counts["unresolved_destination_details_omitted"]++
+		return
+	}
+	g.items = append(g.items, UnresolvedDestination{Workload: workload, Evidence: evidence, Reason: reason})
+}
 
 type indexedResource struct {
 	resource  manifest.Resource
@@ -72,13 +91,16 @@ func indexDiscovery(set manifest.Set, defaultNS string) discoveryIndex {
 // Discover reads declared configuration without resolving DNS or executing templates.
 func Discover(ctx context.Context, set manifest.Set, scope InputScope) (Discovery, error) {
 	report := newDiscovery(scope)
+	if err := scope.ValidateIdentity(); err != nil {
+		return report, err
+	}
 	if len(set.Issues) > 0 {
 		report.Scope.PoliciesKnown = false
 		report.Scope.CoverageIssues = append(report.Scope.CoverageIssues, "manifest_parse_issues")
 	}
 	index := indexDiscovery(set, scope.Namespace)
 	deps := map[dependencyKey]*Dependency{}
-	gaps := map[string]int{}
+	gaps := discoveryGaps{counts: map[string]int{}}
 	entries := 0
 	for _, resource := range set.Resources {
 		if err := ctx.Err(); err != nil {
@@ -93,18 +115,20 @@ func Discover(ctx context.Context, set manifest.Set, scope InputScope) (Discover
 			for i, raw := range manifest.Slice(spec[field]) {
 				container := manifest.Map(raw)
 				base := path + "/" + field + "/" + strconv.Itoa(i)
-				env, err := discoverEnvironment(container, resource, base, workload, index, gaps, &entries)
+				env, err := discoverEnvironmentMatching(container, resource, base, workload, index, &gaps, &entries, nil)
 				if err != nil {
 					return report, err
 				}
-				for _, configured := range env {
+				for _, key := range slices.Sorted(maps.Keys(env)) {
+					configured := env[key]
+					ev := configured.evidence
+					ev.Container = manifest.String(container, "name")
 					endpoint, scheme, portSource, ok := parseEndpoint(configured.value, workload.Namespace, index.services)
 					if !ok {
-						gaps["unresolved_endpoint_value"]++
+						gaps.add(workload, ev, "unresolved_endpoint_value")
 						continue
 					}
-					ev := configured.evidence
-					ev.Container, ev.Scheme, ev.PortSource = manifest.String(container, "name"), scheme, portSource
+					ev.Scheme, ev.PortSource = scheme, portSource
 					dep := Dependency{Workload: workload, Destination: endpoint}
 					id := dep.key()
 					if deps[id] == nil {
@@ -119,7 +143,9 @@ func Discover(ctx context.Context, set manifest.Set, scope InputScope) (Discover
 		}
 	}
 	report.Dependencies = sortedDependencies(deps)
-	for code, count := range gaps {
+	report.Unresolved = gaps.items
+	sortUnresolvedDestinations(report.Unresolved)
+	for code, count := range gaps.counts {
 		report.Unchecked = append(report.Unchecked, fmt.Sprintf("%s: %d", code, count))
 	}
 	slices.Sort(report.Unchecked)
@@ -131,46 +157,60 @@ type configuredValue struct {
 	evidence Evidence
 }
 
-func discoverEnvironment(c map[string]any, resource manifest.Resource, base string, workload Workload, index discoveryIndex, gaps map[string]int, entries *int) (map[string]configuredValue, error) {
-	return discoverEnvironmentMatching(c, resource, base, workload, index, gaps, entries, nil)
-}
-
-func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, base string, workload Workload, index discoveryIndex, gaps map[string]int, entries *int, keys map[string]bool) (map[string]configuredValue, error) {
+func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, base string, workload Workload, index discoveryIndex, gaps *discoveryGaps, entries *int, keys map[string]bool) (map[string]configuredValue, error) {
 	values := map[string]configuredValue{}
+	evidence := func(kind, key, field string) Evidence {
+		return Evidence{Kind: kind, Resource: workload.ID(), Container: manifest.String(c, "name"),
+			Key: key, File: evidenceFile(resource.File), Line: resource.Locations[field], Field: field}
+	}
 	matchKey := func(name string) bool {
 		if keys != nil {
 			return keys[name] && !secretKey(name)
 		}
 		return endpointKey(name)
 	}
-	invalidateImport := func(prefix string) {
-		if keys != nil {
-			for name := range values {
-				if strings.HasPrefix(name, prefix) {
-					delete(values, name)
-				}
-			}
-		}
-	}
 	remaining := func() bool {
 		*entries = *entries + 1
 		return *entries <= maxEnvironmentEntries
 	}
-	for _, raw := range manifest.Slice(c["envFrom"]) {
+	invalidateImport := func(prefix string) bool {
+		if prefix == "" {
+			clear(values)
+			return true
+		}
+		for name := range values {
+			if !remaining() {
+				return false
+			}
+			if strings.HasPrefix(name, prefix) {
+				delete(values, name)
+			}
+		}
+		return true
+	}
+	for i, raw := range manifest.Slice(c["envFrom"]) {
+		if !remaining() {
+			return nil, fmt.Errorf("environment entry limit exceeded")
+		}
 		item := manifest.Map(raw)
 		prefix := manifest.String(item, "prefix")
 		name := manifest.String(manifest.Map(item["configMapRef"]), "name")
+		field := base + "/envFrom/" + strconv.Itoa(i)
 		if name == "" {
 			if item["secretRef"] != nil {
-				gaps["secret_reference"]++
+				gaps.add(workload, evidence("env_from", "", field+"/secretRef"), "secret_reference")
 			}
-			invalidateImport(prefix)
+			if !invalidateImport(prefix) {
+				return nil, fmt.Errorf("environment entry limit exceeded")
+			}
 			continue
 		}
 		config, ok := index.configs[namespaceName(workload.Namespace, name)]
 		if !ok || config.ambiguous {
-			gaps["missing_or_ambiguous_config_map"]++
-			invalidateImport(prefix)
+			gaps.add(workload, evidence("env_from", "", field+"/configMapRef"), "missing_or_ambiguous_config_map")
+			if !invalidateImport(prefix) {
+				return nil, fmt.Errorf("environment entry limit exceeded")
+			}
 			continue
 		}
 		for key, value := range manifest.Map(config.resource.Object["data"]) {
@@ -180,8 +220,8 @@ func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, b
 			name := prefix + key
 			if matchKey(name) {
 				if s, ok := value.(string); ok && !secretKey(key) {
-					values[name] = configuredValue{s, configEvidence(config.resource, key, "env_from")}
-				} else if keys != nil {
+					values[name] = configuredValue{s, configEvidence(config.resource, key, "env_from", name)}
+				} else {
 					delete(values, name)
 				}
 			}
@@ -197,8 +237,9 @@ func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, b
 			continue
 		}
 		delete(values, key)
+		field := base + "/env/" + strconv.Itoa(i)
 		if value, ok := item["value"].(string); ok {
-			ev := Evidence{Kind: "env", Resource: workload.ID(), Key: key, File: evidenceFile(resource.File), Line: resource.Locations[base+"/env/"+strconv.Itoa(i)+"/value"]}
+			ev := evidence("env", key, field+"/value")
 			values[key] = configuredValue{value, ev}
 			continue
 		}
@@ -206,29 +247,30 @@ func discoverEnvironmentMatching(c map[string]any, resource manifest.Resource, b
 		pointer := manifest.Map(valueFrom["configMapKeyRef"])
 		if pointer["name"] == nil {
 			if valueFrom["secretKeyRef"] != nil {
-				gaps["secret_reference"]++
+				gaps.add(workload, evidence("env", key, field+"/valueFrom/secretKeyRef"), "secret_reference")
 			} else {
-				gaps["unresolved_environment_reference"]++
+				gaps.add(workload, evidence("env", key, field+"/valueFrom"), "unresolved_environment_reference")
 			}
 			continue
 		}
 		config, ok := index.configs[namespaceName(workload.Namespace, manifest.String(pointer, "name"))]
 		dataKey := manifest.String(pointer, "key")
 		if !ok || config.ambiguous {
-			gaps["missing_or_ambiguous_config_map"]++
+			gaps.add(workload, evidence("env", key, field+"/valueFrom/configMapKeyRef"), "missing_or_ambiguous_config_map")
 			continue
 		}
 		if value, ok := manifest.At(config.resource.Object, "data", dataKey).(string); ok && !secretKey(dataKey) {
-			values[key] = configuredValue{value, configEvidence(config.resource, dataKey, "config_map_key")}
+			values[key] = configuredValue{value, configEvidence(config.resource, dataKey, "config_map_key", key)}
 		} else {
-			gaps["missing_or_unavailable_config_key"]++
+			gaps.add(workload, evidence("env", key, field+"/valueFrom/configMapKeyRef"), "missing_or_unavailable_config_key")
 		}
 	}
 	return values, nil
 }
 
-func configEvidence(resource manifest.Resource, key, kind string) Evidence {
-	return Evidence{Kind: kind, Resource: resource.ID(), Key: key, File: evidenceFile(resource.File), Line: resource.Locations["/data/"+key]}
+func configEvidence(resource manifest.Resource, key, kind, environmentKey string) Evidence {
+	return Evidence{Kind: kind, Resource: resource.ID(), Key: key, EnvironmentKey: environmentKey,
+		File: evidenceFile(resource.File), Line: resource.Locations["/data/"+key]}
 }
 
 func evidenceFile(s string) string {
@@ -324,7 +366,7 @@ func parseEndpoint(value, namespace string, services map[string]indexedResource)
 	if explicitService || serviceShape && known && !service.ambiguous {
 		return Endpoint{Kind: ServiceEndpoint, Namespace: serviceNS, Name: serviceName, Port: port, Protocol: protocol}, scheme, source, true
 	}
-	if len(parts) == 1 {
+	if len(parts) == 1 || serviceShape && known && service.ambiguous {
 		return result, "", "", false
 	}
 	return Endpoint{Kind: HostEndpoint, Name: host, Port: port, Protocol: protocol}, scheme, source, true

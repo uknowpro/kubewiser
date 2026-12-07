@@ -40,7 +40,11 @@ spec:
   ports: [{port: 80, targetPort: http}]
 `
 	const flow = `{"flow":{"time":"2026-11-20T01:00:00Z","source":{"namespace":"team","pod_name":"client"},"destination":{"namespace":"team","pod_name":"server"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":8080}}}}
-{"flow":{"is_reply":true,"source":{"namespace":"team","pod_name":"server"},"destination":{"namespace":"team","pod_name":"client"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":50000}}}}`
+{"time":"2026-11-20T02:05:00+01:00","source":{"namespace":"team","pod_name":"client"},"destination":{"namespace":"team","pod_name":"server"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":8080}}}
+{"is_reply":false,"source":{"namespace":"team","pod_name":"client"},"IP":{"destination":"192.0.2.2"},"verdict":"FORWARDED","l4":{"UDP":{"destination_port":53}}}
+{"is_reply":false,"source":{"namespace":"team","pod_name":"unavailable"},"IP":{"destination":"192.0.2.2"},"verdict":"DROPPED","l4":{"UDP":{"destination_port":53}}}
+{"flow":{"is_reply":true,"source":{"namespace":"team","pod_name":"server"},"destination":{"namespace":"team","pod_name":"client"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":50000}}}}
+{"reply":true,"source":{"namespace":"team","pod_name":"server"},"destination":{"namespace":"team","pod_name":"client"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":50000}}}`
 	ctx := context.Background()
 	set, err := manifest.Decode(ctx, []byte(source), "demo.yaml")
 	if err != nil || len(set.Issues) > 0 {
@@ -57,7 +61,17 @@ spec:
 	if err := AttachObservations(ctx, &report, set, path); err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Dependencies) != 1 || len(report.Dependencies[0].Observations) != 1 || report.Scope.LastObserved != "2026-11-20T01:00:00Z" {
+	if len(report.Dependencies) != 2 || report.UnassignedFlows != 1 || report.Scope.FirstObserved != "2026-11-20T01:00:00Z" ||
+		report.Scope.LastObserved != "2026-11-20T01:05:00Z" {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+	observed, declared := report.Dependencies[0], report.Dependencies[1]
+	if observed.Destination.Kind != IPEndpoint || observed.Destination.Protocol != "UDP" || len(observed.Evidence) != 0 || len(observed.Observations) != 1 ||
+		declared.Destination.Kind != ServiceEndpoint || len(declared.Observations) != 1 || declared.Observations[0].Count != 2 ||
+		declared.Observations[0].First != "2026-11-20T01:00:00Z" || declared.Observations[0].Last != "2026-11-20T01:05:00Z" {
+		t.Fatalf("unexpected endpoint groups: %+v %+v", observed, declared)
+	}
+	if len(report.Unchecked) != 1 || report.Unchecked[0] != "flow_direction_unknown: 2" {
+		t.Fatalf("direction coverage not reported: %v", report.Unchecked)
 	}
 }
