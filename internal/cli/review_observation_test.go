@@ -53,6 +53,8 @@ func TestReviewPilotObserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	pilotWrite(t, gatePath, gateJSON)
+	capture := filepath.Join(filepath.Dir(after), "기준 입력", "capture.json")
+	pilotWrite(t, capture, []byte(`{"number":11,"allowlist":[{"dns_query":["private-updated-filter.example"]}]}`))
 	pilotWrite(t, manifest, pilotRead(t, filepath.Join(pilotExample, "after.yaml")))
 	makeReview("exception", "105", 0)
 
@@ -103,7 +105,7 @@ func TestReviewPilotObserve(t *testing.T) {
 		if err := json.Unmarshal(raw, &report); err != nil {
 			t.Fatal(err)
 		}
-		for _, detail := range []string{"internal-api", "private-owner", "private-reason"} {
+		for _, detail := range []string{"internal-api", "private-owner", "private-reason", "private-filter.example", "private-updated-filter.example"} {
 			if bytes.Contains(raw, []byte(detail)) {
 				t.Fatalf("unexpected raw evidence in observation report: %s", raw)
 			}
@@ -130,6 +132,9 @@ func TestReviewPilotObserve(t *testing.T) {
 	}
 	results := writeResults(items)
 	report := read("--results", results)
+	if report.ConfirmedFalsePositives != 0 || len(report.AssessmentCounts) != 0 {
+		t.Fatalf("an unexpected block was counted as a confirmed false positive: %+v", report)
+	}
 	if report.Passed != 2 || report.Blocked != 2 || report.ExecutionErrors != 1 || report.Pending != 1 ||
 		report.EvidenceGapCases != 1 || report.UnexpectedNetworkBlocks != 1 || report.ExpectationMismatches != 2 ||
 		report.AcceptedExceptionCases != 1 || !report.Cases[4].AcceptedException ||
@@ -141,6 +146,77 @@ func TestReviewPilotObserve(t *testing.T) {
 		pass.ResultSeconds == nil || *pass.ResultSeconds != 60 || pass.ArtifactSearchSeconds == nil || *pass.ArtifactSearchSeconds != 5 ||
 		policy.EvidenceGap || !policy.UnexpectedNetworkBlock || !gap.EvidenceGap || gap.UnexpectedNetworkBlock || errored.Failure.Kind != "checkout" {
 		t.Fatalf("observation cases: %+v", report.Cases)
+	}
+
+	for _, entry := range []struct {
+		caseResult reviewbundle.ObservedCase
+		bundle     string
+	}{{policy, "policy"}, {report.Cases[4], "exception"}} {
+		var original reviewbundle.Metadata
+		if err := json.Unmarshal(pilotRead(t, filepath.Join(output, entry.bundle, "review.json")), &original); err != nil {
+			t.Fatal(err)
+		}
+		var expected []reviewbundle.InputDigest
+		for _, input := range original.Inputs {
+			if input.Role == "profile" || input.Role == "gate" || input.Role == "before.flow_capture" {
+				expected = append(expected, input)
+			}
+		}
+		if len(expected) != 3 || !slices.Equal(entry.caseResult.ReviewInputs, expected) ||
+			entry.caseResult.InputSetSHA256 != original.InputSetSHA256 {
+			t.Fatalf("%s observation omitted verified input hashes: %+v", entry.bundle, entry.caseResult)
+		}
+	}
+	newReview := report.Cases[4]
+	for _, role := range []string{"gate", "before.flow_capture"} {
+		oldIndex := slices.IndexFunc(policy.ReviewInputs, func(input reviewbundle.InputDigest) bool { return input.Role == role })
+		newIndex := slices.IndexFunc(newReview.ReviewInputs, func(input reviewbundle.InputDigest) bool { return input.Role == role })
+		if oldIndex < 0 || newIndex < 0 || policy.ReviewInputs[oldIndex].SHA256 == newReview.ReviewInputs[newIndex].SHA256 {
+			t.Fatalf("changed %s is indistinguishable in the new observation", role)
+		}
+	}
+
+	assessed := []map[string]any{
+		{"id": "policy", "bundle": "policy", "assessment": reviewbundle.ObservationAssessment{
+			Category: "tool", Reference: "PILOT-7", ConfirmedFalsePositive: true,
+		}},
+		{"id": "gap", "bundle": "gap", "assessment": reviewbundle.ObservationAssessment{
+			Category: "evidence", Reference: "PILOT-8",
+		}},
+		{"id": "exception", "bundle": "exception", "assessment": reviewbundle.ObservationAssessment{
+			Category: "configuration", Reference: "PILOT-9",
+		}},
+		{"id": "error", "failure": failure["failure"], "assessment": reviewbundle.ObservationAssessment{
+			Category: "operations", Reference: "PILOT-10",
+		}},
+	}
+	withAssessment := read("--results", writeResults(assessed))
+	if withAssessment.ConfirmedFalsePositives != 1 || withAssessment.Blocked != 2 || withAssessment.UnexpectedNetworkBlocks != 1 ||
+		withAssessment.EvidenceGapCases != 1 || withAssessment.ExecutionErrors != 1 || len(withAssessment.AssessmentCounts) != 4 {
+		t.Fatalf("confirmed causes changed automatic outcomes: %+v", withAssessment)
+	}
+	for _, category := range []string{"tool", "evidence", "configuration", "operations"} {
+		if withAssessment.AssessmentCounts[category] != 1 {
+			t.Fatalf("incorrect assessment count for %q: %+v", category, withAssessment.AssessmentCounts)
+		}
+	}
+	if got := withAssessment.Cases[1].Assessment; got == nil || got.Reference != "PILOT-7" || !got.ConfirmedFalsePositive {
+		t.Fatalf("missing confirmed false positive: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		caseID, bundle, message string
+		assessment              reviewbundle.ObservationAssessment
+	}{
+		{"policy", "policy", "assessment category", reviewbundle.ObservationAssessment{Category: "invalid", Reference: "PILOT-7"}},
+		{"policy", "policy", "requires a nonempty reference", reviewbundle.ObservationAssessment{Category: "tool"}},
+		{"policy", "policy", "requires a nonempty reference", reviewbundle.ObservationAssessment{Category: "tool", Reference: "PILOT-7\nother"}},
+		{"pass", "passed", "requires a planned pass that was blocked", reviewbundle.ObservationAssessment{
+			Category: "tool", Reference: "PILOT-7", ConfirmedFalsePositive: true,
+		}},
+	} {
+		record := map[string]any{"id": tc.caseID, "bundle": tc.bundle, "assessment": tc.assessment}
+		pilotFailure(t, tc.message, "observe", "--plan", plan, "--results", writeResults([]map[string]any{record}))
 	}
 
 	for _, tc := range []struct {
@@ -171,4 +247,64 @@ func TestReviewPilotObserve(t *testing.T) {
 	data[0] ^= 1
 	pilotWrite(t, summary, data)
 	pilotFailure(t, "checksum mismatch in review file summary.md", "observe", "--plan", plan, "--results", writeResults(items))
+}
+
+// Exercise both JSON examples with actual bundles at the dates shown in the guide.
+func TestReviewPilotObservationDocumentation(t *testing.T) {
+	document := pilotRead(t, "../../docs/platform-pilot-acceptance.md")
+	rest := strings.ReplaceAll(string(document), "\r\n", "\n")
+	root := t.TempDir()
+	paths := make([]string, 0, 2)
+	for _, filename := range []string{"observation-plan.json", "observation-results.json"} {
+		_, body, found := strings.Cut(rest, "```json\n")
+		example, remaining, closed := strings.Cut(body, "\n```")
+		if !found || !closed {
+			t.Fatalf("could not find the %s example in the acceptance guide", filename)
+		}
+		path := filepath.Join(root, filename)
+		pilotWrite(t, path, []byte(example))
+		paths = append(paths, path)
+		rest = remaining
+	}
+	passOutput := pilotCommand(t, 0, "observe", "--plan", paths[0])
+	var draft reviewbundle.ObservationReport
+	if err := json.Unmarshal(passOutput, &draft); err != nil || draft.Pending != 3 {
+		t.Fatalf("invalid documentation observation plan: %s (%v)", passOutput, err)
+	}
+
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	ref := strings.Repeat("a", 40)
+	evaluated := time.Date(2026, 12, 8, 9, 1, 0, 0, time.UTC)
+	save := func(name string, pr, run uint64, wantExit int) string {
+		t.Helper()
+		prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := prepared.Compare(ref, ref, reviewbundle.GitHubRun{
+			Repository: "owner/repo", PullRequest: pr, RunID: run, RunAttempt: 1,
+		}, evaluated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := filepath.Join(root, name)
+		if m, err := result.Save(output, []byte("<p>검토</p>"), []byte("<p>Review</p>")); err != nil || m.ExitCode != wantExit {
+			t.Fatalf("documentation bundle %s has exit code %d, want %d (%v)", name, m.ExitCode, wantExit, err)
+		}
+		return output
+	}
+	save("pr-18", 18, 102, 1)
+	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
+		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	pass := save("pr-17", 17, 101, 0)
+	pilotCommand(t, 0, "pack", "--bundle", pass, "--output", filepath.Join(root, "pr-17.zip"))
+
+	out := pilotCommand(t, 0, "observe", "--plan", paths[0], "--results", paths[1])
+	var report reviewbundle.ObservationReport
+	if err := json.Unmarshal(out, &report); err != nil || report.Passed != 1 || report.Blocked != 1 ||
+		report.ExecutionErrors != 1 || report.Pending != 0 || report.ExpectationMismatches != 0 ||
+		report.ConfirmedFalsePositives != 0 || report.AssessmentCounts["configuration"] != 1 {
+		t.Fatalf("documentation examples produced unexpected results: %s (%v)", out, err)
+	}
 }

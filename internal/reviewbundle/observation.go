@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type observationPlan struct {
@@ -25,13 +26,14 @@ type observationCase struct {
 }
 
 type observationRecord struct {
-	ID          string              `json:"id"`
-	Bundle      string              `json:"bundle,omitempty"`
-	Failure     *ObservationFailure `json:"failure,omitempty"`
-	OpenedAt    *time.Time          `json:"pr_opened_at,omitempty"`
-	AvailableAt *time.Time          `json:"result_available_at,omitempty"`
-	SearchAt    *time.Time          `json:"artifact_search_started_at,omitempty"`
-	AccessAt    *time.Time          `json:"artifact_opened_at,omitempty"`
+	ID          string                 `json:"id"`
+	Bundle      string                 `json:"bundle,omitempty"`
+	Failure     *ObservationFailure    `json:"failure,omitempty"`
+	Assessment  *ObservationAssessment `json:"assessment,omitempty"`
+	OpenedAt    *time.Time             `json:"pr_opened_at,omitempty"`
+	AvailableAt *time.Time             `json:"result_available_at,omitempty"`
+	SearchAt    *time.Time             `json:"artifact_search_started_at,omitempty"`
+	AccessAt    *time.Time             `json:"artifact_opened_at,omitempty"`
 }
 
 type ObservationFailure struct {
@@ -40,20 +42,46 @@ type ObservationFailure struct {
 	GitHub GitHubRun `json:"github"`
 }
 
+// ObservationAssessment records a team's classification and its review evidence.
+type ObservationAssessment struct {
+	Category               string `json:"category"`
+	Reference              string `json:"reference"`
+	ConfirmedFalsePositive bool   `json:"confirmed_false_positive,omitempty"`
+}
+
+func (a ObservationAssessment) validate(expected, actual string) error {
+	switch a.Category {
+	case "tool", "configuration", "evidence", "operations":
+	default:
+		return fmt.Errorf("assessment category must be tool, configuration, evidence or operations")
+	}
+	if a.Reference == "" || a.Reference != strings.TrimSpace(a.Reference) ||
+		len(a.Reference) > 256 || strings.ContainsFunc(a.Reference, unicode.IsControl) {
+		return fmt.Errorf("assessment requires a nonempty reference of at most 256 bytes")
+	}
+	if a.ConfirmedFalsePositive && (expected != "passed" || actual != "blocked") {
+		return fmt.Errorf("a confirmed false positive requires a planned pass that was blocked")
+	}
+	return nil
+}
+
 type ObservedCase struct {
-	ID                     string              `json:"id"`
-	Expected               string              `json:"expected"`
-	Actual                 string              `json:"actual"`
-	Expectation            string              `json:"expectation"`
-	Review                 *ReviewSnapshot     `json:"review,omitempty"`
-	Failure                *ObservationFailure `json:"failure,omitempty"`
-	PlannedPullRequest     uint64              `json:"planned_pull_request,omitempty"`
-	BaselineBlocking       int                 `json:"baseline_blocking,omitempty"`
-	EvidenceGap            bool                `json:"evidence_gap,omitempty"`
-	UnexpectedNetworkBlock bool                `json:"unexpected_network_block,omitempty"`
-	AcceptedException      bool                `json:"accepted_exception,omitempty"`
-	ResultSeconds          *float64            `json:"pr_to_result_seconds,omitempty"`
-	ArtifactSearchSeconds  *float64            `json:"artifact_search_seconds,omitempty"`
+	ID                     string                 `json:"id"`
+	Expected               string                 `json:"expected"`
+	Actual                 string                 `json:"actual"`
+	Expectation            string                 `json:"expectation"`
+	Review                 *ReviewSnapshot        `json:"review,omitempty"`
+	Failure                *ObservationFailure    `json:"failure,omitempty"`
+	Assessment             *ObservationAssessment `json:"assessment,omitempty"`
+	ReviewInputs           []InputDigest          `json:"review_inputs,omitempty"`
+	InputSetSHA256         string                 `json:"input_set_sha256,omitempty"`
+	PlannedPullRequest     uint64                 `json:"planned_pull_request,omitempty"`
+	BaselineBlocking       int                    `json:"baseline_blocking,omitempty"`
+	EvidenceGap            bool                   `json:"evidence_gap,omitempty"`
+	UnexpectedNetworkBlock bool                   `json:"unexpected_network_block,omitempty"`
+	AcceptedException      bool                   `json:"accepted_exception,omitempty"`
+	ResultSeconds          *float64               `json:"pr_to_result_seconds,omitempty"`
+	ArtifactSearchSeconds  *float64               `json:"artifact_search_seconds,omitempty"`
 }
 
 type ObservationReport struct {
@@ -73,6 +101,8 @@ type ObservationReport struct {
 	EvidenceGapCases        int            `json:"evidence_gap_cases"`
 	UnexpectedNetworkBlocks int            `json:"unexpected_network_blocks"`
 	AcceptedExceptionCases  int            `json:"accepted_exception_cases"`
+	AssessmentCounts        map[string]int `json:"assessment_counts,omitempty"`
+	ConfirmedFalsePositives int            `json:"confirmed_false_positives"`
 }
 
 func Observe(ctx context.Context, planFile, resultsFile string) (ObservationReport, error) {
@@ -224,12 +254,25 @@ func (item *ObservedCase) record(plan observationPlan, root *os.Root, record obs
 	if item.Actual != item.Expected {
 		item.Expectation = "mismatch"
 	}
+	if record.Assessment != nil {
+		if err := record.Assessment.validate(item.Expected, item.Actual); err != nil {
+			return nil, err
+		}
+		item.Assessment = record.Assessment
+	}
 	return run, nil
 }
 
 func (item *ObservedCase) addReview(review verifiedReview) {
 	snapshot := review.reviewSnapshot()
 	item.Review = &snapshot
+	item.InputSetSHA256 = review.InputSetSHA256
+	for _, input := range review.Inputs {
+		switch input.Role {
+		case "profile", "gate", "before.flow_capture", "after.flow_capture":
+			item.ReviewInputs = append(item.ReviewInputs, input)
+		}
+	}
 	item.Actual = "passed"
 	if review.ExitCode == 1 {
 		item.Actual = "blocked"
@@ -271,6 +314,15 @@ func (report *ObservationReport) count(item *ObservedCase) {
 	}
 	if item.AcceptedException {
 		report.AcceptedExceptionCases++
+	}
+	if assessment := item.Assessment; assessment != nil {
+		if report.AssessmentCounts == nil {
+			report.AssessmentCounts = make(map[string]int)
+		}
+		report.AssessmentCounts[assessment.Category]++
+		if assessment.ConfirmedFalsePositive {
+			report.ConfirmedFalsePositives++
+		}
 	}
 }
 
