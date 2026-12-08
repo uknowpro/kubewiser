@@ -27,7 +27,7 @@
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) | 반복 검토 수요와 실제 입력 버전·번들의 연결 확인 |
 | 22 지표와 알림 | [Operator 메트릭 구성](operator.md) | 지표 대상 흐름, 승인된 수신처, 경보·복구 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
-| 24 릴리스 인수 | [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 실제 GitHub PR과 릴리스 실행, 네이티브 macOS, 공개 범위와 태그 승인 |
+| 24 릴리스 인수 | [GitHub Actions 패키지 예행연습](#github-actions-패키지-예행연습) · [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 최종 버전과 공개 범위, 배포용 태그 실행, 게시 파일 다운로드 |
 
 ## GitHub 합성 PR 실행 기록
 
@@ -48,7 +48,7 @@
 | #3 | 관찰 | 실패 | [147847769853](https://github.com/uknowpro/kubewiser/actions/runs/48170758817/job/147847769853) | 없음 | — |
 | #3 | 차단 | 실패 | [147847769329](https://github.com/uknowpro/kubewiser/actions/runs/48170758817/job/147847769329) | 없음 | — |
 
-로그인된 실행 계정으로 ZIP 네 개를 받아, 실제 PR·실행·검사와 GitHub API의 아티팩트 해시를 별도로 확보해 `review unpack --expect`로 대조했다. Windows와 네트워크를 분리한 Linux amd64 VM에서 국문·영문 HTML 및 메타데이터가 풀렸고, 같은 실행 안에서 다른 검사의 ZIP으로 바꾸면 SHA-256 불일치로 거부됐다. 기준 프로필과 게이트의 해시가 번들과 일치했다. 로그인 없는 공개 PR 조회는 HTTP 200, 같은 아티팩트 다운로드는 HTTP 401이었다. 별도 팀 리뷰어의 인수와 대상 팀의 권한 구성, 실제 fork·보호 규칙, 최종 릴리스 파일의 macOS 실행은 다음 검증에 남아 있다. [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거)
+로그인된 실행 계정으로 ZIP 네 개를 받아, 실제 PR·실행·검사와 GitHub API의 아티팩트 해시를 별도로 확보해 `review unpack --expect`로 대조했다. Windows와 네트워크를 분리한 Linux amd64 VM에서 국문·영문 HTML 및 메타데이터가 풀렸고, 같은 실행 안에서 다른 검사의 ZIP으로 바꾸면 SHA-256 불일치로 거부됐다. 기준 프로필과 게이트의 해시가 번들과 일치했다. 로그인 없는 공개 PR 조회는 HTTP 200, 같은 아티팩트 다운로드는 HTTP 401이었다. GitHub API에서 파일럿 저장소의 `main` 보호 규칙과 fork가 없음을 확인했다. 별도 팀 리뷰어의 인수, 대상 팀의 권한 구성과 실제 fork·팀 보호 규칙의 검증은 남아 있다. [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거)
 
 ### PR #2 리비전 및 기준 정책 재검증
 
@@ -92,6 +92,20 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 | 235·236 | Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 실행 파일로 검토와 ZIP 공유를 재현했다. 실행 파일의 버전·빌드 커밋이 `review.json` 및 `build-info.txt`와 일치했고, ZIP으로 옮긴 번들의 전체 파일 바이트가 같았다. macOS는 아키텍처와 패키지 출처를 확인했다. |
 | 208·210·235 | Linux amd64·arm64 릴리스 아카이브의 Operator와 CLI에서 버전·커밋을 확인했다. `build-info.txt` 및 검토 ZIP의 `review.json`과 일치했으며, 두 CLI 이름의 실행 파일 바이트도 같았다. 격리 K3s에서는 Dockerfile과 같은 빌드 인자로 만든 시험 OCI 이미지의 레이블·컨테이너 버전·실제 `NetworkReview`·오프라인 요약을 대조했다. 이미지의 라이선스·제3자 고지도 원문과 일치했다. 현재 Dockerfile의 BuildKit 출력과 같은 커밋의 Windows 릴리스 ZIP을 별도로 대조했다. [Operator 이미지 재현](#operator-이미지-재현) · [Operator 빌드 출처](operator.md) |
 | 233·238·239 | 호스팅 CI, 최종 후보의 네이티브 macOS 확인, 승인된 태그로 공개한 뒤 실제 다운로드 검증이 남아 있다. |
+
+### GitHub Actions 패키지 예행연습
+
+2026-12-09에 `main`의 `d214f7b62863a07023752b67e9c1f4a7adf4c39f`에서 `v0.0.0-release-rehearsal` 패키지 검증을 수동 실행했다. 정규 CI 여섯 작업과 예행연습의 소스 검사가 모두 통과했다. Linux amd64에서 한 번 빌드한 아카이브를 각 러너에서 검사했다. 초안 생성 작업은 건너뛰었고, 검증 전후 GitHub의 릴리스 목록이 같았으며 예행연습 태그가 생성되지 않았음을 확인했다. [정규 CI](https://github.com/uknowpro/kubewiser/actions/runs/48173267388) · [패키지 예행연습](https://github.com/uknowpro/kubewiser/actions/runs/48173376856)
+
+| 패키지 실행 환경 | GitHub 작업 |
+| --- | --- |
+| Linux amd64 | [147859791287](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147859791287) |
+| Linux arm64 | [147864201456](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147864201456) |
+| macOS Intel | [147864201548](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147864201548) |
+| macOS Apple Silicon | [147864201447](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147864201447) |
+| Windows amd64·386 | [147864201547](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147864201547) |
+
+아티팩트 `16223434545`를 내려받아 GitHub API의 ZIP SHA-256 `c199d6a61e633035245f1408b75fc7cf24f3084a4a547b1113d87ffb1a73a3cc`과 대조했다. 플랫폼 아카이브 6개, Helm 차트, 데모 ZIP의 체크섬과 두 라이선스를 검증했다. 실행 로그에서 여섯 아키텍처의 패키지 CLI와 PR 검토 ZIP 검증을 확인했고, 다운로드한 Windows amd64·386 패키지로도 재현했다. 두 macOS 아키텍처에서 GitHub 러너의 네이티브 실행을 확인했다. 배포용 태그와 게시한 배포 파일의 실제 다운로드 검증은 최종 릴리스 인수에 남아 있다. [패키지 검증 명령](../scripts/verify-release.sh)
 
 ### 현재 후보 패키지 검증
 
@@ -148,7 +162,7 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 | 1 | 합성 PR의 팀 리뷰어 인수 (008–010) | 기록된 PR·검사·ZIP을 대상으로 별도 리뷰어가 근거를 열고 실제 접근 범위를 대조한다. [파일럿 인수 절차](platform-pilot-acceptance.md) |
 | 2 | 팀의 차단 모드 전환 판단 (011–040) | 실제 fork 체크, 리뷰어의 근거 탐색, 팀 관찰 표본·오탐·오류와 전환 및 복귀 책임자. [전환 인수](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) |
 | 3 | 다팀 도입과 운영 확장 인수 (121–230) | 두 번째 팀의 저장·조회·격리 수요와 승인된 분석·클러스터·알림 입력. 각 단계의 팀 담당자와 실제 인수 환경을 기록한다. |
-| 4 | 배포 범위 확정과 최종 후보 인수 (231–239) | 승인된 버전과 공개 범위, GitHub 태그 작업과 macOS 두 아키텍처 결과, 게시한 파일의 실제 다운로드와 해시. [릴리스 절차](releases.md#github-release) |
+| 4 | 배포 범위 확정과 최종 후보 인수 (231–239) | 승인된 버전과 공개 범위, 최종 태그 작업의 네이티브 패키지 검사, 게시한 파일의 실제 다운로드와 해시. [릴리스 절차](releases.md#github-release) |
 
 ### Operator 이미지 재현
 
