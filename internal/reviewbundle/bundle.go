@@ -308,8 +308,9 @@ func checkBundleDirectory(root *os.Root) error {
 
 type verifiedReview struct {
 	Metadata
-	paths []verifiedPath
-	gates [2]*network.GateReport
+	paths          []verifiedPath
+	gates          [2]*network.GateReport
+	candidateBlock *HistoryFinding
 }
 
 func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error,
@@ -364,14 +365,23 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		if digest(raw) != artifact.SHA256 {
 			return review, fmt.Errorf("checksum mismatch in review file %s", artifact.Name)
 		}
-		switch artifact.Name {
-		case "baseline.json":
-			_, review.gates[0], err = review.checkReport(raw, review.Baseline, "before")
-		case "candidate.json":
-			review.paths, review.gates[1], err = review.checkReport(raw, review.Candidate, "after")
-		}
-		if err != nil {
-			return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
+		if artifact.Name == "baseline.json" || artifact.Name == "candidate.json" {
+			side, target, want := 0, "before", review.Baseline
+			if artifact.Name == "candidate.json" {
+				side, target, want = 1, "after", review.Candidate
+			}
+			report, err := review.checkReport(raw, want, target)
+			if err != nil {
+				return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
+			}
+			paths, err := report.verifiedPaths()
+			if err != nil {
+				return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
+			}
+			review.gates[side] = report.Gate
+			if side == 1 {
+				review.paths, review.candidateBlock = paths, firstHistoryBlock(report)
+			}
 		}
 		if visit != nil {
 			if err := visit(artifact.Name, raw); err != nil {
@@ -460,7 +470,7 @@ func verifyDirectoryArtifact(root *os.Root, artifact Artifact, buffer []byte) er
 	return nil
 }
 
-func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifiedPath, *network.GateReport, error) {
+func (m Metadata) checkReport(raw []byte, want Outcome, target string) (bundleReport, error) {
 	var report bundleReport
 	if json.Unmarshal(raw, &report) != nil || report.Version != network.DependencyReportVersion ||
 		report.Gate == nil || outcome(report.Gate) != want ||
@@ -468,10 +478,9 @@ func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifi
 		report.Before.Namespace != m.Namespace || report.After.Namespace != m.Namespace ||
 		report.Before.Environment != "before" || report.After.Environment != target ||
 		report.Before.InputKind != m.inputKind("before") || report.After.InputKind != m.inputKind(target) {
-		return nil, nil, fmt.Errorf("report differs from metadata")
+		return bundleReport{}, fmt.Errorf("report differs from metadata")
 	}
-	paths, err := report.verifiedPaths()
-	return paths, report.Gate, err
+	return report, nil
 }
 
 func (m Metadata) inputKind(side string) string {

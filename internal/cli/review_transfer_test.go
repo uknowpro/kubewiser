@@ -61,6 +61,22 @@ func TestReviewPilotPackAndMove(t *testing.T) {
 	}
 	index := pilotCommand(t, 0, "list", "--root", history, "--format", "html")
 	entry := url.URL{Path: "./" + bundleName + "/review.ko.html"}
+	finding := url.URL{Path: entry.Path, Fragment: "review-row-2"}
+	var reviews reviewbundle.History
+	listed := pilotCommand(t, 0, "list", "--root", history)
+	if err := json.Unmarshal(listed, &reviews); err != nil || len(reviews.Entries) != 1 ||
+		reviews.Entries[0].CandidateFinding == nil {
+		t.Fatalf("missing history finding: %s (%v)", listed, err)
+	}
+	block := reviews.Entries[0].CandidateFinding
+	if block.Row != 2 || block.Condition != "target_policy_block" || block.NextCheck != "review_target_network_policy" ||
+		block.Report != finding.String() || reviews.Entries[0].BaselineReport != "" {
+		t.Fatalf("unexpected candidate finding: %+v", block)
+	}
+	if !bytes.Contains(index, []byte("href=\""+finding.String()+"\"")) ||
+		!bytes.Contains(index, []byte(block.NextCheck)) {
+		t.Fatalf("history index did not link to the reason and next check: %s", index)
+	}
 	if !bytes.Contains(index, []byte("href=\""+entry.String()+"\"")) {
 		t.Fatalf("history link missing from HTML index: %s", index)
 	}
@@ -72,6 +88,10 @@ func TestReviewPilotPackAndMove(t *testing.T) {
 	if !bytes.Equal(index, pilotRead(t, filepath.Join(moved, "index.html"))) ||
 		!bytes.Equal(pilotRead(t, filepath.Join(saved, "review.ko.html")), pilotRead(t, filepath.Join(moved, filepath.FromSlash(entry.Path)))) {
 		t.Fatal("the relative history link did not survive moving the directory")
+	}
+	movedReport := pilotRead(t, filepath.Join(moved, filepath.FromSlash(finding.Path)))
+	if !bytes.Contains(movedReport, []byte(`id="`+finding.Fragment+`"`)) {
+		t.Fatal("the candidate finding link lost its HTML target when the history moved")
 	}
 	pilotCommand(t, 0, "verify", "--bundle", filepath.Join(moved, bundleName))
 

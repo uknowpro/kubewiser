@@ -40,7 +40,8 @@ type bundleReport struct {
 	After   network.InputScope  `json:"after_scope"`
 	Gate    *network.GateReport `json:"gate"`
 	Rows    []struct {
-		Required bool `json:"required"`
+		Required  bool   `json:"required"`
+		NextCheck string `json:"next_check"`
 	} `json:"rows"`
 	PathRows []int `json:"review_required_path_rows"`
 }

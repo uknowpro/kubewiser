@@ -476,6 +476,10 @@ func TestReviewPilotHistoryPagesWithTiedTimes(t *testing.T) {
 		if err := json.Unmarshal(raw, &h); err != nil || len(h.Entries) != 1 || h.Entries[0].ID != id {
 			t.Fatalf("incorrect history page %d: %s (%v)", index, raw, err)
 		}
+		entry := h.Entries[0]
+		if entry.CandidateFinding == nil || entry.CandidateFinding.Report != entry.Report {
+			t.Fatalf("report without an anchor should link to its full view: %+v", entry)
+		}
 	}
 	csvOutput := pilotCommand(t, 0, "list", "--root", root, "--format", "csv")
 	rows, err := csv.NewReader(bytes.NewReader(csvOutput)).ReadAll()
@@ -484,6 +488,33 @@ func TestReviewPilotHistoryPagesWithTiedTimes(t *testing.T) {
 	}
 	if rows[1][12] != "'=sheet" && rows[2][12] != "'=sheet" {
 		t.Fatalf("CSV folder name was not escaped: %s", csvOutput)
+	}
+}
+
+func TestReviewPilotHistoryBaselineOnlyBlock(t *testing.T) {
+	after, _, args := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	const demo = "docs/examples/network-migration"
+	pilotWrite(t, filepath.Join(before, demo, "before.yaml"), pilotRead(t, filepath.Join(pilotExample, "after.yaml")))
+	pilotWrite(t, filepath.Join(after, demo, "after.yaml"), pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	historyRoot := t.TempDir()
+	output := filepath.Join(historyRoot, "baseline")
+	run := append([]string{"run"}, args...)
+	pilotCommand(t, 1, append(run, "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", output)...)
+	listed := pilotCommand(t, 0, "list", "--root", historyRoot)
+	var history reviewbundle.History
+	if err := json.Unmarshal(listed, &history); err != nil || len(history.Entries) != 1 {
+		t.Fatalf("unexpected history: %s (%v)", listed, err)
+	}
+	entry := history.Entries[0]
+	if entry.Baseline != "failed" || entry.Candidate != "passed" || entry.CandidateFinding != nil ||
+		entry.BaselineReport != "./baseline/baseline.json" || entry.Status != "failed" {
+		t.Fatalf("history lost the baseline-only block: %+v", entry)
+	}
+	html := pilotCommand(t, 0, "list", "--root", historyRoot, "--format", "html")
+	if !bytes.Contains(html, []byte(`href="./baseline/baseline.json"`)) || bytes.Contains(html, []byte("review-row-")) {
+		t.Fatalf("incorrect history link for baseline-only block: %s", html)
 	}
 }
 

@@ -16,17 +16,27 @@ import (
 )
 
 type HistoryEntry struct {
-	Directory string     `json:"directory"`
-	Report    string     `json:"report"`
-	ID        string     `json:"id"`
-	Project   string     `json:"project"`
-	Time      string     `json:"evaluated_at"`
-	Baseline  string     `json:"baseline"`
-	Candidate string     `json:"candidate"`
-	Status    string     `json:"status"`
-	GitHub    *GitHubRun `json:"github,omitempty"`
-	BeforeRef string     `json:"before_ref"`
-	AfterRef  string     `json:"after_ref"`
+	Directory        string          `json:"directory"`
+	Report           string          `json:"report"`
+	ID               string          `json:"id"`
+	Project          string          `json:"project"`
+	Time             string          `json:"evaluated_at"`
+	Baseline         string          `json:"baseline"`
+	Candidate        string          `json:"candidate"`
+	Status           string          `json:"status"`
+	GitHub           *GitHubRun      `json:"github,omitempty"`
+	BeforeRef        string          `json:"before_ref"`
+	AfterRef         string          `json:"after_ref"`
+	BaselineReport   string          `json:"baseline_report,omitempty"`
+	CandidateFinding *HistoryFinding `json:"candidate_finding,omitempty"`
+}
+
+// HistoryFinding is the first blocking decision available in the candidate report.
+type HistoryFinding struct {
+	Row       int    `json:"row"`
+	Condition string `json:"condition"`
+	NextCheck string `json:"next_check,omitempty"`
+	Report    string `json:"report"`
 }
 
 type HistoryFilter struct {
@@ -124,8 +134,21 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 		return strings.Compare(a.Directory, b.Directory)
 	})
 	start := min(filter.Offset, len(reviews))
+	var anchorBuffer []byte
 	for _, review := range reviews[start:min(start+filter.Limit, len(reviews))] {
-		history.Entries = append(history.Entries, review.HistoryEntry)
+		if err := CheckContext(ctx); err != nil {
+			return history, err
+		}
+		entry := review.HistoryEntry
+		if finding := entry.CandidateFinding; finding != nil {
+			if anchorBuffer == nil {
+				anchorBuffer = make([]byte, 16<<10)
+			}
+			if historyRowAnchor(root, entry.Directory, finding.Row, review.candidateHTMLBytes, anchorBuffer) {
+				finding.Report = historyReportLink(entry.Directory, "review.ko.html", fmt.Sprintf("review-row-%d", finding.Row))
+			}
+		}
+		history.Entries = append(history.Entries, entry)
 	}
 	slices.Sort(history.Invalid)
 	slices.Sort(history.Incomplete)
@@ -144,8 +167,9 @@ const (
 
 type historyItem struct {
 	HistoryEntry
-	evaluated time.Time
-	state     historyState
+	evaluated          time.Time
+	state              historyState
+	candidateHTMLBytes int
 }
 
 func inspectHistoryBundle(root *os.Root, name string, filter HistoryFilter) historyItem {
@@ -173,16 +197,35 @@ func inspectHistoryBundle(root *os.Root, name string, filter HistoryFilter) hist
 	if !filter.matches(m.Metadata, result) {
 		return historyItem{}
 	}
-	link := url.URL{Path: "./" + name + "/review.ko.html"}
+	link := historyReportLink(name, "review.ko.html", "")
+	var baselineReport string
+	if m.Baseline.Blocking > 0 {
+		baselineReport = historyReportLink(name, "baseline.json", "")
+	}
+	var candidateHTMLBytes int
+	if m.candidateBlock != nil {
+		m.candidateBlock.Report = link
+		for _, artifact := range m.Artifacts {
+			if artifact.Name == "review.ko.html" {
+				candidateHTMLBytes = artifact.Bytes
+				break
+			}
+		}
+	}
 	return historyItem{
 		HistoryEntry: HistoryEntry{
-			Directory: name, Report: link.String(), ID: m.ID, Project: m.Project,
+			Directory: name, Report: link, ID: m.ID, Project: m.Project,
 			Time: m.EvaluatedAt.Format(time.RFC3339Nano), Baseline: m.Baseline.Status,
 			Candidate: m.Candidate.Status, Status: result, GitHub: m.GitHub, BeforeRef: m.BeforeRef, AfterRef: m.AfterRef,
+			BaselineReport: baselineReport, CandidateFinding: m.candidateBlock,
 		},
-		evaluated: m.EvaluatedAt,
-		state:     historyVerified,
+		evaluated: m.EvaluatedAt, state: historyVerified, candidateHTMLBytes: candidateHTMLBytes,
 	}
+}
+
+func historyReportLink(directory, filename, fragment string) string {
+	link := url.URL{Path: "./" + directory + "/" + filename, Fragment: fragment}
+	return link.String()
 }
 
 func hasReviewFiles(root *os.Root) bool {
@@ -217,7 +260,7 @@ var historyHTML = template.Must(template.New("history").Parse(`<!doctype html>
 <style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:64rem;padding:1.5rem;margin:auto}section{overflow:auto}table{border-collapse:collapse;width:100%}th,td{padding:.7rem;text-align:left;border-bottom:1px solid #8888;white-space:nowrap}</style>
 </head><body><main><h1>Kubewiser 검토 이력</h1>
 {{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th><th scope="col">후보 커밋</th><th scope="col">기준</th><th scope="col">후보</th><th scope="col">보고서</th></tr></thead>
-<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}<br>실행 {{.RunID}} · 시도 {{.RunAttempt}}{{end}}</td><td><code title="{{.AfterRef}}">{{slice .AfterRef 0 12}}</code></td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
+<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}<br>실행 {{.RunID}} · 시도 {{.RunAttempt}}{{end}}</td><td><code title="{{.AfterRef}}">{{slice .AfterRef 0 12}}</code></td><td>{{.Baseline}}{{if .BaselineReport}}<br><a href="{{.BaselineReport}}">기준안 차단 근거</a>{{end}}</td><td>{{.Candidate}}{{with .CandidateFinding}}<br><a href="{{.Report}}">후보 {{.Row}}번 행 · <code>{{.Condition}}</code></a>{{if .NextCheck}}<br>다음 확인 <code>{{.NextCheck}}</code>{{end}}{{end}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
 {{else}}<p>조건에 맞는 검토 결과가 없습니다.</p>{{end}}
 {{if .Invalid}}<h2>검증에 실패한 번들</h2><ul>{{range .Invalid}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if .Incomplete}}<h2>완성 표시가 없는 번들</h2><ul>{{range .Incomplete}}<li>{{.}}</li>{{end}}</ul>{{end}}
