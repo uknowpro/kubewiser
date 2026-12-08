@@ -548,7 +548,7 @@ func openObservationBundle(ctx context.Context, root *os.Root, name string, expe
 	}
 	defer file.Close()
 	if expectationFile == nil {
-		review, err := verifyArchiveFile(ctx, file, nil)
+		review, err := verifyArchiveFile(ctx, file, nil, nil)
 		return review, nil, err
 	}
 	if !relativePath(*expectationFile) {
@@ -558,6 +558,6 @@ func openObservationBundle(ctx context.Context, root *os.Root, name string, expe
 	if err != nil {
 		return verifiedReview{}, nil, err
 	}
-	review, err := verifyExpectedArchive(ctx, file, expected)
+	review, err := verifyExpectedArchive(ctx, file, expected, nil)
 	return review, &expected, err
 }

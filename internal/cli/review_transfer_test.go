@@ -268,6 +268,18 @@ func TestReviewPilotVerifyArchiveExpectation(t *testing.T) {
 	if verified := pilotCommand(t, 0, "verify", "--archive", archive, "--expect", path); !bytes.Equal(content, verified) {
 		t.Fatalf("expectation verification changed the established metadata output: %s", verified)
 	}
+	extracted := filepath.Join(root, "검증한 다운로드")
+	unpack := []string{"unpack", "--archive", archive, "--expect", path, "--output", extracted}
+	if unpacked := pilotCommand(t, 0, unpack...); !bytes.Equal(content, unpacked) {
+		t.Fatalf("trusted unpack changed the review metadata: %s", unpacked)
+	}
+	for _, name := range []string{"review.json", "review.ko.html", "review.en.html", "baseline.json", "candidate.json", "summary.md"} {
+		if !bytes.Equal(pilotRead(t, filepath.Join(bundle, name)), pilotRead(t, filepath.Join(extracted, name))) {
+			t.Fatalf("trusted unpack changed %s", name)
+		}
+	}
+	pilotFailure(t, "create a new output directory", unpack...)
+	pilotFailure(t, "a review expectation file is required", "unpack", "--archive", archive, "--output", extracted, "--expect=")
 	pilotFailure(t, "--expect requires --archive", "verify", "--bundle", bundle, "--expect", path)
 	pilotFailure(t, "a review expectation file is required", "verify", "--archive", archive, "--expect=")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -276,6 +288,17 @@ func TestReviewPilotVerifyArchiveExpectation(t *testing.T) {
 	if code := RunContext(ctx, []string{"review", "verify", "--archive", archive, "--expect", path}, &canceledOut, &canceledErr); code != 2 ||
 		canceledOut.Len() != 0 || !strings.Contains(canceledErr.String(), "review canceled") {
 		t.Fatalf("expected cancellation before verification, got %d: %s", code, canceledErr.String())
+	}
+
+	rejected := filepath.Join(root, "검증 실패")
+	canceledOut.Reset()
+	canceledErr.Reset()
+	if code := RunContext(ctx, []string{"review", "unpack", "--archive", archive, "--expect", path, "--output", rejected}, &canceledOut, &canceledErr); code != 2 ||
+		canceledOut.Len() != 0 || !strings.Contains(canceledErr.String(), "review canceled") {
+		t.Fatalf("expected cancellation before trusted unpack, got %d: %s", code, canceledErr.String())
+	}
+	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+		t.Fatalf("canceled unpack left output: %v", err)
 	}
 
 	for _, test := range []struct {
@@ -300,6 +323,10 @@ func TestReviewPilotVerifyArchiveExpectation(t *testing.T) {
 			code := Run([]string{"review", "verify", "--archive", archive, "--expect", path}, &out, &stderr)
 			if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), test.want) {
 				t.Fatalf("mismatch returned %d, stdout %q and stderr %q", code, out.String(), stderr.String())
+			}
+			pilotFailure(t, test.want, "unpack", "--archive", archive, "--expect", path, "--output", rejected)
+			if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+				t.Fatalf("unpack left output after an expectation mismatch: %v", err)
 			}
 		})
 	}

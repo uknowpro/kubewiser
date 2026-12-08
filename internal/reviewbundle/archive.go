@@ -31,7 +31,7 @@ func verifyArchive(ctx context.Context, filename string) (verifiedReview, error)
 		return verifiedReview{}, err
 	}
 	defer file.Close()
-	return verifyArchiveFile(ctx, file, nil)
+	return verifyArchiveFile(ctx, file, nil, nil)
 }
 
 func openArchive(filename string) (*os.File, error) {
@@ -60,7 +60,7 @@ func reviewArchiveSize(file *os.File) (int64, error) {
 	return info.Size(), nil
 }
 
-func verifyArchiveFile(ctx context.Context, file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
+func verifyArchiveFile(ctx context.Context, file *os.File, checkMetadata func(Metadata) error, visit func(string, []byte) error) (verifiedReview, error) {
 	if err := CheckContext(ctx); err != nil {
 		return verifiedReview{}, err
 	}
@@ -110,7 +110,7 @@ func verifyArchiveFile(ctx context.Context, file *os.File, visit func(string, []
 			return nil, errArtifactSize
 		}
 		return raw, nil
-	}, nil, visit, func(artifact Artifact) error {
+	}, checkMetadata, visit, func(artifact Artifact) error {
 		body, err := open(artifact.Name, artifact.Bytes)
 		if err != nil {
 			return describeReadError(artifact.Name, err)

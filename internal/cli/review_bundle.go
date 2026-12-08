@@ -25,7 +25,7 @@ const reviewHelp = `Offline PR review
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP [--expect FILE]
   review pack --bundle DIR --output NEW_ZIP
-  review unpack --archive ZIP --output NEW_DIR
+  review unpack --archive ZIP --output NEW_DIR [--expect FILE]
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
   review observe --plan FILE [--results FILE]
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--current-head SHA [--current-base SHA]] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
@@ -78,6 +78,16 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return 0
 		}
 		return fail(err)
+	}
+	var expected string
+	if subcommand == "verify" || subcommand == "unpack" {
+		flags.Func("expect", "trusted JSON with the expected ZIP hash and GitHub run", func(path string) error {
+			if path == "" {
+				return fmt.Errorf("a review expectation file is required")
+			}
+			expected = path
+			return nil
+		})
 	}
 	switch subcommand {
 	case "validate", "run", "preview-gate":
@@ -161,14 +171,6 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 	case "verify":
 		bundle := flags.String("bundle", "", "saved bundle directory")
 		archive := flags.String("archive", "", "ZIP containing the files of one saved review bundle")
-		var expected string
-		flags.Func("expect", "trusted JSON with the expected ZIP hash and GitHub run", func(path string) error {
-			if path == "" {
-				return fmt.Errorf("a review expectation file is required")
-			}
-			expected = path
-			return nil
-		})
 		if err := parse(); err != nil {
 			return parseResult(err)
 		}
@@ -208,7 +210,13 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err := parse(archive, output); err != nil {
 			return parseResult(err)
 		}
-		metadata, err := reviewbundle.Unpack(ctx, *archive, *output)
+		var metadata reviewbundle.Metadata
+		var err error
+		if expected != "" {
+			metadata, err = reviewbundle.UnpackExpectedArchive(ctx, *archive, *output, expected)
+		} else {
+			metadata, err = reviewbundle.Unpack(ctx, *archive, *output)
+		}
 		if err != nil {
 			return fail(err)
 		}

@@ -244,6 +244,18 @@ expect_exit 2 "$KW_BINARY" review verify --archive "$archive" --expect "$scratch
   >"$scratch/misidentified-check-output" 2>"$scratch/misidentified-check-error"
 test ! -s "$scratch/misidentified-check-output"
 grep -Fq 'ZIP check_run_id differs from the expected check run' "$scratch/misidentified-check-error"
+imported="$scratch/imported-review"
+expect_exit 2 "$KW_BINARY" review unpack --archive "$archive" --expect "$scratch/misidentified-check.json" \
+  --output "$imported" >"$scratch/rejected-unpack-output" 2>"$scratch/rejected-unpack-error"
+test ! -e "$imported"
+test ! -s "$scratch/rejected-unpack-output"
+grep -Fq 'ZIP check_run_id differs from the expected check run' "$scratch/rejected-unpack-error"
+"$KW_BINARY" review unpack --archive "$archive" --expect "$scratch/expected-review.json" --output "$imported" \
+  >"$scratch/imported-review.json"
+cmp -s "$KW_OUTPUT/review.json" "$scratch/imported-review.json"
+for report in review.ko.html review.en.html; do
+  cmp -s "$KW_OUTPUT/$report" "$imported/$report"
+done
 
 # A missing runner identity cannot lead to an upload with an empty name.
 for bad_check in "" 0 bad-check; do

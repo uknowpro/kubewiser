@@ -24,7 +24,7 @@
 - Summary의 도구 버전, 빌드 커밋과 UTC 평가 시각을 `review.json`과 대조한다. **Network review ruleset**은 `baseline.json`과 `candidate.json`의 `analysis_ruleset`과 대조한다. 적용한 프로젝트 정책은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 실행 Summary에서 차단 행의 선언 리소스, 근거 위치, 차단으로 평가된 경로에 적용된 정책과 다음 확인 항목을 찾는다. 후보안의 국문·영문 HTML에서 해당 행을 열고 `candidate.json`의 근거와 대조한다. 기준안 차단은 `baseline.json`의 같은 번호 행에서 확인한다.
 - 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 해당 ZIP은 Artifacts에서 이전 리비전의 근거로 찾을 수 있다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다. 내려받은 번들을 같은 폴더에 풀고 `review list --root DIR --repository OWNER/REPO --pr NUMBER --current-head HEAD_SHA --current-base BASE_SHA`로 조회한다. 현재 리비전으로 표시된 행의 실행·시도·검사 ID를 GitHub 기록과 대조한다. 이전 후보를 더 늦게 재실행했거나 후보 SHA가 그대로인 동안 기준 브랜치가 전진한 경우에도 해당 행이 현재 리비전에서 제외되는지 확인한다.
-- 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받고, 해당 실행에서 따로 기록한 값으로 검증한다. 그런 다음 다른 위치에 풀어 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
+- 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받는다. 별도 PC에서 실행 요약의 검증용 JSON을 지정해 `review unpack --expect`를 실행한 뒤 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
 
@@ -135,10 +135,12 @@ GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 해당 검사의 *
 ```
 
 ```sh
-kubewiser review verify --archive downloaded-review.zip --expect expected-review.json
+kubewiser review unpack --archive downloaded-review.zip --expect expected-review.json --output verified-review
 ```
 
-명령은 ZIP 임시 사본의 SHA-256과 내부 번들을 검증한 뒤 기대 실행 정보와 `review.json`을 대조한다. 새 번들에서는 ZIP 해시가 일치해도 검증 JSON의 검사 ID가 `github.check_run_id`와 다르면 실패한다. 기존 번들에 검사 ID가 없으면 ZIP 해시와 당시 기록된 실행 정보로 검증한다. 성공하면 기존 검증 명령과 같은 메타데이터를 출력한다. 임시 사본을 만들 수 있는 여유 공간이 필요하다. 기대 파일은 원래 실행에서 확보한 값으로 작성하고 ZIP은 다시 압축하기 전에 대조한다. 실행 출처를 외부 수신자가 원본 GitHub 실행 없이 확인해야 한다면 아티팩트 증명을 검토한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+출력 폴더가 완성되면 그 안의 `review.ko.html`과 `review.en.html`을 연다. 검증 결과만 읽으려면 같은 파일에 `review verify --archive downloaded-review.zip --expect expected-review.json`을 사용한다.
+
+두 명령은 ZIP 임시 사본의 SHA-256과 내부 번들을 검증하고 기대 실행 정보와 `review.json`을 대조한다. `review unpack`은 검증에 사용한 사본에서 보고서를 풀고, 검증이 끝나면 `review.json`을 완료 표시로 저장한다. 새 번들에서는 ZIP 해시가 일치해도 검증 JSON의 검사 ID가 `github.check_run_id`와 다르면 실패한다. 기존 번들에 검사 ID가 없으면 ZIP 해시와 당시 기록된 실행 정보로 검증한다. 성공하면 기존 검증 명령과 같은 메타데이터를 출력한다. 임시 사본을 만들 수 있는 여유 공간이 필요하다. 기대 파일은 원래 실행에서 확보한 값으로 작성하고 ZIP은 다시 압축하기 전에 대조한다. 실행 출처를 외부 수신자가 원본 GitHub 실행 없이 확인해야 한다면 아티팩트 증명을 검토한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 ## 관찰 모드에서 차단 모드로 전환
 

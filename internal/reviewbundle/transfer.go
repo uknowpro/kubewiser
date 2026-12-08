@@ -73,6 +73,22 @@ func Pack(ctx context.Context, bundle, output string) (PackedBundle, error) {
 
 // Unpack validates each entry before writing it and publishes metadata only after the full ZIP verifies.
 func Unpack(ctx context.Context, archive, output string) (Metadata, error) {
+	return unpack(ctx, archive, output, nil)
+}
+
+// UnpackExpectedArchive opens the report files from the same ZIP bytes checked against the run.
+func UnpackExpectedArchive(ctx context.Context, archive, output, expectationFile string) (Metadata, error) {
+	if err := CheckContext(ctx); err != nil {
+		return Metadata{}, err
+	}
+	expected, err := loadArchiveExpectation(expectationFile)
+	if err != nil {
+		return Metadata{}, err
+	}
+	return unpack(ctx, archive, output, &expected)
+}
+
+func unpack(ctx context.Context, archive, output string, expected *archiveExpectation) (Metadata, error) {
 	if err := CheckContext(ctx); err != nil {
 		return Metadata{}, err
 	}
@@ -84,14 +100,19 @@ func Unpack(ctx context.Context, archive, output string) (Metadata, error) {
 	var review verifiedReview
 	err = publishBundleDirectory(ctx, output, writeBundleBytes, func(write func(string, []byte) error) ([]byte, error) {
 		var metadata []byte
-		var err error
-		review, err = verifyArchiveFile(ctx, file, func(name string, data []byte) error {
+		visit := func(name string, data []byte) error {
 			if name == metadataFile {
 				metadata = data
 				return nil
 			}
 			return write(name, data)
-		})
+		}
+		var err error
+		if expected != nil {
+			review, err = verifyExpectedArchive(ctx, file, *expected, visit)
+		} else {
+			review, err = verifyArchiveFile(ctx, file, nil, visit)
+		}
 		return metadata, err
 	})
 	if err != nil {

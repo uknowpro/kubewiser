@@ -308,7 +308,7 @@ func verifyDirectoryFiles(ctx context.Context, root *os.Root, visit func(string,
 	var buffer []byte
 	return verifyFiles(ctx, func(name string, limit int) ([]byte, error) {
 		return readBundleFile(ctx, root, name, limit)
-	}, func() error {
+	}, func(Metadata) error {
 		return checkBundleDirectory(root)
 	}, visit, func(artifact Artifact) error {
 		if buffer == nil {
@@ -344,7 +344,7 @@ type verifiedReview struct {
 	candidateBlock  *HistoryFinding
 }
 
-func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte, error), checkLayout func() error,
+func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte, error), checkBundle func(Metadata) error,
 	visit func(string, []byte) error, verifyArtifact func(Artifact) error) (verifiedReview, error) {
 	var review verifiedReview
 	if err := CheckContext(ctx); err != nil {
@@ -364,8 +364,8 @@ func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte,
 	if err := review.validate(); err != nil {
 		return review, err
 	}
-	if checkLayout != nil {
-		if err := checkLayout(); err != nil {
+	if checkBundle != nil {
+		if err := checkBundle(review.Metadata); err != nil {
 			return review, err
 		}
 	}

@@ -28,12 +28,7 @@ func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string
 	if err := CheckContext(ctx); err != nil {
 		return Metadata{}, err
 	}
-	root, err := os.OpenRoot(filepath.Dir(expectationFile))
-	if err != nil {
-		return Metadata{}, fmt.Errorf("open review expectation directory: %w", err)
-	}
-	defer root.Close()
-	expected, err := readArchiveExpectation(root, filepath.Base(expectationFile))
+	expected, err := loadArchiveExpectation(expectationFile)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -42,11 +37,12 @@ func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string
 		return Metadata{}, err
 	}
 	defer archive.Close()
-	review, err := verifyExpectedArchive(ctx, archive, expected)
+	review, err := verifyExpectedArchive(ctx, archive, expected, nil)
 	return review.Metadata, err
 }
 
-func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archiveExpectation) (verifiedReview, error) {
+func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archiveExpectation,
+	visit func(string, []byte) error) (verifiedReview, error) {
 	if _, err := reviewArchiveSize(archive); err != nil {
 		return verifiedReview{}, err
 	}
@@ -72,14 +68,20 @@ func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archi
 	if fmt.Sprintf("%x", hash.Sum(nil)) != expected.ArchiveSHA256 {
 		return verifiedReview{}, fmt.Errorf("review ZIP SHA-256 differs from the expected archive digest")
 	}
-	review, err := verifyArchiveFile(ctx, snapshot, nil)
+	review, err := verifyArchiveFile(ctx, snapshot, expected.match, visit)
 	if err != nil {
 		return verifiedReview{}, err
 	}
-	if err := expected.match(review.Metadata); err != nil {
-		return verifiedReview{}, err
-	}
 	return review, nil
+}
+
+func loadArchiveExpectation(filename string) (archiveExpectation, error) {
+	root, err := os.OpenRoot(filepath.Dir(filename))
+	if err != nil {
+		return archiveExpectation{}, fmt.Errorf("open review expectation directory: %w", err)
+	}
+	defer root.Close()
+	return readArchiveExpectation(root, filepath.Base(filename))
 }
 
 func readArchiveExpectation(root *os.Root, name string) (archiveExpectation, error) {
