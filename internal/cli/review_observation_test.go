@@ -112,6 +112,15 @@ func TestReviewPilotObserve(t *testing.T) {
 		}
 		return report
 	}
+	archiveDigest := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+	source := reviewbundle.GitHubRun{Repository: "example/kubewiser", PullRequest: 17, RunID: 103, RunAttempt: 1}
+	expected := map[string]any{
+		"schema_version": "v1", "archive_sha256": "sha256:" + strings.ToUpper(archiveDigest),
+		"before_ref": strings.Repeat("a", 40), "after_ref": strings.Repeat("b", 40), "github": source,
+	}
+	const expectationName = "다운로드 확인.json"
+	asJSON(expectationName, expected)
+
 	planHash := fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, plan)))
 	if report := read(); report.Pending != 6 || report.ExecutionErrors != 0 || report.Cases[0].Expectation != "pending" ||
 		report.PlanSHA256 != planHash || report.ResultsSHA256 != "" {
@@ -124,7 +133,8 @@ func TestReviewPilotObserve(t *testing.T) {
 		{"id": "gap", "bundle": "gap"},
 		{"id": "policy", "bundle": "policy"},
 		{"id": "exception", "bundle": "exception"},
-		{"id": "pass", "bundle": "passed.zip", "pr_opened_at": now, "result_available_at": now.Add(time.Minute),
+		{"id": "pass", "bundle": "passed.zip", "archive_expectation": expectationName,
+			"pr_opened_at": now, "result_available_at": now.Add(time.Minute),
 			"artifact_search_started_at": now.Add(time.Minute), "artifact_opened_at": now.Add(65 * time.Second)},
 	}
 	writeResults := func(items []map[string]any) string {
@@ -143,10 +153,39 @@ func TestReviewPilotObserve(t *testing.T) {
 	}
 	pass, policy, gap, errored := report.Cases[0], report.Cases[1], report.Cases[2], report.Cases[3]
 	if pass.ID != "pass" || pass.Review.ID == "" || pass.Expectation != "matched" ||
+		pass.ArchiveSHA256 != archiveDigest || policy.ArchiveSHA256 != "" ||
 		pass.ResultSeconds == nil || *pass.ResultSeconds != 60 || pass.ArtifactSearchSeconds == nil || *pass.ArtifactSearchSeconds != 5 ||
 		policy.EvidenceGap || !policy.UnexpectedNetworkBlock || !gap.EvidenceGap || gap.UnexpectedNetworkBlock || errored.Failure.Kind != "checkout" {
 		t.Fatalf("observation cases: %+v", report.Cases)
 	}
+
+	otherAttempt := source
+	otherAttempt.RunAttempt = 2
+	expected["github"] = otherAttempt
+	asJSON("other-attempt.json", expected)
+	expected["github"] = source
+	expected["archive_sha256"] = strings.Repeat("0", 64)
+	asJSON("other-archive.json", expected)
+	for _, tc := range []struct {
+		bundle, expectation, message string
+	}{
+		{"passed.zip", "other-attempt.json", "run or attempt differs"},
+		{"passed.zip", "other-archive.json", "SHA-256 differs"},
+		{"passed", expectationName, "archive_expectation requires a ZIP"},
+		{"passed.zip", "../outside.json", "relative archive_expectation path"},
+		{"passed.zip", "", "relative archive_expectation path"},
+	} {
+		record := map[string]any{"id": "pass", "bundle": tc.bundle, "archive_expectation": tc.expectation}
+		results := writeResults([]map[string]any{record})
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"review", "observe", "--plan", plan, "--results", results}, &stdout, &stderr)
+		if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.message) {
+			t.Fatalf("archive expectation %q: exit=%d stdout=%q stderr=%q", tc.expectation, code, &stdout, &stderr)
+		}
+	}
+	failureWithExpectation := map[string]any{"id": "error", "failure": failure["failure"], "archive_expectation": expectationName}
+	pilotFailure(t, "archive_expectation requires a ZIP", "observe", "--plan", plan,
+		"--results", writeResults([]map[string]any{failureWithExpectation}))
 
 	for _, entry := range []struct {
 		caseResult reviewbundle.ObservedCase

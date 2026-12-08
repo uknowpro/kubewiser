@@ -79,6 +79,8 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 
 `bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남으며 같은 번들이나 GitHub 시도를 여러 표본에 넣으면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다. 각 파일은 64 KiB까지 읽으며 한 JSON 객체의 필드를 반복하면 해당 위치를 오류로 표시한다.
 
+GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json"}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`을 기록하고, 다르면 해당 표본의 오류를 반환한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
+
 출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
 
 팀이 원인을 확인한 뒤 선택 항목인 `assessment`에 원인 분류(`category`)와 추적 번호 또는 검토 기록(`reference`)을 넣는다. 분류는 `tool`(도구 결함), `configuration`(설정), `evidence`(근거 데이터), `operations`(운영 절차)다. 통과를 예상했으나 실제 차단된 표본을 팀이 오탐으로 판정했으면 같은 항목에 `confirmed_false_positive: true`를 기록한다. `confirmed_false_positives`는 팀이 확인한 오탐만 세며 자동 판정과 집계도 함께 유지한다. `assessment_counts`에서 원인별 표본 수를 확인한다.

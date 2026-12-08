@@ -25,7 +25,12 @@ func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string
 	if err := CheckContext(ctx); err != nil {
 		return Metadata{}, err
 	}
-	expected, err := readArchiveExpectation(expectationFile)
+	root, err := os.OpenRoot(filepath.Dir(expectationFile))
+	if err != nil {
+		return Metadata{}, fmt.Errorf("open review expectation directory: %w", err)
+	}
+	defer root.Close()
+	expected, err := readArchiveExpectation(root, filepath.Base(expectationFile))
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -34,15 +39,20 @@ func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string
 		return Metadata{}, err
 	}
 	defer archive.Close()
+	review, err := verifyExpectedArchive(ctx, archive, expected)
+	return review.Metadata, err
+}
+
+func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archiveExpectation) (verifiedReview, error) {
 	if _, err := reviewArchiveSize(archive); err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 
 	// Verify the same private snapshot that was hashed, including if the
 	// original download is replaced or modified during verification.
 	snapshot, err := os.CreateTemp("", "kubewiser-verify-*.zip")
 	if err != nil {
-		return Metadata{}, fmt.Errorf("create review ZIP snapshot: %w", err)
+		return verifiedReview{}, fmt.Errorf("create review ZIP snapshot: %w", err)
 	}
 	defer os.Remove(snapshot.Name())
 	defer snapshot.Close()
@@ -51,32 +61,27 @@ func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string
 	reader := archiveContextReader{ctx: ctx, Reader: io.LimitReader(archive, limit+1)}
 	size, err := io.Copy(io.MultiWriter(snapshot, hash), reader)
 	if err != nil {
-		return Metadata{}, fmt.Errorf("read review ZIP snapshot: %w", err)
+		return verifiedReview{}, fmt.Errorf("read review ZIP snapshot: %w", err)
 	}
 	if size > limit {
-		return Metadata{}, fmt.Errorf("invalid review ZIP archive size")
+		return verifiedReview{}, fmt.Errorf("invalid review ZIP archive size")
 	}
 	if fmt.Sprintf("%x", hash.Sum(nil)) != expected.ArchiveSHA256 {
-		return Metadata{}, fmt.Errorf("review ZIP SHA-256 differs from the expected archive digest")
+		return verifiedReview{}, fmt.Errorf("review ZIP SHA-256 differs from the expected archive digest")
 	}
 	review, err := verifyArchiveFile(snapshot, func(string, []byte) error { return CheckContext(ctx) })
 	if err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 	if err := expected.match(review.Metadata); err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
-	return review.Metadata, nil
+	return review, nil
 }
 
-func readArchiveExpectation(filename string) (archiveExpectation, error) {
+func readArchiveExpectation(root *os.Root, name string) (archiveExpectation, error) {
 	var expected archiveExpectation
-	root, err := os.OpenRoot(filepath.Dir(filename))
-	if err != nil {
-		return expected, fmt.Errorf("open review expectation directory: %w", err)
-	}
-	defer root.Close()
-	raw, err := readRegular(root, filepath.Base(filename), maxSettings)
+	raw, err := readRegular(root, name, maxSettings)
 	if err != nil {
 		return expected, fmt.Errorf("read review expectation file: %w", err)
 	}
