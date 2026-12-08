@@ -44,7 +44,7 @@
 
 ### 현재 후보 패키지 검증
 
-커밋 `0d2587c`를 Windows의 새 체크아웃에서 검증용 버전 `v0.0.0-stage24.0d2587c`로 빌드했다. `core.autocrlf=true`에서도 라이선스와 릴리스·데모 스크립트는 LF로 체크아웃됐다. 같은 [검증 명령](../scripts/verify-release.sh)을 Windows와 격리 Linux amd64·arm64에서 실행했다. 플랫폼별 6개 아카이브, Helm 차트, 데모 ZIP의 목록·체크섬·라이선스와 두 언어의 데모를 확인했다. Linux 두 아키텍처에서 패키지 CLI와 Operator를 실행해 버전·커밋을 대조했다. 데모 게이트는 기준안 통과, 후보 차단을 재현했다. 체크섬 누락·중복, 추가 아카이브, 잘못된 빌드 커밋과 원문을 바꾼 라이선스를 각각 거부했다. [GitHub 릴리스 워크플로](../.github/workflows/release.yml)
+앞선 후보 커밋 `0d2587c`를 Windows의 새 체크아웃에서 검증용 버전 `v0.0.0-stage24.0d2587c`로 빌드했다. `core.autocrlf=true`에서도 라이선스와 릴리스·데모 스크립트는 LF로 체크아웃됐다. 같은 [검증 명령](../scripts/verify-release.sh)을 Windows와 격리 Linux amd64·arm64에서 실행했다. 플랫폼별 6개 아카이브, Helm 차트, 데모 ZIP의 목록·체크섬·라이선스와 두 언어의 데모를 확인했다. Linux 두 아키텍처에서 패키지 CLI와 Operator를 실행해 버전·커밋을 대조했다. 데모 게이트는 기준안 통과, 후보 차단을 재현했다. 체크섬 누락·중복, 추가 아카이브, 잘못된 빌드 커밋과 원문을 바꾼 라이선스를 각각 거부했다. [GitHub 릴리스 워크플로](../.github/workflows/release.yml)
 
 Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토를 만들고 ZIP으로 옮겼다. 원본과 검증 후의 요약이 일치했고, 번들의 빌드 버전·커밋과 두 언어의 HTML을 확인했다. Windows 패키지로 실제 워크플로의 셸을 검증하는 스크립트를 다시 실행했다. 통과·차단·입력 오류, PR 리비전 변경과 다운로드 정보가 없는 경우를 재현했다. macOS Intel·Apple Silicon 패키지는 아키텍처와 내장 빌드 커밋을 대조했다. [PR 워크플로 재현](../scripts/verify-pr-review.sh)
 
@@ -59,6 +59,8 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 | Linux amd64 OCI 이미지 매니페스트 | `647fcbcf63a49fd0726e2f2309478389159a06cd25039baa3309ac323bacaf2f` |
 | Linux amd64 OCI 아카이브 | `47d59c7ff1329a3c38bb4be2ea508403e1c634e870a251666024eadfc6bc7992` |
 | Windows amd64 릴리스 ZIP | `474636b57d28793c43b3547a46e27c8ed3bcd765e7a25c554432b4a94c388fb0` |
+
+후속 후보 `8e84898`은 깨끗한 체크아웃에서 `v0.0.0-stage24.8e84898`로 다시 패키징했다. 플랫폼별 아카이브 6개, Helm 차트, 데모 ZIP의 체크섬·라이선스와 두 언어의 데모를 검증했다. Windows amd64·386과 격리 Linux amd64·arm64에서 패키지로 검토 ZIP을 생성하고, 실행 파일·빌드 메타데이터·검토 기록의 버전과 커밋 및 두 보고서와 요약의 `network-review/v1`이 일치함을 확인했다. macOS 두 패키지는 아키텍처와 빌드 커밋을 대조했다. [패키지 검증 명령](../scripts/verify-release.sh)
 
 다음 인수에서 실제 GitHub PR의 Actions 실행, 리뷰어의 ZIP 다운로드, 팀의 관찰 결과를 먼저 확인한다. macOS 실행과 승인된 태그로 게시한 파일의 다운로드는 출시 인수에서 확인한다. 여러 팀의 보관·권한·공유 서비스 범위는 첫 팀의 검토 결과와 다음 팀의 실제 수요를 기준으로 정한다. [파일럿 인수 절차](platform-pilot-acceptance.md)
 
