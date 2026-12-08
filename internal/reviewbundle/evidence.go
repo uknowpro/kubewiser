@@ -3,9 +3,99 @@ package reviewbundle
 import (
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/uknowpro/kubewiser/internal/network"
 )
+
+func writeBlockingDecisionSummary(w io.Writer, side, filename string, report network.Comparison) {
+	if report.Gate == nil || report.Gate.Blocking == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n| %s row | Gate condition | Next check | Declaration and location | Policies on denied paths |\n| ---: | --- | --- | --- | --- |\n", side)
+	const limit = 8
+	written := 0
+	for _, decision := range report.Gate.Decisions {
+		if !blocks(decision) {
+			continue
+		}
+		if written == limit {
+			break
+		}
+		row := report.Rows[decision.Row-1]
+		fmt.Fprintf(w, "| %d | `%s` | `%s` | %s | %s |\n", decision.Row, decision.Condition,
+			row.NextCheck, declarationSummary(row.After), deniedPolicySummary(row.After))
+		written++
+	}
+	if remaining := report.Gate.Blocking - written; remaining > 0 {
+		fmt.Fprintf(w, "\n%d more blocking decisions in `%s`.\n", remaining, filename)
+	}
+}
+
+func declarationSummary(dep *network.EvaluatedDependency) string {
+	if dep != nil {
+		for _, evidence := range dep.Evidence {
+			if evidence.File == "" || evidence.Line < 1 {
+				continue
+			}
+			location := summaryCodeSpan(evidence.File + ":" + strconv.Itoa(evidence.Line))
+			if location == "" {
+				continue
+			}
+			if resource := summaryCodeSpan(evidence.Resource); resource != "" {
+				return resource + " · " + location
+			}
+			return location
+		}
+	}
+	return "—"
+}
+
+func deniedPolicySummary(dep *network.EvaluatedDependency) string {
+	if dep == nil {
+		return "—"
+	}
+	var refs []string
+	for _, backend := range dep.Policy.Backends {
+		if backend.Result != network.PolicyDenied {
+			continue
+		}
+		for _, policy := range backend.Policies {
+			ref := summaryCodeSpan(policy)
+			if ref == "" || slices.Contains(refs, ref) {
+				continue
+			}
+			if len(refs) == 2 {
+				return strings.Join(refs, ", ") + ", …"
+			}
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return "—"
+	}
+	return strings.Join(refs, ", ")
+}
+
+func summaryCodeSpan(value string) string {
+	if value == "" || len(value) > 512 || strings.ContainsRune(value, '\\') ||
+		strings.IndexFunc(value, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	// GFM table pipes are escaped even inside code spans.
+	value = strings.ReplaceAll(value, "|", `\|`)
+	fence := "`"
+	for strings.Contains(value, fence) {
+		fence += "`"
+	}
+	if len(fence) > 1 {
+		return fence + " " + value + " " + fence
+	}
+	return fence + value + fence
+}
 
 func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 	fmt.Fprint(w, "\n| Saved Hubble evidence | Before | After |\n| --- | --- | --- |\n")

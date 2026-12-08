@@ -172,6 +172,8 @@ profile=docs/examples/network-migration/review-profile.json
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
+Actions 요약의 차단 행에서 근거가 있으면 선언 리소스와 위치, 관련 정책, 다음 확인 항목을 볼 수 있습니다.
+
 v2 프로필은 매니페스트 파일 목록과 디렉터리, 로컬 Helm 차트, 외부 렌더링 도구의 출처 기록을 지원합니다. `review preview-gate`로 같은 입력을 평가해 제안 정책에서 달라지는 필수 경로, 차단 규칙, 예외를 확인할 수 있습니다.
 
 저장소, PR 번호, 현재 후보 SHA를 `review list --current-head`로 지정하면 보관 이력에서 현재 후보와 다른 후보를 구별하고 실행·시도 번호를 확인할 수 있습니다. [검토 이력 사용법](docs/platform-pilot.md#번들-및-이력)

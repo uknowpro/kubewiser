@@ -246,28 +246,11 @@ func (r Result) summary() []byte {
 	}
 	fmt.Fprintf(&summary, "\n**Blocking required paths:** %d new, %d still blocking, %d resolved.\n",
 		r.pathChanges.new, r.pathChanges.remaining, r.pathChanges.resolved)
-	if r.Candidate.Blocking > 0 {
-		fmt.Fprint(&summary, "\n| Candidate row | Gate condition | Next check |\n| ---: | --- | --- |\n")
-		const limit = 8
-		written := 0
-		for _, decision := range r.CandidateReport.Gate.Decisions {
-			if !blocks(decision) {
-				continue
-			}
-			if written == limit {
-				break
-			}
-			fmt.Fprintf(&summary, "| %d | `%s` | `%s` |\n", decision.Row,
-				decision.Condition, r.CandidateReport.Rows[decision.Row-1].NextCheck)
-			written++
-		}
-		if remaining := r.Candidate.Blocking - written; remaining > 0 {
-			fmt.Fprintf(&summary, "\n%d more blocking decisions in the candidate report.\n", remaining)
-		}
-	}
+	writeBlockingDecisionSummary(&summary, "Candidate", "candidate.json", r.CandidateReport)
+	writeBlockingDecisionSummary(&summary, "Baseline", "baseline.json", r.BaselineReport)
 	r.writeBlockingPathSummary(&summary)
 	writeEvidenceSummary(&summary, r.CandidateReport)
-	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Row numbers above are one-based in `candidate.json`. Review `baseline.json` for existing baseline findings.\n")
+	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Candidate and baseline row numbers are one-based in `candidate.json` and `baseline.json`, respectively.\n")
 	r.writeProvenanceSummary(&summary)
 	return summary.Bytes()
 }

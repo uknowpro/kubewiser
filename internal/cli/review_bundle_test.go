@@ -74,7 +74,8 @@ func TestReviewPilotBundles(t *testing.T) {
 		t.Fatalf("unexpected blocked comparison: %+v", blocked)
 	}
 	for _, want := range []string{"1 new, 0 still blocking, 0 resolved", "target_policy_block", "candidate.json",
-		"Request observations supplied | No flow input", "2026-11-24T00:00:00Z", "DNS, routing and end-to-end connectivity"} {
+		"Request observations supplied | No flow input", "2026-11-24T00:00:00Z", "DNS, routing and end-to-end connectivity",
+		"| 2 | `target_policy_block` | `review_target_network_policy` | `/Pod/demo/demo-app` · `after.manifest:9` | `demo/isolate-api` |"} {
 		if summary := pilotRead(t, filepath.Join(blockedDir, "summary.md")); !bytes.Contains(summary, []byte(want)) {
 			t.Fatalf("review summary does not contain %q: %s", want, summary)
 		}
@@ -845,6 +846,12 @@ func TestReviewPilotHistoryBaselineOnlyBlock(t *testing.T) {
 	run := append([]string{"run"}, args...)
 	pilotCommand(t, 1, append(run, "--before-ref", strings.Repeat("a", 40),
 		"--after-ref", strings.Repeat("b", 40), "--output", output)...)
+	summary := pilotRead(t, filepath.Join(output, "summary.md"))
+	if !bytes.Contains(summary, []byte("| Baseline row | Gate condition |")) ||
+		!bytes.Contains(summary, []byte("/Pod/demo/demo-app` · `before.manifest:9` | `demo/isolate-api`")) ||
+		bytes.Contains(summary, []byte("| Candidate row | Gate condition |")) {
+		t.Fatalf("summary did not link the baseline-only block to its input: %s", summary)
+	}
 	listed := pilotCommand(t, 0, "list", "--root", historyRoot)
 	var history reviewbundle.History
 	if err := json.Unmarshal(listed, &history); err != nil || len(history.Entries) != 1 {
@@ -1031,8 +1038,13 @@ func TestReviewPilotManifestDirectory(t *testing.T) {
 			meta.Baseline.Status != "passed" || meta.Candidate.Blocking != 1 {
 			t.Fatalf("unexpected manifest-directory review: %s (%v)", raw, err)
 		}
-		if bytes.Contains(raw, []byte(dir)) || bytes.Contains(pilotRead(t, filepath.Join(bundle, "candidate.json")), []byte(workloads)) {
+		summary := pilotRead(t, filepath.Join(bundle, "summary.md"))
+		if bytes.Contains(raw, []byte(dir)) || bytes.Contains(pilotRead(t, filepath.Join(bundle, "candidate.json")), []byte(workloads)) ||
+			bytes.Contains(summary, []byte(dir)) || bytes.Contains(summary, []byte(workloads)) {
 			t.Fatal("manifest-directory input paths leaked into reports")
+		}
+		if !bytes.Contains(summary, []byte("`after.manifest.2:9`")) {
+			t.Fatalf("summary lost the declaration role and line: %s", summary)
 		}
 		return meta
 	}
@@ -1757,6 +1769,17 @@ func TestReviewPilotHelmInput(t *testing.T) {
 		!bytes.Contains(report, []byte("helm:network-pilot/templates/")) ||
 		bytes.Contains(report, []byte("private-values")) || bytes.Contains(report, []byte(after)) {
 		t.Fatalf("missing template attribution or disclosed source data: %s", report)
+	}
+	var comparison network.Comparison
+	if err := json.Unmarshal(report, &comparison); err != nil {
+		t.Fatal(err)
+	}
+	block := comparison.Gate.Decisions[0]
+	declaration := comparison.Rows[block.Row-1].After.Evidence[0]
+	locator := fmt.Sprintf("`%s:%d`", declaration.File, declaration.Line)
+	summary := pilotRead(t, filepath.Join(out, "summary.md"))
+	if !bytes.Contains(summary, []byte(locator)) || bytes.Contains(summary, []byte(after)) {
+		t.Fatalf("summary did not use rendered declaration location %s: %s", locator, summary)
 	}
 	pilotWrite(t, filepath.Join(chart, "templates", "ignore.yaml"), []byte("still ignored: ["))
 	passed, _ := run([]byte("isolateAPI: false\n"), 0)

@@ -172,6 +172,8 @@ profile=docs/examples/network-migration/review-profile.json
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
+The Actions summary shows the resource, declaration location, evaluated policies and next check for a blocked row when evidence is available.
+
 Use a v2 profile for explicit manifest lists, manifest directories, local Helm charts or provenance declared for externally rendered manifests. Run `review preview-gate` to see how a proposed policy changes required paths, blocking rules and exceptions on the same inputs.
 
 Use `review list --current-head` with the repository, PR number and its current candidate SHA to distinguish saved reviews of that revision from other revisions and reruns. [Review history](docs/platform-pilot.md#번들-및-이력)

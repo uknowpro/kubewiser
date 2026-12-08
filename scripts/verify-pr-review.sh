@@ -94,7 +94,7 @@ for input in profile gate; do
     exit 1
   fi
 done
-grep -Fq '| 2 | `target_policy_block` |' "$GITHUB_STEP_SUMMARY"
+grep -Fxq '| 2 | `target_policy_block` | `review_target_network_policy` | `/Pod/demo/demo-app` · `after.manifest:9` | `demo/isolate-api` |' "$GITHUB_STEP_SUMMARY"
 for lang in en ko; do
   grep -Fq 'href="#review-row-2"' "$KW_OUTPUT/review.$lang.html"
   grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
