@@ -66,6 +66,8 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 
 `uknowpro/xdocs`의 원격 `LICENSE`와 Kubewiser의 현행 `LICENSE`가 동일한 Git 블롭 `2cbd67a66dff2d0037e00787e5856c64dc1675a1`임을 확인했다. `LICENSE-MIT`의 블롭 `c035a96931d80a22fc20a24799cd1aff8440b486`은 공개 `v0.3.0-alpha.3`의 `LICENSE`와 일치한다. [xdocs 라이선스](https://github.com/uknowpro/xdocs/blob/main/LICENSE)
 
+작업 234~236에서 후보 `88da640`을 `v0.0.0-stage24.88da640`으로 패키징하고 Windows amd64·386 및 네트워크가 분리된 Linux amd64·arm64에서 검증했다. 플랫폼별 아카이브 6개, 차트, 데모 ZIP의 체크섬과 두 라이선스 원문이 일치했다. 데모 ZIP만 풀어 기준안 통과(`0`)와 후보 차단(`1`)을 재현하고, 같은 입력으로 별도 PR 검토 번들을 생성·압축·검증했다. 검토 JSON의 버전·빌드 커밋과 두 언어의 HTML을 확인했다. macOS Intel·Apple Silicon 패키지의 Mach-O 아키텍처, 내장 빌드 정보와 CLI 별칭을 대조했다. macOS 호스트에서의 실행 검증은 남아 있다. [패키지 검증 명령](../scripts/verify-release.sh)
+
 다음 인수에서 실제 GitHub PR의 Actions 실행, 리뷰어의 ZIP 다운로드, 팀의 관찰 결과를 먼저 확인한다. macOS 실행과 승인된 태그로 게시한 파일의 다운로드는 출시 인수에서 확인한다. 여러 팀의 보관·권한·공유 서비스 범위는 첫 팀의 검토 결과와 다음 팀의 실제 수요를 기준으로 정한다. [파일럿 인수 절차](platform-pilot-acceptance.md)
 
 ### Operator 이미지 재현
