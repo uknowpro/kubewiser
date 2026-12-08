@@ -5,14 +5,14 @@
 | 단계 | 이번 구현 근거 | 다음 확인 |
 | --- | --- | --- |
 | 01 실제 GitHub PR 인수 | [공개 합성 PR 세 건과 ZIP 검증](#github-합성-pr-실행-기록) | 별도 팀 리뷰어의 보고서 인수와 대상 팀의 권한 검증 |
-| 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) | 새 커밋 및 fork PR의 실제 체크, 팀이 사용하는 보호 규칙 |
+| 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) · [실제 PR의 후보·기준 변경](#pr-2-리비전-및-기준-정책-재검증) | 실제 fork PR과 팀이 사용하는 보호 규칙 |
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
-| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) | 실제 팀의 관찰 결과와 전환 담당자 |
-| 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) | 실제 Actions 실행 정보와 산출물 대조 |
+| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) | 실제 팀의 관찰 결과와 전환 담당자 |
+| 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
-| 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
+| 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [실제 GitHub 다운로드](#github-합성-pr-실행-기록) | 팀의 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
 | 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) | macOS 네이티브, 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
@@ -49,6 +49,36 @@
 | #3 | 차단 | 실패 | [147847769329](https://github.com/uknowpro/kubewiser/actions/runs/48170758817/job/147847769329) | 없음 | — |
 
 로그인된 실행 계정으로 ZIP 네 개를 받아, 실제 PR·실행·검사와 GitHub API의 아티팩트 해시를 별도로 확보해 `review unpack --expect`로 대조했다. Windows와 네트워크를 분리한 Linux amd64 VM에서 국문·영문 HTML 및 메타데이터가 풀렸고, 같은 실행 안에서 다른 검사의 ZIP으로 바꾸면 SHA-256 불일치로 거부됐다. 기준 프로필과 게이트의 해시가 번들과 일치했다. 로그인 없는 공개 PR 조회는 HTTP 200, 같은 아티팩트 다운로드는 HTTP 401이었다. 별도 팀 리뷰어의 인수와 대상 팀의 권한 구성, 실제 fork·보호 규칙, 최종 릴리스 파일의 macOS 실행은 다음 검증에 남아 있다. [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거)
+
+### PR #2 리비전 및 기준 정책 재검증
+
+같은 공개 초안 PR에 후보를 순차적으로 푸시한 뒤 후보를 고정하고 임시 기준 브랜치로 전환했다. 세 실행 모두 같은 엔진 `4a0b6ae7676d5acea4465dcfaaeacf4220602f2e`를 사용했다. [PR #2](https://github.com/uknowpro/kubewiser/pull/2)
+
+| 실행 | 기준·후보 | 확인한 결과 |
+| --- | --- | --- |
+| [48171747673](https://github.com/uknowpro/kubewiser/actions/runs/48171747673) | 기존 기준 `0782173`, 후보 `f13a5b5` | 후보에서만 게이트 규칙을 바꿨다. 두 검사가 초기 최신성 판정을 통과하고 엔진을 빌드하는 동안 다음 후보를 푸시했다. 두 검사 모두 ZIP을 업로드한 뒤 최종 단계에서 후보 SHA 변경을 감지해 종료 코드 2로 실패했다. |
+| [48171832357](https://github.com/uknowpro/kubewiser/actions/runs/48171832357) | 기존 기준 `0782173`, 새 후보 `0ecbe538145cda2867c3e5b5e603e7e932f141ef` | 새 후보의 매니페스트에는 주석만 추가했다. 후보의 게이트 변경이 유지돼도 두 ZIP은 기존 기준의 게이트로 차단 한 건을 기록했다. 관찰 검사는 성공했고 차단 검사는 종료 코드 1로 실패했다. |
+| [48172280410](https://github.com/uknowpro/kubewiser/actions/runs/48172280410) | 새 기준 `f7cca90b8e9965faf6c64233e889b9689a9929a2`, 같은 후보 `0ecbe53` | `ci-gate.json`만 바꾼 임시 기준 브랜치로 PR을 전환했다. GitHub가 새 실행을 시작했고 두 검사 모두 성공했다. 두 ZIP은 새 기준의 게이트로 차단 0건을 기록했다. |
+
+세 실행의 ZIP 여섯 개를 Windows에서 다운로드해 GitHub API의 실행·검사 ID와 SHA-256, 두 리비전, 국문·영문 HTML을 확인했다. 각 실행의 두 ZIP을 바꿔 검증하면 해시 불일치로 거부됐다. 기준 게이트의 해시는 첫 두 실행에서 `42412be561534d1f4a33f6764258a379b51b4659ced8aa39659284bb42cc2bee`, 세 번째 실행에서 `d0f23511788441cb1a7f0a2d42afd2e8c5f8ee81c275320ae26d4ff7f34e3e41`였다. 첫 두 실행까지의 이력은 최신 두 개, 다른 후보 네 개로 분류됐다. 기준 전환 뒤에는 현재 두 개, 같은 후보·이전 기준 두 개, 기준과 후보가 모두 다른 네 개로 분류됐다.
+
+| 모드 | 검사 ID | 아티팩트 ID | ZIP SHA-256 |
+| --- | --- | --- | --- |
+| 관찰 | [147851219702](https://github.com/uknowpro/kubewiser/actions/runs/48171747673/job/147851219702) | 16221973349 | `6b55c973c4052264e387818043b8e2728a3bc3b5405573b1882a7260a5aabb7a` |
+| 차단 | [147851219074](https://github.com/uknowpro/kubewiser/actions/runs/48171747673/job/147851219074) | 16223720140 | `2c595f294bb9c7f2930f7653fc566aebb328f233f3a9809cf23c007095c12073` |
+| 관찰 | [147851517333](https://github.com/uknowpro/kubewiser/actions/runs/48171832357/job/147851517333) | 16220744287 | `143dbfae650b229a80d7e099feda6c2d8b2e1a746c6220ae11a876639825cd46` |
+| 차단 | [147851518146](https://github.com/uknowpro/kubewiser/actions/runs/48171832357/job/147851518146) | 16223256735 | `9d6b640c5a41f288140845395e03834fe6f7adb0256de17ba610431ed57cb4b2` |
+| 관찰 | [147853089919](https://github.com/uknowpro/kubewiser/actions/runs/48172280410/job/147853089919) | 16223615881 | `985d378d8fef2d0556144b8948912b1bb1e87d7a99ed66f1bfd70431d5e7885d` |
+| 차단 | [147853089458](https://github.com/uknowpro/kubewiser/actions/runs/48172280410/job/147853089458) | 16223262170 | `29ccb032fbe022ae47b18a7ddc41eb8bf2cee2eee008d7214e2fd1efc5a49bd6` |
+
+### 최초 합성 PR 관찰 집계
+
+PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 개를 `review observe`로 집계했다. 통과 2건, 차단 2건, 실행 오류 2건이었고 기대 판정·GitHub 검사 결론·게이트 적용과의 불일치는 0건이었다. GitHub에 기록된 PR 생성부터 검사 종료까지 여섯 표본의 중앙값은 68.5초, 최댓값은 87초였다. 팀 리뷰어의 결과 확인·ZIP 탐색 시간과 오탐 확인은 팀 인수에서 측정한다. [관찰 집계 절차](platform-pilot-acceptance.md#관찰-표본-등록과-집계)
+
+| 집계 입력 | SHA-256 |
+| --- | --- |
+| 표본 계획 | `ca33700f6dfbafee0064b5603b0b1c9718bb15c31db825d7a3751e229bfba6da` |
+| 실행 및 측정 기록 | `efe185d1c7ebae6aa3eea9cc060e5eb4eef6ace3a6bfe5011e972bee8d2b577a` |
 
 ## 릴리스 준비 검증
 
@@ -116,7 +146,7 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 | 순서 | 남은 인수 | 필요한 증거 |
 | --- | --- | --- |
 | 1 | 합성 PR의 팀 리뷰어 인수 (008–010) | 기록된 PR·검사·ZIP을 대상으로 별도 리뷰어가 근거를 열고 실제 접근 범위를 대조한다. [파일럿 인수 절차](platform-pilot-acceptance.md) |
-| 2 | 팀의 차단 모드 전환 판단 (011–040) | 새 커밋 및 fork 체크, 현재 리비전의 검사, 리뷰어의 근거 탐색, 관찰 표본·오탐·오류와 전환 및 복귀 책임자. [전환 인수](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) |
+| 2 | 팀의 차단 모드 전환 판단 (011–040) | 실제 fork 체크, 리뷰어의 근거 탐색, 팀 관찰 표본·오탐·오류와 전환 및 복귀 책임자. [전환 인수](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) |
 | 3 | 다팀 도입과 운영 확장 인수 (121–230) | 두 번째 팀의 저장·조회·격리 수요와 승인된 분석·클러스터·알림 입력. 각 단계의 팀 담당자와 실제 인수 환경을 기록한다. |
 | 4 | 배포 범위 확정과 최종 후보 인수 (231–239) | 승인된 버전과 공개 범위, GitHub 태그 작업과 macOS 두 아키텍처 결과, 게시한 파일의 실제 다운로드와 해시. [릴리스 절차](releases.md#github-release) |
 
@@ -170,13 +200,13 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 
 | 작업 | 회귀에서 확인한 증거 |
 | --- | --- |
-| 003–007·013 | 인수용 YAML에서 전체 엔진 SHA 한 곳과 같은 프로필을 관찰·차단 검사에 사용한다. 한 검사의 실패가 다른 검사를 취소하지 않도록 설정했다. 공개 기준 SHA를 채운 예제가 actionlint를 통과했다. Windows amd64와 격리 Linux amd64·arm64의 셸 회귀에서 YAML 주석만 추가한 별도 후보 커밋이 두 모드에서 통과했고, 검증된 번들의 기준·후보 SHA가 각 체크아웃과 일치했다. 차단·입력 오류 사례도 같은 회귀에서 통과했다. 실제 GitHub 검사 결론과 ZIP 다운로드는 승인된 저장소에서 확인한다. [인수용 호출 예제](examples/network-migration/github-pr-acceptance-workflow.yml) |
-| 011–013·018 | 합성 PR 조회로 기준 브랜치·기준 SHA·후보 SHA 변경, 닫힌 PR, 조회 오류를 구분한다. 실제 임시 Git 체크아웃에서 기준 정책 변경 후 후보안을 다시 평가했다. GitHub의 실행 순서와 실제 PR 체크는 인수 대상에 남아 있다. |
+| 003–007·013 | 인수용 YAML에서 전체 엔진 SHA 한 곳과 같은 프로필을 관찰·차단 검사에 사용한다. 한 검사의 실패가 다른 검사를 취소하지 않도록 설정했다. 공개 기준 SHA를 채운 예제가 actionlint를 통과했다. Windows amd64와 격리 Linux amd64·arm64의 셸 회귀에서 YAML 주석만 추가한 별도 후보 커밋이 두 모드에서 통과했고, 검증된 번들의 기준·후보 SHA가 각 체크아웃과 일치했다. 차단·입력 오류 사례도 같은 회귀에서 통과했다. 실제 GitHub 검사 결론과 ZIP 다운로드를 승인된 저장소에서 확인했다. [호스팅 증거](#github-합성-pr-실행-기록) [인수용 호출 예제](examples/network-migration/github-pr-acceptance-workflow.yml) |
+| 011–013·018 | 합성 PR 조회로 기준 브랜치·기준 SHA·후보 SHA 변경, 닫힌 PR, 조회 오류를 구분한다. 실제 임시 Git 체크아웃에서 기준 정책 변경 후 후보안을 다시 평가했다. 실제 PR에서 후보 업데이트가 이전 검사를 최신성 확인 단계에서 실패시키고, 고정된 후보를 새 기준 정책으로 검토한 두 검사가 성공했다. [호스팅 증거](#pr-2-리비전-및-기준-정책-재검증) |
 | 014 | 임시 기준 저장소의 일반 브랜치에는 fork 후보를 두지 않고 `refs/pull/17/head`와 합성 `refs/pull/17/merge`를 만들었다. 프로토콜 v2의 깊이 1 fetch로 받은 후보 SHA를 기준 커밋의 정책으로 검토했다. 같은 매니페스트를 가진 합성 병합 SHA는 평가 전에 거부됐고 번들 및 업로드용 출력이 생성되지 않았다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 공개 fork에 대한 GitHub 실행 승인·권한 확인은 호스팅 인수 대상이다. [워크플로 재현](../scripts/verify-pr-review.sh) · [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거) |
 | 015 | 기준과 후보 체크아웃의 실패 요약을 각각 실행해 체크아웃 SHA와 재실행 안내를 대조했다. 실제 runner에서의 실패 단계 연결은 PR 인수에서 확인한다. |
 | 002·003·016·017·020 | 복사 가능한 GitHub 호출 YAML과 CODEOWNERS 예제를 제공한다. 브랜치 보호와 병합 큐의 적용 범위, 실제 검사 이름 확인, 관찰 모드 복귀 절차를 기록했다. GitHub에 게시된 기준 커밋을 지정한 관찰·차단 YAML이 actionlint를 통과했다. Windows Git Bash와 격리 Linux amd64·arm64에서는 같은 합성 후보의 차단 검사가 실패한 뒤 새 관찰 실행에서 차단 내역을 유지하며 검사에 성공함을 확인했다. 두 모드에서 잘못된 후보 매니페스트는 실행 오류로 분류됐다. 실제 보호 규칙과 큐는 팀 인수에서 확인한다. [PR 적용 예제](platform-pilot.md#pr에-적용) |
 | 007·116·119 | 관찰·차단 모드에서 후보 매니페스트 누락과 YAML 구문 오류를 각각 재현했다. 출력 디렉터리 충돌과 무결성 검증 실패를 입력 오류와 구별해 Summary에 표시했고, 아티팩트 업로드에 필요한 성공 출력은 생성되지 않았다. Windows와 격리 Linux amd64·arm64에서 확인했다. Windows amd64 전체 테스트·vet과 Windows 386 검토 회귀에서 기본 CLI의 오류 코드 2 및 CI용 시간 초과·취소 코드도 확인했다. [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
-| 013·027·116 | 같은 실행·시도에서 관찰·차단 검사가 GitHub 검사 ID별로 다른 아티팩트 이름을 사용하고 각 Summary의 URL·SHA-256이 해당 ZIP에 연결되는지 확인했다. 두 ZIP을 바꿔 검증하면 양쪽 모두 해시 불일치로 거부했다. 잘못된 검사 ID나 시도 번호는 결과 게시 전에 실행 오류로 처리했다. Windows Git Bash 및 격리 Linux amd64·arm64에서 재현했고, actionlint 1.7.12로 두 모드를 함께 호출하는 YAML을 검사했다. 기존 `job.workflow_repository`·`job.workflow_sha` 진단만 제외했다. 실제 호스팅 업로드는 PR 인수에서 확인한다. [동시 호출 인수](platform-pilot-acceptance.md#같은-후보로-두-모드-검증) · [워크플로 회귀](../scripts/verify-pr-review.sh) |
+| 013·027·116 | 같은 실행·시도에서 관찰·차단 검사가 GitHub 검사 ID별로 다른 아티팩트 이름을 사용하고 각 Summary의 URL·SHA-256이 해당 ZIP에 연결되는지 확인했다. 두 ZIP을 바꿔 검증하면 양쪽 모두 해시 불일치로 거부했다. 잘못된 검사 ID나 시도 번호는 결과 게시 전에 실행 오류로 처리했다. Windows Git Bash 및 격리 Linux amd64·arm64에서 재현했고, actionlint 1.7.12로 두 모드를 함께 호출하는 YAML을 검사했다. 기존 `job.workflow_repository`·`job.workflow_sha` 진단만 제외했다. 실제 검사 ID로 각 ZIP을 찾아 해시를 대조했다. [호스팅 증거](#github-합성-pr-실행-기록) [동시 호출 인수](platform-pilot-acceptance.md#같은-후보로-두-모드-검증) · [워크플로 회귀](../scripts/verify-pr-review.sh) |
 | 004·008·041·042·088 | 새 CI 번들의 `review.json`과 Summary에 검사 ID를 저장한다. 같은 실행·시도의 두 검사를 각각 검증하고 ZIP·해시는 그대로 둔 채 검증 자료의 검사 ID만 바꾸면 오류가 나는 것을 Windows amd64 및 격리 Linux amd64·arm64에서 확인했다. 관찰 집계는 번들의 ID를 사용하며 별도로 입력한 ID와의 충돌을 거부한다. 이전 배포 후보 `88da640`에서 만든 ID 없는 v2 ZIP과 당시 형식의 검증 자료를 새 CLI로 읽어 원본 메타데이터가 그대로 출력됨을 확인했다. [다운로드 검증](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) |
 | 012·027 | 업로드 후 후보 SHA가 달라지는 경우 리비전 확인 실패를 Summary에 표시한다. Windows Git Bash와 격리 Linux amd64·arm64에서 최종 처리의 종료 코드 2, 다운로드 링크 생략, 기존 ZIP의 원래 실행 정보 검증을 확인했다. 일치하는 리비전은 관찰·차단 모드 모두 ZIP 검증 정보를 표시했다. [최종 처리 회귀](../scripts/verify-pr-review.sh) |
 | 023 | 근거 부족과 대상 정책 차단이 국문·영문 HTML에서 각각 다른 판정 문구로 표시되는지 확인했다. |
@@ -186,7 +216,7 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 | 029 | Edge 158에서 빈 비교, 근거 부족 1건, 정책 차단 3건의 국문·영문 HTML을 각각 열었다. Tab과 Enter로 링크에서 해당 행으로 이동하고 근거를 펼쳤다. 빈 보고서는 원본 근거를 열었다. |
 | 033–035·039 | 계획 파일을 별도로 읽고 ZIP·디렉터리 번들과 실행 오류를 대조한다. 합성 표본에서 근거 부족, 예상 밖 차단, 예외 적용, 대기 상태를 구별했다. 입력한 60초와 5초를 집계했으며 실제 팀의 지연 측정과 승인 기록은 파일럿 인수에 남아 있다. |
 | 008·010·033 | 관찰 결과에서 `archive_expectation`으로 받은 ZIP을 원래 실행 정보와 대조하며 검증된 해시를 표본의 `archive_sha256`에 기록한다. Windows amd64·386과 격리 Linux amd64·arm64의 합성 회귀에서 같은 PR의 다른 시도, 해시 불일치, 범위를 벗어난 JSON 경로를 거부했다. 실제 PR·검사 결론·리뷰어 기록은 호스팅된 인수에서 확인한다. [관찰 결과 등록](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
-| 004–007·010·034 | 관찰 결과에서 게이트 판정과 GitHub 검사 결론을 별도로 대조한다. 통과·차단·입력 오류를 관찰·차단 두 모드로 조합한 문서의 여섯 사례를 실제 CLI에 입력했다. Windows amd64·386과 격리 Linux amd64·arm64에서 다른 검사 결론, 다른 모드, 검사 기록 누락을 확인했다. 실제 GitHub 검사 정보는 리뷰어가 호스팅 실행에서 확인한다. [관찰 표본과 검사 결론](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
+| 004–007·010·034 | 관찰 결과에서 게이트 판정과 GitHub 검사 결론을 별도로 대조한다. 통과·차단·입력 오류를 관찰·차단 두 모드로 조합한 문서의 여섯 사례를 실제 CLI에 입력했다. Windows amd64·386과 격리 Linux amd64·arm64에서 다른 검사 결론, 다른 모드, 검사 기록 누락을 확인했다. GitHub API에서 확인한 실제 검사 정보로도 여섯 사례를 집계했다. [관찰 집계 결과](#최초-합성-pr-관찰-집계) [관찰 표본과 검사 결론](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
 | 033·035·041 | Actions가 만든 `v2` 다운로드 검증 JSON에서 검사 ID와 ZIP 해시를 대조한다. 같은 실행·시도의 관찰 검사, 차단 검사와 실행 실패를 별도 표본으로 집계하고 각 측정 시간을 확인했다. 같은 ZIP 또는 검사 ID, 다른 ZIP의 검증 자료, 평가 시각과 맞지 않는 측정은 거부했다. Windows amd64·386 및 격리 Linux amd64·arm64에서 검증했고, 같은 ZIP을 새 CLI의 `v1`·`v2` 검증 자료와 이전 CLI의 `v1` 자료로 대조했다. 팀의 실제 수치는 호스팅 PR 인수에서 확인한다. [관찰 집계 회귀](../internal/cli/review_observation_test.go) · [다운로드 검증 절차](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) |
 | 035·036 | 실제 게이트와 기록한 검사 결론의 불일치를 계획과의 불일치와 별도로 집계한다. 합성 표본에서 계획과 맞는 검사 결론이 실제 차단과 어긋나는 경우와 그 반대의 경우를 대조했다. PR 결과 확인·번들 조회 시간의 표본 수, 중앙값, 최댓값을 확인했고 0초 기록을 포함했다. Windows amd64·386과 격리 Linux amd64·arm64에서 관찰 집계와 워크플로 회귀를 검증했다. 실제 팀의 기준과 전환 결정은 호스팅 인수에서 확인한다. [관찰과 전환 절차](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
 | 034·038·040 | 팀이 참조 번호와 함께 확인한 오탐을 자동 집계의 예상 밖 차단과 구별한다. 도구·설정·근거·운영 원인별 표본을 집계하고 재평가에서 바뀐 게이트와 Hubble 수집 범위 해시를 대조했다. 실제 오탐 판정과 전환 승인은 팀 인수 대상이다. [관찰 집계 및 전환](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
@@ -214,7 +244,7 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 | 086·098 | Windows amd64에서 만든 v2 번들을 격리 Linux amd64에서 풀고 다시 ZIP으로 만들었다. Windows에 되돌려 여섯 파일과 ZIP SHA-256이 일치함을 확인했다. 이력 폴더를 옮긴 뒤 상대 링크로 같은 HTML을 읽었다. [ZIP과 이동 회귀](../internal/cli/review_transfer_test.go) |
 | 004·008·088–090 | 별도로 확보한 SHA-256과 GitHub 저장소·PR·실행 시도·두 커밋을 `review verify --archive ZIP --expect FILE`로 대조한다. 로컬 회귀에서 동일 PR의 다른 실행 시도, 다른 커밋, 해시 불일치, 손상된 ZIP을 각각 확인했다. 실행 요약에는 ZIP 검증용 JSON이 표시된다. Windows Git Bash와 격리 Linux amd64·arm64에서 실제 CLI로 ZIP을 대조하고 같은 해시의 다른 시도를 거부했다. Linux VM은 BusyBox `realpath` 옵션만 보완했다. 호스팅 ZIP은 승인된 리뷰어가 실제 실행에서 받아 검증하며, 팀 보관 정책도 그 인수에서 확인한다. [다운로드 검증 절차](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) |
 | 092·099 | 같은 시각의 번들은 검토 ID 순서로 페이지가 나뉜다. JSON과 CSV에서 실행·시도 번호와 후보 SHA를 같은 순서로 읽는다. |
-| 012·018·093·099 | `review list --current-base`와 `--current-head`로 두 SHA가 모두 일치하는 번들을 표시한다. 실제 Git 기준 커밋을 갱신하면서 후보를 유지한 회귀에서 보관 번들의 `other_base`와 새 번들의 `current`를 대조했다. Windows amd64 및 격리 Linux amd64·arm64에서 통과했다. Windows amd64·386에서는 두 SHA의 네 가지 조합, 같은 실행·시도의 검사 ID, JSON·CSV·HTML 표시와 기존 CSV 열을 대조했다. 실제 PR 리비전과의 대조는 호스팅 인수에서 확인한다. [이력 조회](platform-pilot.md#번들-및-이력) |
+| 012·018·093·099 | `review list --current-base`와 `--current-head`로 두 SHA가 모두 일치하는 번들을 표시한다. 실제 Git 기준 커밋을 갱신하면서 후보를 유지한 회귀에서 보관 번들의 `other_base`와 새 번들의 `current`를 대조했다. Windows amd64 및 격리 Linux amd64·arm64에서 통과했다. Windows amd64·386에서는 두 SHA의 네 가지 조합, 같은 실행·시도의 검사 ID, JSON·CSV·HTML 표시와 기존 CSV 열을 대조했다. 실제 PR의 세 재검토 실행에서도 현재 기준·후보와 이전 기준·후보의 이력을 구분했다. [호스팅 증거](#pr-2-리비전-및-기준-정책-재검증) [이력 조회](platform-pilot.md#번들-및-이력) |
 | 093 | `review list --current-head`는 한 저장소·PR 안에서 확인한 후보 SHA를 기준으로 보관 번들을 표시한다. 이전 후보의 가장 최근 재실행, 현재 후보의 두 시도, 다른 저장소·PR과 로컬 번들을 함께 넣어 JSON·CSV·HTML의 판정을 대조했다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. 실제 팀 이력 대조는 PR 인수에서 확인한다. [이력 사용법](platform-pilot.md#번들-및-이력) · [CLI 회귀](../internal/cli/review_bundle_test.go) |
 | 094·095 | 동일 정책의 번들에서 신규·유지·해결 경로를 대조한다. 게이트가 다르거나 과거 번들에 인덱스가 없으면 집계와 제한 사유가 나온다. |
 | 096 | 후보의 첫 차단 행, 조건 ID, 다음 확인 항목을 JSON과 HTML 이력에 표시한다. 실제 행이 있는 보고서는 해당 행으로, 예전 보고서는 전체 HTML로, 기준안 차단은 기준 JSON으로 연결한다. ZIP을 풀고 이력 디렉터리를 옮긴 뒤에도 링크와 대상 행이 일치함을 확인했다. Windows amd64·386과 격리 Linux amd64·arm64에서 회귀를 통과했다. [이력·공유 회귀](../internal/cli/review_transfer_test.go) |
