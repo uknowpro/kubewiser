@@ -44,6 +44,20 @@
 
 ### 현재 후보 패키지 검증
 
+#### 후보 `c4edb43`
+
+작업 233–237의 검증용 버전 `v0.0.0-stage24.c4edb43`을 깨끗한 체크아웃에서 빌드했다. 배포 파일 8개와 두 라이선스, 앱 데모의 내부 체크섬을 대조했다. Windows amd64·386과 격리 Linux amd64·arm64에서 아카이브를 풀어 CLI 버전과 PR 워크플로를 검증했다. 이력의 기준·후보 SHA 구분과 검사 ID가 틀린 ZIP의 가져오기 거부를 재현했다. Windows 두 아키텍처는 전체 Go 테스트와 vet도 통과했다. Linux 두 아키텍처에서는 AKS·CEL·지원 수명·cgroup 검사 중 네트워크 시스템 호출이 없음을 확인했고 10,000개 리소스의 스키마 검사도 통과했다. macOS Intel·Apple Silicon은 Mach-O 아키텍처, 빌드 정보, 별칭의 바이트를 대조했다. macOS 실행은 호스팅 인수에 남아 있다. [배포 검증](../scripts/verify-release.sh)
+
+배포 Helm 차트를 로더로 읽어 해당 버전의 Deployment, 서비스 계정, CRD를 확인했다. 같은 소스로 BuildKit에서 Linux amd64 OCI를 내보내 두 라이선스와 제3자 고지의 원문을 검증했다. `runc`로 실행한 Operator와 OCI 레이블의 버전·커밋이 Windows 배포 파일의 `build-info.txt` 및 실제 검토 번들의 `review.json`에 일치했다. 기준 CLI `ef598d3`의 v1 보고서를 후보 CLI로 검증했다. 후보가 만든 v1 ZIP을 푼 뒤 기준 CLI로 확인한 메타데이터와 여섯 파일이 원본과 일치했다. [번들 호환 절차](releases.md#pr-review-pilot-compatibility)
+
+| 검증 대상 | SHA-256 |
+| --- | --- |
+| Linux amd64 OCI 매니페스트 | `0b75e7aaaa65b2985426270e630bdc50da96043084f5f5993251701c460c6b5b` |
+| Linux amd64 OCI 아카이브 | `e96ebe7a3c27ad044d0318a724ce7f5c7e56de9387a4f88caeb78606c0eaa22e` |
+| Windows amd64 배포 ZIP | `190c71edda93f4060f5a138257d45a2c82d840e28c0b7150776c036631271dd6` |
+
+#### 이전 후보 검증
+
 앞선 후보 커밋 `0d2587c`를 Windows의 새 체크아웃에서 검증용 버전 `v0.0.0-stage24.0d2587c`로 빌드했다. `core.autocrlf=true`에서도 라이선스와 릴리스·데모 스크립트는 LF로 체크아웃됐다. 같은 [검증 명령](../scripts/verify-release.sh)을 Windows와 격리 Linux amd64·arm64에서 실행했다. 플랫폼별 6개 아카이브, Helm 차트, 데모 ZIP의 목록·체크섬·라이선스와 두 언어의 데모를 확인했다. Linux 두 아키텍처에서 패키지 CLI와 Operator를 실행해 버전·커밋을 대조했다. 데모 게이트는 기준안 통과, 후보 차단을 재현했다. 체크섬 누락·중복, 추가 아카이브, 잘못된 빌드 커밋과 원문을 바꾼 라이선스를 각각 거부했다. [GitHub 릴리스 워크플로](../.github/workflows/release.yml)
 
 Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토를 만들고 ZIP으로 옮겼다. 원본과 검증 후의 요약이 일치했고, 번들의 빌드 버전·커밋과 두 언어의 HTML을 확인했다. Windows 패키지로 실제 워크플로의 셸을 검증하는 스크립트를 다시 실행했다. 통과·차단·입력 오류, PR 리비전 변경과 다운로드 정보가 없는 경우를 재현했다. macOS Intel·Apple Silicon 패키지는 아키텍처와 내장 빌드 커밋을 대조했다. [PR 워크플로 재현](../scripts/verify-pr-review.sh)
