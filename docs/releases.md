@@ -36,11 +36,13 @@ Build from the checkout that contains the PR review pilot to use `review run` an
 
 To rehearse packaging, open **Actions → Release draft → Run workflow** and select `main`. The run uses version `v0.0.0-release-rehearsal`. It builds and checks the same archive types on the same runners as the tag workflow and retains the packages as a GitHub Actions artifact. Draft creation runs only for a tag push.
 
-Commit and push the release preparation changes first. After reviewing CI:
+Add bilingual release notes at `docs/release-notes/<tag>.md`. Commit and push them, then review CI for the commit you plan to tag.
 
 ```sh
-git tag -a v0.2.0-alpha.1 -m "kubewiser initial alpha"
-git push origin v0.2.0-alpha.1
+tag=vX.Y.Z-alpha.N # Replace with the prepared release version.
+test -f "docs/release-notes/$tag.md" &&
+  git tag -a "$tag" -m "Kubewiser $tag" &&
+  git push origin "refs/tags/$tag"
 ```
 
 The tag workflow runs the six source test jobs and builds the release archives once. The packaging job checks the archive inventory, checksums and both license files, and runs the Linux amd64 CLI. Linux arm64, macOS Intel, macOS Apple Silicon and Windows runners download that same Actions artifact by ID and run the packaged CLI. The Windows runner exercises both Windows builds. After those jobs pass, the draft job downloads the same artifact to create a **draft** GitHub Release. For a retry after the Actions artifact has expired, rerun all jobs to rebuild and recheck it. Review the draft assets and test results before publishing in GitHub. A prerelease tag also marks the release as a prerelease. Existing releases are not overwritten automatically. The current feature set is an initial alpha; see README for inspection coverage.
@@ -139,13 +141,11 @@ Get-FileHash -LiteralPath "kubewiser-review-$tag.zip" -Algorithm SHA256
 
 Keep the resulting ZIP and its SHA-256 together. The archive contains the exact input files, JSON and HTML reports, version and release build metadata. Treat copies of operational input and output as deployment records and store them under the same access controls. On Linux or macOS, verify the platform tarball, extract the executable to a local directory, and run the equivalent command in `review-inputs/START.md`.
 
-Before tagging a release, add bilingual notes at `docs/release-notes/<tag>.md`. The release workflow uses that file and fails instead of publishing without it.
-
 ## Alternate command and 32-bit Windows
 
 Linux/macOS archives include both command names. Install both with `install -m 0755 kubewiser kubewise "$HOME/.local/bin/"`. Windows archives contain only `kubewiser.exe`; run `install.ps1` to register both names as hardlinks.
 
-For Windows 10 32-bit, download `kubewiser_v0.2.0-alpha.1_windows_386.zip` and substitute that filename in the installation example above. Both names support the same flags and MCP behavior; version banners intentionally use the product name kubewiser. 32-bit support in this release applies to Windows x86, not macOS or Linux.
+For Windows 10 32-bit, download the `windows_386.zip` archive from the same release and substitute its filename in the installation example. Both commands support the same flags and MCP behavior and display `kubewiser` in the version banner.
 
 ## Automatic Windows command registration
 

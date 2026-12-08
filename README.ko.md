@@ -32,7 +32,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 ## ✨ 주요 기능
 
-**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
+**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [OpenShift 모니터링](docs/operator.md#openshift-monitoring) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
 | 시작 방법 | 사용할 수 있는 기능 |
 | --- | --- |
@@ -150,6 +150,10 @@ $ kubewiser scan files --target-version 1.37 --format text --lang ko docs/exampl
 
 발견 사항이 있으면 종료 코드는 `1`이며 보고서는 정상 생성됩니다. 미검사 항목도 반드시 확인하세요.
 
+### 오프라인 데모 실행
+
+`v0.3.0-alpha.3` 데모 ZIP에는 국문·영문 HTML 보고서와 보고서 생성에 사용한 합성 입력이 들어 있습니다. `checksums.txt`로 ZIP을 검증하고 압축을 푼 뒤 `START.md`를 따라 실행하세요. Bash 예제는 기준안에서 `0`, 후보의 네트워크 정책이 경로를 차단하면 `1`을 반환합니다. [데모 다운로드](https://github.com/uknowpro/kubewiser/releases/download/v0.3.0-alpha.3/kubewiser_demo-app_v0.3.0-alpha.3.zip) · [폐쇄망 전달과 보고서 보관](docs/releases.md#offline-transfer-and-report-retention--폐쇄망-전달과-보고서-보관)
+
 <a id="pr-review-pilot"></a>
 
 ## PR 검토 파일럿
@@ -223,6 +227,8 @@ Start-Process .\report.html
 | `plan aks` / `generate` | AKS 프로젝트 검토 / 로컬 검토 초안 생성 |
 | `scan path` | 두 Pod의 ingress·egress 정책 의도 분석 |
 | `scan network` | 설정과 기존 네트워크 기록 분석 |
+| `scan dependencies` | 선언된 네트워크 의존성을 찾고 저장된 흐름 기록 연결 |
+| `compare network` | 변경 전후 의존 경로·정책 판정·관측 기록 비교 |
 | `plan migrate` | 클라우드 이전 의존성 검토 |
 | [`review validate` / `review run`](#pr-review-pilot) | 프로필과 입력 검증, 기준·후보 체크아웃 비교 |
 | [`review preview-gate`](#pr-review-pilot) | 동일한 입력으로 현행·제안 정책의 규칙과 예외 비교 |
@@ -718,6 +724,8 @@ scan은 발견 사항이 없으면 `0`, 있으면 `1`, 인자·실행 오류는 
 MCP 지원 클라이언트를 통해 로컬 DeepSeek/Ollama 모델과 연결할 수 있습니다. kubewiser 자체는 LLM을 실행하거나 호출하지 않습니다. 기본 도구는 `scan_files`, `scan_cgroup`, `scan_lifecycle`, `plan_upgrade`, `plan_migrate`, `scan_network`입니다. `scan_cel`은 input, `plan_aks`는 profile 설정 시 제공됩니다. `compare_drift`는 input과 snapshot, `scan_helm`은 chart 설정이 필요합니다. 파일 경로와 클러스터 범위는 시작할 때 운영자가 고정하며 모델이 변경할 수 없습니다.
 
 모든 MCP 도구에 네 가지 동작 속성과 실제 호출 테스트를 추가했습니다. MCP 수집은 인증 실행 파일을 거부합니다. exec 인증이 필요하면 CLI에서 명시적으로 수집한 뒤 스냅샷을 MCP에 제공하세요. [검증 근거·M8ven 후속 절차](docs/mcp-trust.md) · [보안 정책](SECURITY.md).
+
+`--dependency-review`로 `scan_dependencies`, `--review-target PATH`로 `compare_network`를 활성화할 수 있습니다. 두 도구는 시작할 때 지정한 입력을 사용합니다. [MCP 시작 옵션](docs/network-review.md#source-change-impact-and-mcp)
 
 수집 도구는 기본으로 제공하지 않습니다. `--allow-cluster`로 활성화하려면 `--kubeconfig`, `--context`, `--namespace`도 명시해야 합니다. 수집 결과는 지정 필드를 제거한 스냅샷으로 MCP 클라이언트에 전달됩니다. 클라이언트·모델이 데이터를 외부로 보낼 수 있으므로 외부 전송을 금지하려면 로컬 전용 클라이언트 설정을 사용하세요. 경로·해시·리소스명·IP와 남은 메타데이터도 민감할 수 있습니다. 신뢰할 수 있는 로컬 차트와 manifest를 입력하세요.
 

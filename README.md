@@ -32,7 +32,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 ## ✨ Features
 
-**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
+**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [OpenShift monitoring](docs/operator.md#openshift-monitoring) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
 
 | Where to start | What you can run |
 | --- | --- |
@@ -150,6 +150,10 @@ Required: 1 | Conditional: 0 | Optional: 0
 
 Findings return exit code `1` while still producing a report. Always review unchecked areas too. Add `--lang ko` for Korean review explanations; original evidence can remain English.
 
+### Try the offline demo
+
+The `v0.3.0-alpha.3` demo ZIP includes English and Korean HTML reports and the synthetic inputs used to generate them. Verify it against `checksums.txt`, extract it and follow `START.md`. The Bash example returns `0` for the baseline and `1` for the candidate's network policy block. [Download the demo](https://github.com/uknowpro/kubewiser/releases/download/v0.3.0-alpha.3/kubewiser_demo-app_v0.3.0-alpha.3.zip) · [Offline transfer and report retention](docs/releases.md#offline-transfer-and-report-retention--폐쇄망-전달과-보고서-보관)
+
 <a id="pr-review-pilot"></a>
 
 ## PR review pilot
@@ -223,6 +227,8 @@ See [installation details](docs/releases.md) for checksums, OS validation bounda
 | `plan aks` / `generate` | Review an AKS project profile / create local draft templates |
 | `scan path` | Evaluate supplied ingress and egress policy intent for two Pods |
 | `scan network` | Inspect configuration and existing flows |
+| `scan dependencies` | Discover declared network dependencies and attach saved flow evidence |
+| `compare network` | Compare dependencies, policy verdicts and observations before and after a change |
 | `plan migrate` | Review cloud migration dependencies |
 | [`review validate` / `review run`](#pr-review-pilot) | Validate the profile and inputs, or compare baseline and candidate checkouts |
 | [`review preview-gate`](#pr-review-pilot) | Compare current and proposed rules and exceptions using the same inputs |
@@ -674,6 +680,8 @@ kubewiser mcp --input /absolute/path/deploy --snapshot /absolute/path/snapshot.j
 An MCP-capable client can connect a local DeepSeek/Ollama model to this stdio server. Kubewiser does not launch or call an LLM. Tools: `scan_files`, `scan_cgroup`, `scan_lifecycle`, `plan_upgrade`, `plan_migrate`, `scan_network`; `scan_cel` requires input, `plan_aks` requires a profile; `compare_drift` requires input and snapshot, `scan_helm` requires `--chart`. Paths and cluster scope are fixed by the operator at startup, not chosen by the model. Use `--namespace` when the desired manifests omit it.
 
 All MCP tools now declare four explicit behavior hints and have named protocol-call tests. MCP collection rejects authentication subprocesses; use explicit CLI collection and a saved snapshot when exec authentication is needed. [Verification evidence and M8ven follow-up](docs/mcp-trust.md) · [Security policy](SECURITY.md).
+
+Set `--dependency-review` to enable `scan_dependencies` or `--review-target PATH` to enable `compare_network`. Both tools use the inputs configured at startup. [MCP startup options](docs/network-review.md#source-change-impact-and-mcp)
 
 Collection is absent by default. Enabling `--allow-cluster` also requires explicit `--kubeconfig`, `--context`, `--namespace`; collection returns a redacted snapshot to the MCP client. The client/model can transmit received data: use a local-only client configuration if external transmission is prohibited. Paths, hashes, resource names, IPs and remaining snapshot metadata can still be sensitive. Treat chosen charts and manifests as trusted local inputs.
 
