@@ -4,7 +4,7 @@
 
 | 단계 | 이번 구현 근거 | 다음 확인 |
 | --- | --- | --- |
-| 01 실제 GitHub PR 인수 | [세 가지 인수 시나리오](platform-pilot-acceptance.md) | 사용할 저장소와 테스트 PR 범위 확정, 호스팅 실행과 리뷰어 접근 검증 |
+| 01 실제 GitHub PR 인수 | [공개 합성 PR 세 건과 ZIP 검증](#github-합성-pr-실행-기록) | 별도 팀 리뷰어의 보고서 인수와 대상 팀의 권한 검증 |
 | 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) | 새 커밋 및 fork PR의 실제 체크, 팀이 사용하는 보호 규칙 |
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) | 실제 팀의 관찰 결과와 전환 담당자 |
@@ -28,6 +28,27 @@
 | 22 지표와 알림 | [Operator 메트릭 구성](operator.md) | 지표 대상 흐름, 승인된 수신처, 경보·복구 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
 | 24 릴리스 인수 | [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 실제 GitHub PR과 릴리스 실행, 네이티브 macOS, 공개 범위와 태그 승인 |
+
+## GitHub 합성 PR 실행 기록
+
+2026-12-09에 `uknowpro/kubewiser`의 `pilot/20261209-4a0b6ae/base`를 기준으로 세 초안 PR을 실행했다. 기준은 `0782173285e2f7d645a1594cb612b00913feb84b`, 호출한 엔진은 `4a0b6ae7676d5acea4465dcfaaeacf4220602f2e`다. 엔진 커밋의 `main` CI는 Linux amd64·arm64, macOS Intel·Apple Silicon, Windows amd64·386의 여섯 작업을 모두 통과했다. 첫 CI의 Windows 386 실패는 Operator 테스트가 실제 경과 시간이 양수라고 가정한 데서 발생했다. 중복 호출 횟수와 지표가 그대로인지 직접 비교하도록 수정했다. 로컬 Windows 386에서 해당 테스트를 250회 반복했고 전체 테스트와 vet도 통과했다. [첫 CI](https://github.com/uknowpro/kubewiser/actions/runs/48168948946) · [수정 후 CI](https://github.com/uknowpro/kubewiser/actions/runs/48169910434)
+
+| PR | 후보 SHA | 확인한 결과 |
+| --- | --- | --- |
+| [#1 통과](https://github.com/uknowpro/kubewiser/pull/1) | `63e5d9e0046e60a4cfda78e8fba975b250d1a45b` | 두 검사 성공, 기준·후보 통과, ZIP 두 개. [Actions](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) |
+| [#2 정책 차단](https://github.com/uknowpro/kubewiser/pull/2) | `713daf57f17db6c9ad33878dd0e53796f9a0241d` | 관찰 성공, 차단 실패, 후보의 필수 경로 차단 한 건, ZIP 두 개. [Actions](https://github.com/uknowpro/kubewiser/actions/runs/48170752984) |
+| [#3 입력 오류](https://github.com/uknowpro/kubewiser/pull/3) | `4a8a14516dbf1f6a1837a6a6404fe414b3906771` | 두 검사 모두 `after.manifest`의 `yaml_syntax` 오류로 종료 코드 2, ZIP 0개. [Actions](https://github.com/uknowpro/kubewiser/actions/runs/48170758817) |
+
+| PR | 모드 | 검사 결론 | 검사 ID | 아티팩트 ID | ZIP SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| #1 | 관찰 | 성공 | [147847722697](https://github.com/uknowpro/kubewiser/actions/runs/48170746423/job/147847722697) | 16220823395 | `f74a2793a1c3f9ccb63275dc951a05367ef8380c9a88fe6e50dcc1d027f70260` |
+| #1 | 차단 | 성공 | [147847723273](https://github.com/uknowpro/kubewiser/actions/runs/48170746423/job/147847723273) | 16222866128 | `47d12d81ac3b5801e948d69589e7404f03d7d59f4821e32d8551dd3ad06a6dbe` |
+| #2 | 관찰 | 성공 | [147847747038](https://github.com/uknowpro/kubewiser/actions/runs/48170752984/job/147847747038) | 16221452805 | `a978202328b6626bad9d17a9fcf9972a2657279955945b177fd20c0bdf3010a9` |
+| #2 | 차단 | 실패 | [147847747337](https://github.com/uknowpro/kubewiser/actions/runs/48170752984/job/147847747337) | 16220538863 | `2c303c843bcf497d9995d735ed2b8050dd7ea4833d355c4a3bf81c74998c0788` |
+| #3 | 관찰 | 실패 | [147847769853](https://github.com/uknowpro/kubewiser/actions/runs/48170758817/job/147847769853) | 없음 | — |
+| #3 | 차단 | 실패 | [147847769329](https://github.com/uknowpro/kubewiser/actions/runs/48170758817/job/147847769329) | 없음 | — |
+
+로그인된 실행 계정으로 ZIP 네 개를 받아, 실제 PR·실행·검사와 GitHub API의 아티팩트 해시를 별도로 확보해 `review unpack --expect`로 대조했다. Windows와 네트워크를 분리한 Linux amd64 VM에서 국문·영문 HTML 및 메타데이터가 풀렸고, 같은 실행 안에서 다른 검사의 ZIP으로 바꾸면 SHA-256 불일치로 거부됐다. 기준 프로필과 게이트의 해시가 번들과 일치했다. 로그인 없는 공개 PR 조회는 HTTP 200, 같은 아티팩트 다운로드는 HTTP 401이었다. 별도 팀 리뷰어의 인수와 대상 팀의 권한 구성, 실제 fork·보호 규칙, 최종 릴리스 파일의 macOS 실행은 다음 검증에 남아 있다. [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거)
 
 ## 릴리스 준비 검증
 
@@ -94,7 +115,7 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 
 | 순서 | 남은 인수 | 필요한 증거 |
 | --- | --- | --- |
-| 1 | 승인된 저장소에서 첫 PR 인수 (001–010) | 통과·차단·입력 오류의 PR 및 검사 링크, 원래 실행에 연결된 ZIP 검증, 리뷰어와 권한 범위 대조. [파일럿 인수 절차](platform-pilot-acceptance.md) |
+| 1 | 합성 PR의 팀 리뷰어 인수 (008–010) | 기록된 PR·검사·ZIP을 대상으로 별도 리뷰어가 근거를 열고 실제 접근 범위를 대조한다. [파일럿 인수 절차](platform-pilot-acceptance.md) |
 | 2 | 팀의 차단 모드 전환 판단 (011–040) | 새 커밋 및 fork 체크, 현재 리비전의 검사, 리뷰어의 근거 탐색, 관찰 표본·오탐·오류와 전환 및 복귀 책임자. [전환 인수](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) |
 | 3 | 다팀 도입과 운영 확장 인수 (121–230) | 두 번째 팀의 저장·조회·격리 수요와 승인된 분석·클러스터·알림 입력. 각 단계의 팀 담당자와 실제 인수 환경을 기록한다. |
 | 4 | 배포 범위 확정과 최종 후보 인수 (231–239) | 승인된 버전과 공개 범위, GitHub 태그 작업과 macOS 두 아키텍처 결과, 게시한 파일의 실제 다운로드와 해시. [릴리스 절차](releases.md#github-release) |
