@@ -104,7 +104,7 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 
 `bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남는다. 같은 GitHub 실행·시도의 여러 검사는 서로 다른 `check_run_id`로 등록한다. 같은 번들이나 검사 ID가 반복되면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다. 각 파일은 64 KiB까지 읽으며 한 JSON 객체의 필드를 반복하면 해당 위치를 오류로 표시한다.
 
-GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json","check":{"mode":"observe","conclusion":"success"}}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`과 검증 JSON의 `check_run_id`를 기록하고, 다르면 해당 표본의 오류를 반환한다. 실행 실패나 기존 `v1` 검증 자료를 등록할 때는 GitHub 작업에서 확인한 `check_run_id`를 표본에 직접 넣을 수 있다. 검증 JSON과 표본 양쪽에 검사 ID가 있으면 두 값이 일치해야 한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
+GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json","check":{"mode":"observe","conclusion":"success"}}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`과 검사 ID를 기록한다. 새 번들의 `github.check_run_id`, 검증 JSON의 `check_run_id`, 표본에 명시한 ID는 함께 제공된 경우 모두 일치해야 한다. 번들에 검사 ID가 있으면 검증 JSON을 사용하지 않는 표본에도 해당 ID가 기록된다. 실행 실패나 검사 ID가 없는 기존 번들을 등록할 때는 GitHub 작업에서 확인한 ID를 표본에 직접 넣을 수 있다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 
 출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. `pr_to_result_timing`과 `artifact_search_timing`에는 각각 측정한 표본 수, 중앙값, 최댓값이 표시된다. 시간이 기록된 실행 오류는 결과 시간 집계에 포함된다. PR을 연 시각은 평가 이전, 결과를 확인하고 번들을 찾기 시작한 시각은 평가 이후여야 한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
 
@@ -138,7 +138,7 @@ GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 해당 검사의 *
 kubewiser review verify --archive downloaded-review.zip --expect expected-review.json
 ```
 
-명령은 ZIP 임시 사본의 SHA-256과 내부 번들을 검증한 뒤 기대 실행 정보와 `review.json`을 대조한다. 성공하면 기존 검증 명령과 같은 메타데이터를 출력한다. 임시 사본을 만들 수 있는 여유 공간이 필요하다. 기대 파일은 원래 실행에서 확보한 값으로 작성하고 ZIP은 다시 압축하기 전에 대조한다. 실행 출처를 외부 수신자가 원본 GitHub 실행 없이 확인해야 한다면 아티팩트 증명을 검토한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+명령은 ZIP 임시 사본의 SHA-256과 내부 번들을 검증한 뒤 기대 실행 정보와 `review.json`을 대조한다. 새 번들에서는 ZIP 해시가 일치해도 검증 JSON의 검사 ID가 `github.check_run_id`와 다르면 실패한다. 기존 번들에 검사 ID가 없으면 ZIP 해시와 당시 기록된 실행 정보로 검증한다. 성공하면 기존 검증 명령과 같은 메타데이터를 출력한다. 임시 사본을 만들 수 있는 여유 공간이 필요하다. 기대 파일은 원래 실행에서 확보한 값으로 작성하고 ZIP은 다시 압축하기 전에 대조한다. 실행 출처를 외부 수신자가 원본 GitHub 실행 없이 확인해야 한다면 아티팩트 증명을 검토한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 ## 관찰 모드에서 차단 모드로 전환
 

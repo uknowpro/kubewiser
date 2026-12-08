@@ -315,18 +315,22 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		pilotWrite(t, path, raw)
 		return path
 	}
-	makeZIP := func(name string) string {
+	makeZIP := func(name string, checkID string) string {
 		t.Helper()
 		bundle := filepath.Join(root, name)
 		args := append([]string{"run"}, inputs...)
-		pilotCommand(t, 1, append(args, "--before-ref", base, "--after-ref", head,
+		args = append(args, "--before-ref", base, "--after-ref", head,
 			"--github-repository", repository, "--github-pr", "17", "--github-run-id", "103", "--github-run-attempt", "1",
-			"--output", bundle)...)
+			"--output", bundle)
+		if checkID != "" {
+			args = append(args, "--github-check-run-id", checkID)
+		}
+		pilotCommand(t, 1, args...)
 		zipName := name + ".zip"
 		pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", filepath.Join(root, zipName))
 		return zipName
 	}
-	observeZIP, blockZIP := makeZIP("observe"), makeZIP("block")
+	observeZIP, blockZIP := makeZIP("observe", ""), makeZIP("block", "")
 	run := reviewbundle.GitHubRun{Repository: repository, PullRequest: 17, RunID: 103, RunAttempt: 1}
 	expect := func(name, bundle, version string, checkID uint64) string {
 		t.Helper()
@@ -414,6 +418,24 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		maps.Copy(changed, tc.change)
 		pilotFailure(t, tc.message, withResults(first, changed)...)
 	}
+
+	recordedZIP := makeZIP("recorded", "51001")
+	recorded := maps.Clone(first)
+	recorded["bundle"] = recordedZIP
+	delete(recorded, "archive_expectation")
+	raw = pilotCommand(t, 0, withResults(recorded, second)...)
+	var recordedReport reviewbundle.ObservationReport
+	if err := json.Unmarshal(raw, &recordedReport); err != nil {
+		t.Fatal(err)
+	}
+	if recordedReport.Cases[0].CheckRunID != 51001 || recordedReport.Cases[1].CheckRunID != 51002 {
+		t.Fatalf("the bundle check ID and the legacy receipt check ID should both be used: %s", raw)
+	}
+	recorded["check_run_id"] = 51099
+	pilotFailure(t, "check_run_id differs from the recorded GitHub check run", withResults(recorded)...)
+	delete(recorded, "check_run_id")
+	recorded["archive_expectation"] = expect("wrong-recorded-check.json", recordedZIP, "v2", 51002)
+	pilotFailure(t, "ZIP check_run_id differs from the expected check run", withResults(recorded)...)
 
 	// A plan mismatch and a check that disagrees with the gate are independent.
 	planCases[0]["mode"] = "block"

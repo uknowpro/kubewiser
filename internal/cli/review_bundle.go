@@ -98,6 +98,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			flags.Uint64Var(&github.PullRequest, "github-pr", 0, "GitHub pull request number")
 			flags.Uint64Var(&github.RunID, "github-run-id", 0, "GitHub Actions run ID")
 			flags.Uint64Var(&github.RunAttempt, "github-run-attempt", 0, "GitHub Actions run attempt")
+			flags.Uint64Var(&github.CheckRunID, "github-check-run-id", 0, "GitHub Actions check run ID")
 			required = append(required, output, beforeRef, afterRef)
 		}
 		if subcommand == "preview-gate" {

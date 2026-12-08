@@ -26,6 +26,7 @@ type GitHubRun struct {
 	PullRequest uint64 `json:"pull_request"`
 	RunID       uint64 `json:"run_id"`
 	RunAttempt  uint64 `json:"run_attempt"`
+	CheckRunID  uint64 `json:"check_run_id,omitempty"`
 }
 
 func (g GitHubRun) valid() bool {
@@ -43,6 +44,9 @@ func (r Result) writeProvenanceSummary(out io.Writer) {
 		fmt.Fprint(out, "Checkout refs: provided by the local caller.\n\n")
 	} else {
 		fmt.Fprint(out, "Checkout refs: recorded for the linked GitHub Actions attempt. Compare them with the checkout log for that attempt.\n\n")
+		if r.GitHub.CheckRunID != 0 {
+			fmt.Fprintf(out, "GitHub check run ID: `%d`\n\n", r.GitHub.CheckRunID)
+		}
 	}
 	fmt.Fprintf(out, "Kubewiser version: `%s` · Build commit: `%s`\n\n", r.ToolVersion, r.ToolCommit)
 	fmt.Fprintf(out, "Network review ruleset: `%s`\n\n", network.ReviewRuleset)

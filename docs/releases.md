@@ -30,7 +30,7 @@ Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-ope
 
 ### PR review pilot compatibility
 
-Build from the checkout that contains the PR review pilot to use `review run` and ZIP sharing. The published `v0.3.0-alpha.3` supports offline network comparison with `plan upgrade --network-review` and does not include the PR bundle commands. Keep the original binary version and bundle when transferring team evidence. The current verifier reads both pilot bundle versions. When returning to the original pilot build, unpack a v1 ZIP with the current CLI and pass the resulting directory to the earlier CLI with `review verify --bundle DIR`. Use the current verifier for stored v2 bundles. [PR review and bundle formats](platform-pilot.md#번들-및-이력)
+Build from the checkout that contains the PR review pilot to use `review run` and ZIP sharing. The published `v0.3.0-alpha.3` supports offline network comparison with `plan upgrade --network-review` and does not include the PR bundle commands. Keep the original binary version and bundle when transferring team evidence. The current verifier reads both pilot bundle versions. When returning to the original pilot build, unpack a v1 ZIP with the current CLI and pass the resulting directory to the earlier CLI with `review verify --bundle DIR`. Use the current verifier for stored v2 bundles, including those that record the GitHub check ID. The current verifier also accepts earlier v2 bundles that lack the check ID. [PR review and bundle formats](platform-pilot.md#번들-및-이력)
 
 ## GitHub release
 

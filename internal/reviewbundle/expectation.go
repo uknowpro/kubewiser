@@ -91,6 +91,9 @@ func readArchiveExpectation(root *os.Root, name string) (archiveExpectation, err
 	if err := strictJSON(raw, &expected); err != nil {
 		return expected, fmt.Errorf("invalid review expectation JSON: %w", err)
 	}
+	if expected.GitHub.CheckRunID != 0 {
+		return expected, fmt.Errorf("review expectation check_run_id belongs at the top level")
+	}
 	switch expected.SchemaVersion {
 	case SchemaVersion:
 		if expected.CheckRunID != 0 {
@@ -126,6 +129,8 @@ func (a archiveExpectation) match(review Metadata) error {
 		return fmt.Errorf("review ZIP pull request differs from the expected pull request")
 	case a.GitHub.RunID != review.GitHub.RunID || a.GitHub.RunAttempt != review.GitHub.RunAttempt:
 		return fmt.Errorf("review ZIP run or attempt differs from the expected run or attempt")
+	case a.CheckRunID != 0 && review.GitHub.CheckRunID != 0 && a.CheckRunID != review.GitHub.CheckRunID:
+		return fmt.Errorf("review ZIP check_run_id differs from the expected check run")
 	case a.BeforeRef != review.BeforeRef:
 		return fmt.Errorf("review ZIP before_ref differs from the expected base commit")
 	case a.AfterRef != review.AfterRef:

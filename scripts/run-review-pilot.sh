@@ -155,6 +155,9 @@ evaluate() {
         -n "${KW_GITHUB_RUN_ID:-}" || -n "${KW_GITHUB_RUN_ATTEMPT:-}" ]]; then
     provenance=(--github-repository "${KW_GITHUB_REPOSITORY:-}" --github-pr "${KW_GITHUB_PR:-}"
       --github-run-id "${KW_GITHUB_RUN_ID:-}" --github-run-attempt "${KW_GITHUB_RUN_ATTEMPT:-}")
+    if [[ -v KW_CHECK_RUN_ID ]]; then
+      provenance+=(--github-check-run-id "$KW_CHECK_RUN_ID")
+    fi
   fi
   result=0
   "$KW_BINARY" review run --ci-exit-codes --profile "$profile" --before-root "$base" --after-root "$head" \

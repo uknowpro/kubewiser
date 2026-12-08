@@ -311,6 +311,12 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 		}
 		run, at = review.GitHub, review.EvaluatedAt
 	}
+	if run != nil && run.CheckRunID != 0 {
+		if item.CheckRunID != 0 && item.CheckRunID != run.CheckRunID {
+			return nil, fmt.Errorf("check_run_id differs from the recorded GitHub check run")
+		}
+		item.CheckRunID = run.CheckRunID
+	}
 	if item.CheckRunID != 0 && run == nil {
 		return nil, fmt.Errorf("check_run_id requires a GitHub run and attempt")
 	}

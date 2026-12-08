@@ -120,6 +120,8 @@ grep -qx 'review_code=1' "$GITHUB_OUTPUT"
 grep -qx 'artifact_name=kubewiser-network-review-attempt-1-check-51001' "$GITHUB_OUTPUT"
 expected_outputs="$(cat -- "$GITHUB_OUTPUT")"
 grep -Fxq 'Artifact name: `kubewiser-network-review-attempt-1-check-51001`' "$GITHUB_STEP_SUMMARY"
+grep -Fxq 'GitHub check run ID: `51001`' "$GITHUB_STEP_SUMMARY"
+grep -Fq '"check_run_id": 51001' "$KW_OUTPUT/review.json"
 grep -Fq 'Candidate | failed | 1 | 1' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'https://github.com/example/kubewiser-fixture/actions/runs/442/attempts/1' "$GITHUB_STEP_SUMMARY"
 grep -Fq '"schema_version": "v2"' "$KW_OUTPUT/review.json"
@@ -235,6 +237,13 @@ for pair in first second; do
   test ! -s "$scratch/wrong-check-output"
   grep -Fq 'ZIP SHA-256 differs' "$scratch/wrong-check-error"
 done
+
+# Keep the ZIP and its digest intact while copying the other check ID.
+sed 's/"check_run_id": 51001/"check_run_id": 51002/' "$scratch/expected-review.json" >"$scratch/misidentified-check.json"
+expect_exit 2 "$KW_BINARY" review verify --archive "$archive" --expect "$scratch/misidentified-check.json" \
+  >"$scratch/misidentified-check-output" 2>"$scratch/misidentified-check-error"
+test ! -s "$scratch/misidentified-check-output"
+grep -Fq 'ZIP check_run_id differs from the expected check run' "$scratch/misidentified-check-error"
 
 # A missing runner identity cannot lead to an upload with an empty name.
 for bad_check in "" 0 bad-check; do
