@@ -64,6 +64,8 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 
 `88d3142`에서 내부 업무용 PolyForm 원문과 기존 MIT 고지를 함께 패키지에 넣었다. 검증용 버전 `v0.0.0-license.88d3142`의 플랫폼별 아카이브 6개와 차트·데모 아카이브에서 두 파일의 원문과 체크섬을 대조했다. [라이선스 적용 범위](../README.ko.md#라이선스)
 
+`uknowpro/xdocs`의 원격 `LICENSE`와 Kubewiser의 현행 `LICENSE`가 동일한 Git 블롭 `2cbd67a66dff2d0037e00787e5856c64dc1675a1`임을 확인했다. `LICENSE-MIT`의 블롭 `c035a96931d80a22fc20a24799cd1aff8440b486`은 공개 `v0.3.0-alpha.3`의 `LICENSE`와 일치한다. [xdocs 라이선스](https://github.com/uknowpro/xdocs/blob/main/LICENSE)
+
 다음 인수에서 실제 GitHub PR의 Actions 실행, 리뷰어의 ZIP 다운로드, 팀의 관찰 결과를 먼저 확인한다. macOS 실행과 승인된 태그로 게시한 파일의 다운로드는 출시 인수에서 확인한다. 여러 팀의 보관·권한·공유 서비스 범위는 첫 팀의 검토 결과와 다음 팀의 실제 수요를 기준으로 정한다. [파일럿 인수 절차](platform-pilot-acceptance.md)
 
 ### Operator 이미지 재현

@@ -34,9 +34,12 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 **워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
-**공개 `v0.3.0-alpha.3`.** `plan upgrade --network-review`로 두 환경의 네트워크를 비교합니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
+| 시작 방법 | 사용할 수 있는 기능 |
+| --- | --- |
+| 공개 `v0.3.0-alpha.3` | 오프라인 검사, 업그레이드 계획, `plan upgrade --network-review`를 이용한 독립 네트워크 비교. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility) |
+| 현재 `main` 소스 빌드 | [단일 저장소 PR 검토 파일럿](#pr-review-pilot), 국문·영문 HTML, 검증 가능한 ZIP, 로컬 검토 이력, 재사용 GitHub Actions 검사. |
 
-**현재 소스 빌드.** [PR 검토 파일럿](#pr-review-pilot)은 기준 커밋과 PR 후보를 비교하고 국문·영문 HTML 보고서, 검증 가능한 ZIP과 로컬 검토 이력을 제공합니다. 파일럿 범위는 저장소 한 곳입니다. 실제 GitHub PR에서 팀 리뷰어의 인수가 남아 있습니다. 공유 저장소, 팀별 권한, 서버형 대시보드는 후속 단계입니다. [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
+다음 목표는 실제 GitHub PR에서 팀 리뷰어와 인수 검증을 마치는 것입니다. 공유 저장소, 팀별 권한, 서버형 대시보드는 후속 단계입니다. [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
@@ -732,6 +735,13 @@ go vet ./...
 
 검사 보고서 형식은 v2입니다. 별도의 PR 검토 번들 형식은 v1과 v2를 지원합니다. [번들 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
 
+### 저장소 구조
+
+- [`cmd/`](cmd/)에는 CLI, 별칭 `kubewise`, 선택 설치형 Kubernetes Operator의 진입점이 있습니다. [Operator 설치](docs/operator.md)
+- [`internal/`](internal/)에는 CLI와 분석 코드가 있습니다. [`internal/workloadreview/`](internal/workloadreview/)에 네트워크 비교, [`internal/reviewbundle/`](internal/reviewbundle/)에 PR 검토 번들과 무결성 검증이 있습니다.
+- [`charts/kubewiser/`](charts/kubewiser/)는 Operator를 패키징합니다. [`.github/workflows/`](.github/workflows/)에는 CI, 재사용 PR 검사, 릴리스 초안 생성 워크플로가 있습니다.
+- [`docs/examples/network-migration/`](docs/examples/network-migration/)에는 로컬 데모의 합성 매니페스트, 저장된 흐름, 검토 프로필과 게이트 정책이 있습니다.
+
 <a id="검증-범위와-근거"></a>
 
 ## 🔎 검증 범위와 근거
@@ -750,6 +760,6 @@ go vet ./...
 
 ## 라이선스
 
-현재 소스에는 PolyForm Internal Use License 1.0.0이 적용됩니다. 내부 업무용으로 사용하고 수정할 수 있으며, 외부 배포에는 권리자의 별도 허락이 필요합니다. [현행 라이선스](LICENSE)
+현재 소스에는 PolyForm Internal Use License 1.0.0이 적용됩니다. 내부 업무 목적으로 사용·수정하거나 파생물을 만들 수 있습니다. 외부 배포에는 권리자의 별도 허락이 필요합니다. [라이선스 원문](LICENSE)
 
 이미 공개된 `v0.3.0-alpha.3` 등 이전에 부여된 MIT 라이선스와 제3자 라이선스는 각 적용 대상에 계속 유효합니다. [이전 MIT 고지](LICENSE-MIT) · [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)

@@ -34,9 +34,12 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 **Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
 
-**Available in `v0.3.0-alpha.3`.** The published CLI runs standalone network comparisons with `plan upgrade --network-review`. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility)
+| Where to start | What you can run |
+| --- | --- |
+| Published `v0.3.0-alpha.3` | Offline inspection, upgrade planning and standalone network comparison with `plan upgrade --network-review`. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility) |
+| Build the current `main` | The [single-repository PR review pilot](#pr-review-pilot), with bilingual HTML, verifiable ZIP bundles, local review history and reusable GitHub Actions checks. |
 
-**Available from the current source.** The [PR review pilot](#pr-review-pilot) compares a PR with its base, produces bilingual HTML reports and verifiable ZIP archives, and summarizes local review history. The pilot is scoped to one repository. Acceptance on a live GitHub PR with team reviewers is pending. Shared storage, team access controls and a hosted dashboard are later roadmap stages. [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
+The next milestone is acceptance on a live GitHub PR with team reviewers. Shared storage, team access controls and a hosted dashboard are later roadmap stages. [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
 
 | Feature | What you can do |
 | --- | --- |
@@ -686,7 +689,14 @@ go test -race ./...
 go vet ./...
 ```
 
-Inspection reports use format v2. The separate PR review bundle format supports v1 and v2. [Bundle compatibility](docs/releases.md#pr-review-pilot-compatibility)
+### Repository layout
+
+- [`cmd/`](cmd/) contains the CLI, its `kubewise` alias and the optional Kubernetes Operator. [Operator setup](docs/operator.md)
+- [`internal/`](internal/) contains the CLI implementation and analysis. Network comparison lives in [`internal/workloadreview/`](internal/workloadreview/), while [`internal/reviewbundle/`](internal/reviewbundle/) handles PR review bundles and their integrity checks.
+- [`charts/kubewiser/`](charts/kubewiser/) packages the Operator. [`.github/workflows/`](.github/workflows/) contains CI, the reusable PR check and the draft release workflow.
+- [`docs/examples/network-migration/`](docs/examples/network-migration/) has the synthetic manifests, saved flows, review profile and gate policy used by the local demo.
+
+Inspection reports use format v2. The PR review bundle supports v1 and v2. [Bundle compatibility](docs/releases.md#pr-review-pilot-compatibility)
 
 <a id="scope-and-evidence"></a>
 
@@ -706,6 +716,6 @@ Report reproducible problems through [GitHub Issues](https://github.com/uknowpro
 
 ## License
 
-Current source is licensed under the PolyForm Internal Use License 1.0.0. It permits use and modification for internal business operations. External distribution requires separate permission from the licensor. [Current license](LICENSE)
+The current source uses the PolyForm Internal Use License 1.0.0. You may use the software, modify it and create derived works for internal business operations. External distribution requires separate permission from the licensor. [License text](LICENSE)
 
 Earlier MIT grants, including those for the published `v0.3.0-alpha.3`, and third-party licenses continue to apply to the materials they cover. [Previous MIT notice](LICENSE-MIT) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
