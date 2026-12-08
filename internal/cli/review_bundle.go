@@ -28,7 +28,7 @@ const reviewHelp = `Offline PR review
   review unpack --archive ZIP --output NEW_DIR
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
   review observe --plan FILE [--results FILE]
-  review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
+  review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--current-head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
   review operator --input SAVED_NETWORKREVIEW_JSON
 Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.
 With --ci-exit-codes, review run also returns 3 for invalid or unreadable inputs, 4 for bundle creation failure, 124 for a deadline and 130 for cancellation.`
@@ -246,6 +246,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		flags.Uint64Var(&filter.PullRequest, "pr", 0, "GitHub pull request number filter")
 		flags.StringVar(&filter.Commit, "commit", "", "full base or head commit ID filter")
 		flags.StringVar(&filter.Head, "head", "", "full candidate commit ID filter")
+		flags.StringVar(&filter.CurrentHead, "current-head", "", "mark rows against this PR head (requires --repository and --pr)")
 		flags.IntVar(&filter.Limit, "limit", 20, "maximum rows (1–100)")
 		flags.IntVar(&filter.Offset, "offset", 0, "skip this many matched reviews in newest-first order")
 		since := flags.String("since", "", "oldest evaluation time as RFC 3339")

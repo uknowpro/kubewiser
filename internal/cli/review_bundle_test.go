@@ -465,6 +465,108 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 	pilotCommand(t, 2, "verify", "--bundle", bundle)
 }
 
+func TestReviewPilotCurrentHeadHistory(t *testing.T) {
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	base, current, earlier := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	const repo = "example/kubewiser-fixture"
+	var ids []string
+	for i, tc := range []struct {
+		dir, head, repo  string
+		pr, run, attempt uint64
+	}{
+		{"current", current, repo, 17, 442, 1},
+		{"current-rerun", current, repo, 17, 442, 2},
+		{"earlier-head-rerun", earlier, repo, 17, 441, 3},
+		{"other-pr", current, repo, 18, 443, 1},
+		{"other-repo", current, "example/another", 17, 444, 1},
+		{"local", current, "", 0, 0, 0},
+	} {
+		github := reviewbundle.GitHubRun{Repository: tc.repo, PullRequest: tc.pr, RunID: tc.run, RunAttempt: tc.attempt}
+		result, err := prepared.Compare(base, tc.head, github, time.Date(2026, 12, 8, 0, i, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, err := result.Save(filepath.Join(root, tc.dir), []byte("<p>demo</p>"), []byte("<p>demo</p>"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, meta.ID)
+	}
+
+	query := []string{"list", "--root", root, "--repository", "Example/Kubewiser-Fixture", "--pr", "17"}
+	annotated := append(slices.Clone(query), "--current-head", current)
+	raw := pilotCommand(t, 0, annotated...)
+	var history reviewbundle.History
+	if err := json.Unmarshal(raw, &history); err != nil || history.CurrentHead != current || len(history.Entries) != 3 {
+		t.Fatalf("unexpected scoped PR history: %s (%v)", raw, err)
+	}
+	want := []struct {
+		id, revision string
+		run, attempt uint64
+	}{
+		{ids[2], "other", 441, 3},
+		{ids[1], "current", 442, 2},
+		{ids[0], "current", 442, 1},
+	}
+	for i, entry := range history.Entries {
+		w := want[i]
+		if entry.ID != w.id || entry.HeadStatus != w.revision || entry.GitHub == nil ||
+			entry.GitHub.RunID != w.run || entry.GitHub.RunAttempt != w.attempt {
+			t.Fatalf("incorrect history row %d: %+v", i, entry)
+		}
+	}
+
+	csvOutput := pilotCommand(t, 0, append(slices.Clone(annotated), "--format", "csv")...)
+	rows, err := csv.NewReader(bytes.NewReader(csvOutput)).ReadAll()
+	if err != nil || len(rows) != 4 || len(rows[0]) != 16 ||
+		!slices.Equal(rows[0][14:], []string{"current_head", "head_status"}) {
+		t.Fatalf("unexpected annotated CSV: %s (%v)", csvOutput, err)
+	}
+	for i, w := range want {
+		row := rows[i+1]
+		if row[0] != w.id || row[14] != current || row[15] != w.revision {
+			t.Fatalf("CSV differs from JSON: %s", csvOutput)
+		}
+	}
+	unannotated := pilotCommand(t, 0, query...)
+	if bytes.Contains(unannotated, []byte("current_head")) || bytes.Contains(unannotated, []byte("head_status")) {
+		t.Fatalf("default JSON gained PR head classification: %s", unannotated)
+	}
+	defaultCSV := pilotCommand(t, 0, append(slices.Clone(query), "--format", "csv")...)
+	rows, err = csv.NewReader(bytes.NewReader(defaultCSV)).ReadAll()
+	if err != nil || len(rows) != 4 || len(rows[0]) != 14 {
+		t.Fatalf("default CSV columns changed: %s (%v)", defaultCSV, err)
+	}
+	html := pilotCommand(t, 0, append(slices.Clone(annotated), "--format", "html")...)
+	if !bytes.Contains(html, []byte("<code>"+current+"</code>")) ||
+		bytes.Count(html, []byte("<br>현재 후보")) != 2 || bytes.Count(html, []byte("<br>다른 후보")) != 1 ||
+		!bytes.Contains(html, []byte("실행 442 · 시도 2")) {
+		t.Fatalf("HTML history omitted candidate status or attempt: %s", html)
+	}
+
+	filtered := pilotCommand(t, 0, append(slices.Clone(annotated), "--head", current, "--limit", "1", "--offset", "1")...)
+	if err := json.Unmarshal(filtered, &history); err != nil || len(history.Entries) != 1 ||
+		history.Entries[0].ID != ids[0] || history.Entries[0].HeadStatus != "current" {
+		t.Fatalf("candidate filtering and pagination changed: %s (%v)", filtered, err)
+	}
+	missing := strings.Repeat("d", 40)
+	raw = pilotCommand(t, 0, append(slices.Clone(query), "--current-head", missing, "--head", missing)...)
+	if err := json.Unmarshal(raw, &history); err != nil || history.CurrentHead != missing || len(history.Entries) != 0 {
+		t.Fatalf("missing candidate did not return an empty scoped history: %s (%v)", raw, err)
+	}
+	const validation = "requires --current-head as a full lower-case Git commit ID with --repository and --pr"
+	pilotFailure(t, validation, "list", "--root", root, "--current-head", current)
+	pilotFailure(t, validation, "list", "--root", root, "--pr", "17", "--current-head", current)
+	pilotFailure(t, validation, "list", "--root", root, "--repository", repo, "--current-head", current)
+	pilotFailure(t, validation, append(slices.Clone(query), "--current-head", "HEAD")...)
+}
+
 func TestReviewPilotRulesetProvenance(t *testing.T) {
 	_, _, inputs := pilotInputs(t)
 	root := t.TempDir()

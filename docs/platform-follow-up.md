@@ -152,7 +152,8 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 | 085·087 | ZIP의 추가 파일·중복 경로·크기 초과·손상 데이터를 거부하고 실패한 가져오기 폴더를 정리한다. 기존 v1 ZIP과 새 v2 번들을 검증한다. [ZIP 형식 회귀](../internal/cli/review_bundle_test.go) |
 | 086·098 | Windows amd64에서 만든 v2 번들을 격리 Linux amd64에서 풀고 다시 ZIP으로 만들었다. Windows에 되돌려 여섯 파일과 ZIP SHA-256이 일치함을 확인했다. 이력 폴더를 옮긴 뒤 상대 링크로 같은 HTML을 읽었다. [ZIP과 이동 회귀](../internal/cli/review_transfer_test.go) |
 | 004·008·088–090 | 별도로 확보한 SHA-256과 GitHub 저장소·PR·실행 시도·두 커밋을 `review verify --archive ZIP --expect FILE`로 대조한다. 로컬 회귀에서 동일 PR의 다른 실행 시도, 다른 커밋, 해시 불일치, 손상된 ZIP을 각각 확인했다. 실행 요약에는 ZIP 검증용 JSON이 표시된다. Windows Git Bash와 격리 Linux amd64·arm64에서 실제 CLI로 ZIP을 대조하고 같은 해시의 다른 시도를 거부했다. Linux VM은 BusyBox `realpath` 옵션만 보완했다. 호스팅 ZIP은 승인된 리뷰어가 실제 실행에서 받아 검증하며, 팀 보관 정책도 그 인수에서 확인한다. [다운로드 검증 절차](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) |
-| 092·093·099 | 같은 시각의 번들은 검토 ID 순서로 페이지가 나뉜다. JSON과 CSV에서 실행·시도 번호와 후보 SHA를 같은 순서로 읽는다. |
+| 092·099 | 같은 시각의 번들은 검토 ID 순서로 페이지가 나뉜다. JSON과 CSV에서 실행·시도 번호와 후보 SHA를 같은 순서로 읽는다. |
+| 093 | `review list --current-head`는 한 저장소·PR 안에서 확인한 후보 SHA를 기준으로 보관 번들을 표시한다. 이전 후보의 가장 최근 재실행, 현재 후보의 두 시도, 다른 저장소·PR과 로컬 번들을 함께 넣어 JSON·CSV·HTML의 판정을 대조했다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. 실제 팀 이력 대조는 PR 인수에서 확인한다. [이력 사용법](platform-pilot.md#번들-및-이력) · [CLI 회귀](../internal/cli/review_bundle_test.go) |
 | 094·095 | 동일 정책의 번들에서 신규·유지·해결 경로를 대조한다. 게이트가 다르거나 과거 번들에 인덱스가 없으면 집계와 제한 사유가 나온다. |
 | 096 | 후보의 첫 차단 행, 조건 ID, 다음 확인 항목을 JSON과 HTML 이력에 표시한다. 실제 행이 있는 보고서는 해당 행으로, 예전 보고서는 전체 HTML로, 기준안 차단은 기준 JSON으로 연결한다. ZIP을 풀고 이력 디렉터리를 옮긴 뒤에도 링크와 대상 행이 일치함을 확인했다. Windows amd64·386과 격리 Linux amd64·arm64에서 회귀를 통과했다. [이력·공유 회귀](../internal/cli/review_transfer_test.go) |
 | 097 | 오류가 있는 번들, 완성 표시가 빠진 번들, 미지원 버전 번들을 서로 구별한다. |

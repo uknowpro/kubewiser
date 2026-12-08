@@ -10,8 +10,13 @@ import (
 
 func (h History) WriteCSV(out io.Writer) error {
 	w := csv.NewWriter(out)
-	if err := w.Write([]string{"id", "project", "evaluated_at", "repository", "pull_request", "run_id", "run_attempt",
-		"before_ref", "after_ref", "baseline", "candidate", "status", "directory", "report"}); err != nil {
+	header := []string{"id", "project", "evaluated_at", "repository", "pull_request", "run_id", "run_attempt",
+		"before_ref", "after_ref", "baseline", "candidate", "status", "directory", "report"}
+	includeHeadStatus := h.CurrentHead != ""
+	if includeHeadStatus {
+		header = append(header, "current_head", "head_status")
+	}
+	if err := w.Write(header); err != nil {
 		return err
 	}
 	for _, entry := range h.Entries {
@@ -20,8 +25,12 @@ func (h History) WriteCSV(out io.Writer) error {
 			repo, pr = g.Repository, strconv.FormatUint(g.PullRequest, 10)
 			run, attempt = strconv.FormatUint(g.RunID, 10), strconv.FormatUint(g.RunAttempt, 10)
 		}
-		if err := w.Write([]string{entry.ID, entry.Project, entry.Time, repo, pr, run, attempt,
-			entry.BeforeRef, entry.AfterRef, entry.Baseline, entry.Candidate, entry.Status, csvCell(entry.Directory), entry.Report}); err != nil {
+		row := []string{entry.ID, entry.Project, entry.Time, repo, pr, run, attempt,
+			entry.BeforeRef, entry.AfterRef, entry.Baseline, entry.Candidate, entry.Status, csvCell(entry.Directory), entry.Report}
+		if includeHeadStatus {
+			row = append(row, h.CurrentHead, entry.HeadStatus)
+		}
+		if err := w.Write(row); err != nil {
 			return err
 		}
 	}
