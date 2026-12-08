@@ -27,6 +27,10 @@ Outputs are under `dist/<tag>/`. The platform archives include the executable, l
 
 Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. See [operator setup](operator.md) for building and supplying a controller image.
 
+### PR review pilot compatibility
+
+Build from the checkout that contains the PR review pilot to use `review run` and ZIP sharing. The published `v0.3.0-alpha.3` supports offline network comparison with `plan upgrade --network-review` and does not include the PR bundle commands. Keep the original binary version and bundle when transferring team evidence. The current verifier reads both pilot bundle versions. When returning to an earlier pilot build, check its supported bundle version and keep the newer verifier available for stored v2 bundles. [PR review and bundle formats](platform-pilot.md#번들-및-이력)
+
 ## GitHub release
 
 Commit and push the release preparation changes first. After reviewing CI:
