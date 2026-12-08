@@ -231,6 +231,16 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 
 실제 차단 지표가 1일 때 `KubewiserRequiredPathReviewBlocked` 발생 알림을 한 번 수신했다. 후보 ConfigMap을 통과하는 입력으로 바꾸자 같은 검토 세대에서 후보 리소스 버전이 `372`에서 `385`로 바뀌고 `ReviewComplete`와 차단 0건을 확인했다. Prometheus에서 차단 지표가 0으로 내려갔고 같은 경보의 해제 알림을 한 번 받았다. 팀 인수에서는 실제 수집 설정과 승인된 수신처를 대조한다. [다이제스트 차트 CI](https://github.com/uknowpro/kubewiser/actions/runs/48186722878)
 
+같은 이미지와 수집 경로에서 누락, 만료, 반복 실패를 검증했다. 시험에서는 1초마다 수집·평가하고 모든 규칙의 `for`를 2초로 설정했다. 반복 실패 집계는 15분에서 24초로 줄였고, Helm의 `monitoring.staleAfterSeconds`는 45초로 설정했다.
+
+| 조건 | Operator 지표와 웹훅 결과 |
+| --- | --- |
+| 대상 ConfigMap 누락 | `EvidenceMissing` 상태에서 입력 누락 1건, 가장 오래된 성공 시각 0, 실패 0건을 확인했다. `KubewiserReviewEvidenceStale`이 발생했다. ConfigMap을 등록하자 같은 검토 UID와 세대에서 `ReviewComplete`로 바뀌고 입력 누락이 0건이 됐으며 해제 알림이 도착했다. |
+| 검토 실행 반복 실패 | 잘못된 YAML로 검토 한 건이 `ReviewFailed`가 됐을 때 최소 6초 동안 경보가 없었다. 두 번째 검토가 같은 오류로 실패하자 `KubewiserReviewRepeatedFailures`가 발생했다. 두 검토를 정상 입력으로 복구하고 실패가 24초 집계 창에서 빠지자 해제 알림이 도착했다. 누적 실패 카운터는 2를 유지했다. |
+| 마지막 성공 시각 만료 | 정상 검토 하나의 실행 간격을 30초에서 300초로 늘렸다. 입력 누락은 0건이었고 가장 오래된 성공 결과의 경과 시간이 47초일 때 `KubewiserReviewEvidenceStale`이 발생했다. 간격을 30초로 되돌리자 성공 시각이 갱신되고 경과 시간 7초에 해제 알림을 확인했다. |
+
+루프백 수신 기록에서 차단·누락·반복 실패·만료의 발생과 해제가 각 한 건씩 순서대로 도착했다. 8건의 알림에서 `demo` 네임스페이스와 `kubewiser-metrics` Service 레이블을 대조했다. 팀의 수집 설정과 승인된 수신처 인수 기준은 단계 22에 기록했다. [Helm 경보 규칙](../charts/kubewiser/templates/monitoring.yaml)
+
 ## Operator 배포 복구 검증
 
 작업 221의 배포 방식은 팀이 실행하는 검토 흐름에 따라 정한다.
