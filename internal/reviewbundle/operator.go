@@ -17,6 +17,8 @@ type OperatorStatus struct {
 	Name               string `json:"name"`
 	Generation         int64  `json:"generation"`
 	ObservedGeneration int64  `json:"observed_generation"`
+	ToolVersion        string `json:"tool_version,omitempty"`
+	ToolCommit         string `json:"tool_commit,omitempty"`
 	State              string `json:"state"`
 	Reason             string `json:"reason,omitempty"`
 	GateBlocking       *int   `json:"gate_blocking,omitempty"`
@@ -43,6 +45,8 @@ func ReadOperatorStatus(filename string) (OperatorStatus, error) {
 		} `json:"metadata"`
 		Status struct {
 			ObservedGeneration  int64  `json:"observedGeneration"`
+			ToolVersion         string `json:"toolVersion"`
+			ToolCommit          string `json:"toolCommit"`
 			GateResourceVersion string `json:"gateResourceVersion"`
 			GateBlocking        int    `json:"gateBlocking"`
 			Conditions          []struct {
@@ -65,6 +69,7 @@ func ReadOperatorStatus(filename string) (OperatorStatus, error) {
 	if result.ObservedGeneration == 0 {
 		return result, nil
 	}
+	result.ToolVersion, result.ToolCommit = object.Status.ToolVersion, object.Status.ToolCommit
 	if result.ObservedGeneration != result.Generation {
 		result.State = "stale"
 		return result, nil

@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/buildinfo"
 	"github.com/uknowpro/kubewiser/internal/controller"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
@@ -21,7 +24,12 @@ func main() {
 	namespace := flag.String("namespace", os.Getenv("POD_NAMESPACE"), "namespace to reconcile")
 	poll := flag.Duration("poll-interval", 15*time.Second, "interval between namespaced API lists")
 	metricsAddress := flag.String("metrics-address", "", "optional address for aggregate Prometheus metrics")
+	version := flag.Bool("version", false, "print build version and commit")
 	flag.Parse()
+	if *version {
+		fmt.Printf("kubewiser-operator %s (commit %s; %s/%s)\n", buildinfo.Version, buildinfo.Commit, runtime.GOOS, runtime.GOARCH)
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg, err := rest.InClusterConfig()

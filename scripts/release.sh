@@ -20,7 +20,7 @@ stage="$(mktemp -d dist/.release.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 export CGO_ENABLED=0
 host_os="$(go env GOHOSTOS)"
-cli_ldflags="-s -w -X github.com/uknowpro/kubewiser/internal/buildinfo.Version=$version -X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$commit"
+release_ldflags="-s -w -X github.com/uknowpro/kubewiser/internal/buildinfo.Version=$version -X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$commit"
 release_docs=(LICENSE README.md README.ko.md THIRD_PARTY_NOTICES.txt)
 checksum=(sha256sum)
 if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
@@ -33,13 +33,13 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   if [[ "$os" == windows ]]; then binary=kubewiser.exe; alias=kubewise.exe; fi
   mkdir -p "$stage/$name"
   GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath \
-    -ldflags="$cli_ldflags" \
+    -ldflags="$release_ldflags" \
     -o "$stage/$name/$binary" ./cmd/kubewiser
   if [[ "$os" != windows ]]; then cp "$stage/$name/$binary" "$stage/$name/$alias"; fi
   extra=()
   if [[ "$os" == linux ]]; then
     GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath \
-      -ldflags="-s -w" -o "$stage/$name/kubewiser-operator" ./cmd/kubewiser-operator
+      -ldflags="$release_ldflags" -o "$stage/$name/kubewiser-operator" ./cmd/kubewiser-operator
     extra+=(kubewiser-operator)
   fi
   cp "${release_docs[@]}" "$stage/$name/"
@@ -67,7 +67,7 @@ host_arch="$(go env GOHOSTARCH)"
 host_exe="$(GOOS="$host_os" GOARCH="$host_arch" go env GOEXE)"
 demo_binary="$(cd "$stage" && pwd)/kubewiser-demo$host_exe"
 GOOS="$host_os" GOARCH="$host_arch" go build -mod=readonly -trimpath \
-  -ldflags="$cli_ldflags" -o "$demo_binary" ./cmd/kubewiser
+  -ldflags="$release_ldflags" -o "$demo_binary" ./cmd/kubewiser
 demo="docs/examples/network-migration"
 demo_stage="$stage/demo-app"
 mkdir -p "$demo_stage/$demo/runtime"

@@ -25,7 +25,7 @@ bash scripts/release.sh v0.2.0-alpha.1
 
 Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. The chart includes `kubewiser/LICENSE`, and the demo includes `LICENSE` at the ZIP root. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected.
 
-Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. See [operator setup](operator.md) for building and supplying a controller image.
+Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. Current release builds inject the same version and commit into the CLI and the Operator. See [operator setup](operator.md) for building and supplying a controller image.
 
 ### PR review pilot compatibility
 

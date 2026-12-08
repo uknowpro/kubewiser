@@ -11,6 +11,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/buildinfo"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/network"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -47,6 +48,8 @@ type ReviewRow struct {
 type Status struct {
 	ObservedGeneration     int64              `json:"observedGeneration"`
 	LastAttempt            metav1.Time        `json:"lastAttempt"`
+	ToolVersion            string             `json:"toolVersion,omitempty"`
+	ToolCommit             string             `json:"toolCommit,omitempty"`
 	LastSuccess            *metav1.Time       `json:"lastSuccess,omitempty"`
 	Conditions             []metav1.Condition `json:"conditions"`
 	CurrentResourceVersion string             `json:"currentResourceVersion,omitempty"`
@@ -135,6 +138,7 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	}
 	status.ObservedGeneration = request.GetGeneration()
 	status.LastAttempt = metav1.NewTime(now)
+	status.ToolVersion, status.ToolCommit = buildinfo.Version, buildinfo.Commit
 	status.Counts, status.Rows = nil, nil
 	status.CurrentResourceVersion, status.TargetResourceVersion, status.GateResourceVersion = "", "", ""
 	status.RemainingRows, status.GateBlocking = 0, 0

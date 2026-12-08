@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/buildinfo"
 	"github.com/uknowpro/kubewiser/internal/network"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -92,6 +93,11 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 			if next.GetResourceVersion() != request.GetResourceVersion() {
 				t.Fatalf("status update omitted the current resourceVersion: %v", next.Object)
 			}
+			version, _, _ := unstructured.NestedString(next.Object, "status", "toolVersion")
+			commit, _, _ := unstructured.NestedString(next.Object, "status", "toolCommit")
+			if version != buildinfo.Version || commit != buildinfo.Commit {
+				t.Fatalf("status update omitted the producing build: version=%q commit=%q", version, commit)
+			}
 			if conflict {
 				code = http.StatusConflict
 				body = apierrors.NewConflict(reviews.GroupResource(), request.GetName(), nil).ErrStatus
@@ -119,7 +125,8 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 		t.Helper()
 		s, err := c.reconcile(context.Background(), res, request.DeepCopy(), now.Add(offset))
 		ready := apimeta.FindStatusCondition(s.Conditions, "Ready")
-		if err != nil || ready == nil || ready.Reason != reason || ready.ObservedGeneration != request.GetGeneration() {
+		if err != nil || ready == nil || ready.Reason != reason || ready.ObservedGeneration != request.GetGeneration() ||
+			s.ToolVersion != buildinfo.Version || s.ToolCommit != buildinfo.Commit {
 			t.Fatalf("reconcile at %v: %+v (%v)", offset, s, err)
 		}
 		return s

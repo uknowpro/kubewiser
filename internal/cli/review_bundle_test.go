@@ -1407,6 +1407,16 @@ func TestReviewPilotHelmInput(t *testing.T) {
 func TestReviewPilotOperatorStatus(t *testing.T) {
 	input := filepath.Join(t.TempDir(), "status.json")
 	initial := string(pilotRead(t, filepath.Join(pilotExample, "operator-status.json")))
+	commit := strings.Repeat("a", 40)
+	withBuild := strings.Replace(initial, `"gateBlocking": 1,`,
+		`"toolVersion":"v0.0.0-pilot","toolCommit":"`+commit+`","gateBlocking": 1,`, 1)
+	pilotWrite(t, input, []byte(withBuild))
+	out := pilotCommand(t, 0, "operator", "--input", input)
+	var builtStatus reviewbundle.OperatorStatus
+	if err := json.Unmarshal(out, &builtStatus); err != nil || builtStatus.ToolVersion != "v0.0.0-pilot" ||
+		builtStatus.ToolCommit != commit || builtStatus.State != "ready" || builtStatus.GateBlocking == nil || *builtStatus.GateBlocking != 1 {
+		t.Fatalf("saved Operator status lost build provenance: %s (%v)", out, err)
+	}
 	for _, tc := range []struct {
 		name, body, state string
 		blocking          int
@@ -1428,7 +1438,7 @@ func TestReviewPilotOperatorStatus(t *testing.T) {
 			var status reviewbundle.OperatorStatus
 			out := pilotCommand(t, 0, "operator", "--input", input)
 			if err := json.Unmarshal(out, &status); err != nil || status.State != tc.state ||
-				status.Namespace != "demo" || status.Name != "demo-app" ||
+				status.Namespace != "demo" || status.Name != "demo-app" || status.ToolVersion != "" || status.ToolCommit != "" ||
 				(status.GateBlocking != nil) != (tc.blocking >= 0) ||
 				status.GateBlocking != nil && *status.GateBlocking != tc.blocking || bytes.Contains(out, []byte("Analysis completed")) {
 				t.Fatalf("unexpected Operator summary: %s", out)

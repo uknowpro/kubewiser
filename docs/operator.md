@@ -2,6 +2,19 @@
 
 The optional operator compares saved manifests and Hubble records from ConfigMaps in its own namespace. It uses the same analysis as the CLI and updates the status subresource of a `NetworkReview`. Deploy a controller image built from `Dockerfile.operator`, or build `./cmd/kubewiser-operator` for your platform.
 
+To build and identify a local image from a clean checkout, set the version and commit at build time. The image includes the project license and third-party notices. Inspect the OCI version and revision labels, then compare them with `kubewiser-operator --version`. [OCI image metadata](https://github.com/opencontainers/image-spec/blob/main/annotations.md#pre-defined-annotation-keys)
+
+```sh
+version=v0.0.0-local
+commit=$(git rev-parse HEAD)
+image="kubewiser-operator:$version"
+docker build -f Dockerfile.operator \
+  --build-arg KUBEWISER_VERSION="$version" --build-arg KUBEWISER_COMMIT="$commit" \
+  -t "$image" .
+docker image inspect "$image" --format '{{json .Config.Labels}}'
+docker run --rm "$image" --version
+```
+
 ```sh
 helm upgrade --install kubewiser ./charts/kubewiser -n demo --create-namespace \
   --set image.repository=REGISTRY/kubewiser-operator --set image.tag=VERSION
@@ -28,7 +41,7 @@ spec:
   intervalSeconds: 300
 ```
 
-Inspect the status with `kubectl -n demo get networkreview demo-app -o yaml`. Status reports the observed generation, resource versions of the inputs and optional gate, last attempt, last successful calculation, counts and up to 20 summary rows. A request without a Ready condition is awaiting its first run. The Ready reason identifies a completed review, missing ConfigMap, invalid spec or failed evaluation. Consult the findings for the actual policy results.
+Inspect the status with `kubectl -n demo get networkreview demo-app -o yaml`. Status reports the observed generation, resource versions of the inputs and optional gate, last attempt, last successful calculation, counts and up to 20 summary rows. `toolVersion` and `toolCommit` identify the Operator that performed the recorded attempt. Save the object as JSON and run `kubewiser review operator --input FILE` to read that provenance and the gate result offline. The Linux release archive’s `kubewiser-operator --version` reports the archive’s version and commit. A request without a Ready condition is awaiting its first run. The Ready reason identifies a completed review, missing ConfigMap, invalid spec or failed evaluation. Consult the findings for the actual policy results.
 
 The controller attempts a new generation on its next poll and rechecks an existing generation after `spec.intervalSeconds`. Helm's `pollInterval` controls how often the controller lists requests. The default is 15 seconds, and the supported range is 5 to 60 seconds. Evaluation has a 30-second deadline. A concurrent Kubernetes status update is retried against the next list result. Save the input and gate files with the exported report to retain a reproducible result across runs. The comparison guide shows how to write the HTML report to a local path of your choice. [Network comparison](network-review.md)
 
