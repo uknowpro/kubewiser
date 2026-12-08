@@ -217,6 +217,10 @@ func flowCaptureSummary(scope network.InputScope) string {
 	if records := scope.FlowRecords; records != nil {
 		details = append(details, fmt.Sprintf("%d records · %d flow records in %d groups · %d replies ignored · %d coverage events",
 			records.Records, records.FlowRecords, records.FlowGroups, records.ReplyRecordsIgnored, records.CoverageEvents))
+		if records.RecordsWithUUID > 0 {
+			details = append(details, fmt.Sprintf("%d flow records with a UUID · %d with a repeated UUID",
+				records.RecordsWithUUID, records.RepeatedUUIDRecords))
+		}
 		if records.MissingTimestamp > 0 {
 			details = append(details, fmt.Sprintf("%d retained flow records without timestamps", records.MissingTimestamp))
 		}

@@ -137,3 +137,21 @@ func TestSummarizeObservedVerdictsOrdersDifferentGroups(t *testing.T) {
 		t.Fatalf("untimed drop was not retained: %+v", got.Dropped)
 	}
 }
+
+func TestHubbleCountsOnlyValidUUIDsOnRetainedFlows(t *testing.T) {
+	const flow = `"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","l4":{"UDP":{"destination_port":53}}`
+	const id = "e1dca3ab-76d1-4c74-87c2-05502d3e64cc"
+	lines := []string{
+		`{"flow":{` + flow + `,"uuid":"` + id + `"}}`,
+		`{` + flow + `,"uuid":"` + strings.ToUpper(id) + `"}`,
+		`{` + flow + `,"uuid":"00000000-0000-0000-0000-000000000000"}`,
+		`{` + flow + `,"uuid":"unusable-id"}`,
+		`{` + flow + `}`,
+		`{` + flow + `,"uuid":"` + id + `","is_reply":true}`,
+	}
+	got, err := parseFlows(t.Context(), []byte(strings.Join(lines, "\n")), true)
+	if err != nil || got.counts.RecordsWithUUID != 2 || got.counts.RepeatedUUIDRecords != 1 ||
+		got.counts.FlowRecords != 5 || got.counts.FlowGroups != 1 || got.counts.ReplyRecordsIgnored != 1 || got.flows[0].Count != 5 {
+		t.Fatalf("UUID accounting changed retained capture data: %+v (%v)", got, err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
 
@@ -35,6 +36,8 @@ type FlowRecordCounts struct {
 	CoverageEvents      int `json:"coverage_events"`
 	MissingTransport    int `json:"missing_transport"`
 	MissingTimestamp    int `json:"missing_timestamp"`
+	RecordsWithUUID     int `json:"flow_records_with_uuid,omitempty"`
+	RepeatedUUIDRecords int `json:"repeated_flow_uuid_records,omitempty"`
 }
 
 // FlowInputError reports the location and accepted record counts without including input text.
@@ -82,6 +85,7 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 	scanner := bufio.NewScanner(bytes.NewReader(b))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	flows := map[string]*Flow{}
+	var flowUUIDs map[uuid.UUID]struct{}
 	line := 0
 	terminalLine := 0
 	if len(b) > 0 && b[len(b)-1] != '\n' {
@@ -187,6 +191,18 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 			result.counts.MissingTimestamp++
 		}
 		result.counts.FlowRecords++
+		if text := manifest.String(f, "uuid"); text != "" {
+			if id, err := uuid.Parse(text); err == nil && id != uuid.Nil {
+				if flowUUIDs == nil {
+					flowUUIDs = make(map[uuid.UUID]struct{})
+				}
+				result.counts.RecordsWithUUID++
+				if _, seen := flowUUIDs[id]; seen {
+					result.counts.RepeatedUUIDRecords++
+				}
+				flowUUIDs[id] = struct{}{}
+			}
+		}
 		if protocol == "" || port == 0 {
 			result.counts.MissingTransport++
 		}

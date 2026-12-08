@@ -171,6 +171,12 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 			"Hubble capture window overlap could not be determined from the declared time bounds.",
 			"기록된 수집 기간만으로는 Hubble 수집 범위가 겹치는지 판단할 수 없습니다."))
 	}
+	if (report.Before.FlowRecords != nil && report.Before.FlowRecords.RepeatedUUIDRecords > 0) ||
+		(report.After.FlowRecords != nil && report.After.FlowRecords.RepeatedUUIDRecords > 0) {
+		unchecked = append(unchecked, tr(lang,
+			"Repeated Hubble flow UUIDs are included in the supplied record counts. Check for overlapping captures.",
+			"UUID가 반복된 Hubble 흐름도 관측 레코드 수에 포함됩니다. 같은 범위를 재수집했는지 확인하세요."))
+	}
 	for _, side := range []struct {
 		name  string
 		items []string

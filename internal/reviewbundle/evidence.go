@@ -34,7 +34,11 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 		fmt.Fprintf(w, "| Flow records without a supported destination port | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.MissingTransport }),
 			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.MissingTransport }))
 	}
+	repeatedUUIDs := writeUUIDCounts(w, report.Before, report.After)
 	fmt.Fprintf(w, "| Unassigned groups | %d | %d |\n", report.BeforeUnassignedFlows, report.AfterUnassignedFlows)
+	if repeatedUUIDs {
+		fmt.Fprint(w, "\nRepeated Hubble flow UUIDs are included in the supplied record counts. Check for overlapping captures.\n")
+	}
 	switch report.CaptureWindows {
 	case network.CaptureWindowsDisjoint:
 		fmt.Fprint(w, "\nThe requested Hubble capture windows do not overlap. Review observation coverage for each side.\n")
@@ -42,6 +46,21 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 		fmt.Fprint(w, "\nHubble capture window overlap could not be determined from the declared time bounds.\n")
 	}
 	fmt.Fprint(w, "\nDNS, routing and end-to-end connectivity require target environment evidence.\n")
+}
+
+func writeUUIDCounts(w io.Writer, before, after network.InputScope) bool {
+	hasUUID := func(scope network.InputScope) bool {
+		return scope.FlowRecords != nil && scope.FlowRecords.RecordsWithUUID > 0
+	}
+	if !hasUUID(before) && !hasUUID(after) {
+		return false
+	}
+	withUUID := func(c network.FlowRecordCounts) int { return c.RecordsWithUUID }
+	repeated := func(c network.FlowRecordCounts) int { return c.RepeatedUUIDRecords }
+	fmt.Fprintf(w, "| Flow records with a UUID | %s | %s |\n", countEvidence(before, withUUID), countEvidence(after, withUUID))
+	fmt.Fprintf(w, "| Flow records with a repeated UUID | %s | %s |\n", countEvidence(before, repeated), countEvidence(after, repeated))
+	return (before.FlowRecords != nil && before.FlowRecords.RepeatedUUIDRecords > 0) ||
+		(after.FlowRecords != nil && after.FlowRecords.RepeatedUUIDRecords > 0)
 }
 
 func flowEvidenceState(scope network.InputScope, groups int) string {

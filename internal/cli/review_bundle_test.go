@@ -1130,6 +1130,115 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	}
 }
 
+func TestReviewPilotHubbleRepeatedUUIDs(t *testing.T) {
+	after, profile, args := pilotInputs(t)
+	const afterFields = `"after": {"flows": "events.jsonl",`
+	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte(`"after": {`), []byte(afterFields), 1))
+	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
+		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	var policy network.GatePolicy
+	if err := json.Unmarshal(pilotRead(t, gate), &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.FailOn = []string{"target_observed_drop"}
+	data, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, gate, data)
+
+	const forwardID = "e1dca3ab-76d1-4c74-87c2-05502d3e64cc"
+	const dropID = "be4d972e-6671-4ce1-a248-56d5b1e022ae"
+	const endpoints = `"source":{"namespace":"demo","pod_name":"demo-app"},"destination":{"namespace":"demo","pod_name":"api-0"},"l4":{"TCP":{"destination_port":8080}}`
+	makeFlow := func(id, stamp, verdict string, reply bool) string {
+		return fmt.Sprintf(`{"flow":{%s,"uuid":"%s","time":"%s","verdict":"%s","is_reply":%t}}`,
+			endpoints, id, stamp, verdict, reply)
+	}
+	forward := makeFlow(forwardID, "2026-11-25T00:00:00Z", "FORWARDED", false)
+	drop := makeFlow(dropID, "2026-11-25T00:00:05Z", "DROPPED", false)
+	reply := makeFlow(dropID, "2026-11-25T00:00:06Z", "DROPPED", true)
+	root := t.TempDir()
+	var originalGate *network.GateReport
+	var firstRecapture network.Comparison
+	var firstRecaptureHash string
+	for _, test := range []struct {
+		name            string
+		records         []string
+		retained, extra int
+	}{
+		{"initial", []string{forward, drop, reply}, 2, 0},
+		{"recaptured", []string{drop, forward, strings.ReplaceAll(forward, forwardID, strings.ToUpper(forwardID)), reply, drop}, 4, 2},
+		{"reordered", []string{strings.ReplaceAll(forward, forwardID, strings.ToUpper(forwardID)), drop, reply, forward, drop}, 4, 2},
+	} {
+		pilotWrite(t, filepath.Join(after, "events.jsonl"), []byte(strings.Join(test.records, "\n")))
+		output := filepath.Join(root, test.name)
+		command := append(append([]string{"run"}, args...), "--before-ref", strings.Repeat("a", 40),
+			"--after-ref", strings.Repeat("b", 40), "--output", output)
+		pilotCommand(t, 1, command...)
+		pilotCommand(t, 0, "verify", "--bundle", output)
+		raw := pilotRead(t, filepath.Join(output, "candidate.json"))
+		var report network.Comparison
+		if err := json.Unmarshal(raw, &report); err != nil || report.Gate == nil || len(report.Gate.Decisions) != 1 ||
+			report.Gate.Decisions[0].Condition != "target_observed_drop" {
+			t.Fatalf("incorrect %s gate: %+v (%v)", test.name, report.Gate, err)
+		}
+		counts := report.After.FlowRecords
+		if counts == nil || counts.RecordsWithUUID != test.retained || counts.RepeatedUUIDRecords != test.extra ||
+			counts.FlowRecords != test.retained || counts.FlowGroups != 2 || counts.ReplyRecordsIgnored != 1 {
+			t.Fatalf("incorrect %s capture counts: %+v", test.name, counts)
+		}
+		row := report.Rows[report.Gate.Decisions[0].Row-1]
+		if row.After == nil || row.After.Policy.Result != network.PolicyAllowed || row.AfterObservedVerdicts == nil ||
+			row.AfterObservedVerdicts.Forwarded == nil || row.AfterObservedVerdicts.Dropped == nil {
+			t.Fatalf("incorrect %s path state: %+v", test.name, row)
+		}
+		perVerdict := test.retained / 2
+		if row.AfterObservedVerdicts.Forwarded.Records != perVerdict || row.AfterObservedVerdicts.Dropped.Records != perVerdict ||
+			row.AfterObservedVerdicts.Dropped.LastObserved != "2026-11-25T00:00:05Z" {
+			t.Fatalf("incorrect %s per-path record counts: %+v", test.name, row.AfterObservedVerdicts)
+		}
+		summary := pilotRead(t, filepath.Join(output, "summary.md"))
+		if !bytes.Contains(summary, fmt.Appendf(nil, "| Flow records with a repeated UUID | 0 | %d |", test.extra)) {
+			t.Fatalf("summary did not distinguish repeated records: %s", summary)
+		}
+		for _, lang := range []string{"ko", "en"} {
+			html := pilotRead(t, filepath.Join(output, "review."+lang+".html"))
+			if !bytes.Contains(html, fmt.Appendf(nil, "%d flow records with a UUID · %d with a repeated UUID", test.retained, test.extra)) {
+				t.Fatalf("%s HTML omitted repeated UUID counts", lang)
+			}
+			for _, id := range []string{forwardID, dropID} {
+				if bytes.Contains(bytes.ToLower(raw), []byte(id)) || bytes.Contains(bytes.ToLower(html), []byte(id)) ||
+					bytes.Contains(bytes.ToLower(summary), []byte(id)) {
+					t.Fatalf("an event UUID appeared in a shared %s report", lang)
+				}
+			}
+		}
+
+		var metadata reviewbundle.Metadata
+		if err := json.Unmarshal(pilotRead(t, filepath.Join(output, "review.json")), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(metadata.Inputs, func(input reviewbundle.InputDigest) bool { return input.Role == "after.flows" })
+		if index < 0 {
+			t.Fatal("missing saved flow input digest")
+		}
+		switch test.name {
+		case "initial":
+			originalGate = report.Gate
+		case "recaptured":
+			if !reflect.DeepEqual(report.Gate, originalGate) {
+				t.Fatalf("repeated records changed the gate result: %+v", report.Gate)
+			}
+			firstRecapture, firstRecaptureHash = report, metadata.Inputs[index].SHA256
+		case "reordered":
+			if !reflect.DeepEqual(report, firstRecapture) || metadata.Inputs[index].SHA256 == firstRecaptureHash {
+				t.Fatal("reordering changed observation evidence or lost the distinction between input files")
+			}
+		}
+	}
+}
+
 func TestReviewPilotHubbleExampleMatchesDirectComparison(t *testing.T) {
 	fixture := pilotExample
 	root := filepath.Join("..", "..")
