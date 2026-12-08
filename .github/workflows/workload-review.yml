@@ -70,17 +70,30 @@ jobs:
             -ldflags "-X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$ENGINE_SHA" \
             -o "$RUNNER_TEMP/kubewiser-review" ./cmd/kubewiser
       - name: Check out the base commit
+        id: checkout-base
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: review-base
           persist-credentials: false
       - name: Check out the candidate commit
+        id: checkout-head
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: review-head
           persist-credentials: false
+      - name: Report an unavailable review checkout
+        if: ${{ failure() && (steps.checkout-base.outcome == 'failure' || steps.checkout-head.outcome == 'failure') }}
+        env:
+          KW_BASE_CHECKOUT_OUTCOME: ${{ steps.checkout-base.outcome }}
+          KW_HEAD_CHECKOUT_OUTCOME: ${{ steps.checkout-head.outcome }}
+        run: |
+          if [[ "$KW_BASE_CHECKOUT_OUTCOME" == failure ]]; then
+            bash kubewiser-engine/scripts/run-review-pilot.sh checkout-failure base "$KW_BASE_SHA"
+          else
+            bash kubewiser-engine/scripts/run-review-pilot.sh checkout-failure candidate "$KW_HEAD_SHA"
+          fi
       - name: Evaluate and verify the review
         id: review
         env:
@@ -93,12 +106,17 @@ jobs:
           KW_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
       - name: Upload the verified bundle
+        id: bundle
         uses: actions/upload-artifact@v7
         with:
           name: kubewiser-network-review
           path: ${{ runner.temp }}/kubewiser-review-bundle/
           if-no-files-found: error
           retention-days: 14
+      - name: Link the verified bundle from the summary
+        env:
+          KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-link
       - name: Recheck pull request revisions before concluding
         env:
           GH_TOKEN: ${{ github.token }}

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 01 실제 GitHub PR 인수 | [세 가지 인수 시나리오](platform-pilot-acceptance.md) | 사용할 저장소와 테스트 PR 범위 확정, 호스팅 실행과 리뷰어 접근 검증 |
 | 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) | 새 커밋 및 fork PR의 실제 체크, 팀이 사용하는 보호 규칙 |
-| 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
+| 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [팀 인수와 운용 절차](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) | 실제 Actions 실행 정보와 산출물 대조 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
@@ -29,8 +29,13 @@
 | 작업 | 회귀에서 확인한 증거 |
 | --- | --- |
 | 011–013·018 | 합성 PR 조회로 기준 브랜치·기준 SHA·후보 SHA 변경, 닫힌 PR, 조회 오류를 구분한다. 실제 임시 Git 체크아웃에서 기준 정책 변경 후 후보안을 다시 평가했다. GitHub의 실행 순서와 실제 PR 체크는 인수 대상에 남아 있다. |
+| 015 | 기준과 후보 체크아웃의 실패 요약을 각각 실행해 체크아웃 SHA와 재실행 안내를 대조했다. 실제 runner에서의 실패 단계 연결은 PR 인수에서 확인한다. |
 | 017 | 프로필, 게이트, 호출 워크플로를 보호하는 CODEOWNERS 예제를 추가했다. |
+| 023 | 근거 부족과 대상 정책 차단이 국문·영문 HTML에서 각각 다른 판정 문구로 표시되는지 확인했다. |
 | 025·028 | 차단 번들의 Summary와 국문·영문 HTML이 같은 후보 2번 행을 가리킨다. |
+| 026 | 같은 후보 비교의 양쪽에서 서비스·백엔드·관측 별칭을 대조하는 방법을 문서화했다. [주소 가림 회귀](../internal/network/gate_test.go) |
+| 027 | 합성 아티팩트 URL로 Summary의 다운로드 링크를 대조했다. 실제 GitHub 다운로드, 취소 시 업로드 상태, 팀 보관 사본 복구는 호스팅 인수에서 확인한다. |
+| 029 | Edge 158에서 빈 비교, 근거 부족 1건, 정책 차단 3건의 국문·영문 HTML을 각각 열었다. Tab과 Enter로 링크에서 해당 행으로 이동하고 근거를 펼쳤다. 빈 보고서는 원본 근거를 열었다. |
 | 048 | 기존 로컬 검증기가 새 v1 번들을 검증했다. 현재 검증기는 경로 인덱스가 없는 기존 번들과 새 번들을 모두 읽는다. |
 | 059 | 외부 렌더러와 버전, 인자·출력 해시가 번들에 남고 인자 원문은 번들 파일에 포함되지 않는다. |
 | 061–066·068·069 | 저장 샘플의 출발 네임스페이스·시간·필터를 기록한다. 빈 캡처·누락·손실·잘린 레코드를 구분하고, 레코드 순서와 주소 가림이 관측 그룹·게이트 판정을 바꾸지 않는지 확인했다. |

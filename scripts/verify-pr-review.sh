@@ -81,6 +81,21 @@ for lang in en ko; do
   grep -Fq 'href="#review-row-2"' "$KW_OUTPUT/review.$lang.html"
   grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
 done
+grep -Fq 'The workflow requests 14 days of artifact retention' "$GITHUB_STEP_SUMMARY"
+KW_ARTIFACT_URL=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22 bash "$runner" artifact-link
+grep -Fq '[kubewiser-network-review](https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22)' "$GITHUB_STEP_SUMMARY"
+GITHUB_STEP_SUMMARY="$scratch/no-link.md" KW_ARTIFACT_URL=invalid bash "$runner" artifact-link
+test ! -e "$scratch/no-link.md"
+for side in base candidate; do
+  sha="$KW_HEAD_SHA"
+  if [[ "$side" == base ]]; then
+    sha="$KW_BASE_SHA"
+  fi
+  GITHUB_STEP_SUMMARY="$scratch/$side-checkout.md" bash "$runner" checkout-failure "$side" "$sha" >/dev/null
+  grep -Fq "Could not check out the $side commit \`$sha\`." "$scratch/$side-checkout.md"
+  grep -Fq 'Rerun the workflow if the PR still has the same base and candidate revisions' "$scratch/$side-checkout.md"
+done
+expect_exit 2 bash "$runner" checkout-failure base invalid
 KW_MODE=observe KW_REVIEW_CODE=1 expect_exit 0 bash "$runner" conclude
 KW_MODE=block KW_REVIEW_CODE=1 expect_exit 1 bash "$runner" conclude
 KW_MODE=unknown KW_REVIEW_CODE=1 expect_exit 2 bash "$runner" conclude
@@ -134,4 +149,4 @@ KW_OUTPUT="$scratch/updated-base"
 bash "$runner" evaluate >/dev/null
 tail -n 1 "$GITHUB_OUTPUT" | grep -qx 'review_code=0'
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
-printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, trusted policy, and execution errors.\n'
+printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, artifact recovery, trusted policy, and execution errors.\n'

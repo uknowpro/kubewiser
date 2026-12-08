@@ -106,9 +106,22 @@ jobs:
 
 워크플로는 기존 `contents: read` 권한으로 PR 상태와 기준 브랜치, 두 커밋을 분석 전과 검사 결론 직전에 확인한다. 조회에서 PR이 닫혔거나 기준·후보가 바뀐 경우 실행은 성공 처리되지 않는다. 후보가 바뀐 경우 최신 PR 실행을 확인하고, 기준 브랜치만 전진한 경우 PR 브랜치를 갱신해 새 실행을 만든다. 같은 PR에서 기준 브랜치·두 SHA·프로필·모드가 같은 실행끼리만 중복 실행을 취소한다. GH API 상태를 확인할 수 없는 경우 워크플로는 실행 오류로 처리한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
-검토가 끝나면 실행의 Summary에서 두 게이트를, Artifacts에서 `kubewiser-network-review`를 확인한다. 관찰·차단 모드 모두 완성된 번들을 업로드하고 보존일은 14일이다. 팀의 장기 보관이 필요하면 접근 권한을 설정한 저장소에 ZIP을 내려받아 보관한다.
+기준 또는 후보 체크아웃이 실패하면 Summary에 실패한 쪽과 SHA를 표시한다. 해당 체크아웃 로그에서 저장소 접근 권한과 가져오기 오류를 확인한다. 체크아웃 가능한 상태로 복구했고 PR의 두 SHA가 같으면 재실행한다. SHA가 바뀌었으면 현재 PR의 새 검토를 확인한다.
 
-Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. 다운로드한 국문·영문 HTML의 **차단 판정**에서 해당 후보 행으로 이동하고 **근거**를 펼쳐 다음 조치를 확인한다. 행 번호는 `candidate.json`의 1부터 시작하는 행 번호와 같다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md)
+검토가 끝나면 실행의 Summary에서 두 게이트와 다운로드 링크를 확인한다. Artifacts의 항목 이름은 `kubewiser-network-review`다. 관찰·차단 모드 모두 완성된 번들을 업로드하며 요청하는 보존 기간은 14일이다.
+
+Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. 다운로드한 국문·영문 HTML의 **차단 판정**에서 해당 후보 행으로 이동하고 **근거**를 펼쳐 다음 조치를 확인한다. 행 번호는 `candidate.json`의 1부터 시작하는 행 번호와 같다. 같은 후보 비교의 As-Is와 To-Be에서 `[address 2]`처럼 같은 별칭을 따라가면 같은 종류의 주소를 대조할 수 있다. 별칭은 비교마다 다시 매겨진다. 서로 다른 번들의 경로는 별칭 대신 게이트 경로와 근거 위치로 대조한다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md)
+
+## 번들 복구
+
+| 상황 | 확인과 복구 |
+| --- | --- |
+| 업로드가 완료됨 | 실행의 Summary 또는 Artifacts에서 ZIP을 받는다. 장기 보관이 필요한 팀은 `kubewiser review verify --archive FILE`이 통과한 ZIP을 승인된 보관 위치에 저장한다. |
+| 아티팩트가 만료되거나 삭제됨 | 팀 보관 위치에서 실행 번호·시도 번호·두 Git SHA가 일치하는 ZIP을 찾는다. 파일을 받은 뒤 같은 검증 명령으로 무결성을 확인한다. |
+| 작업이 취소됨 | 해당 실행의 Artifacts에서 업로드 완료 여부를 확인한다. 완료된 번들이 있으면 검증하고, 없으면 팀 보관 위치와 현재 PR의 실행을 확인한다. |
+| 검증할 사본이 없음 | PR의 두 SHA가 같고 GitHub에서 원래 실행을 다시 돌릴 수 있으면 재실행한다. 이미 SHA가 바뀌었거나 재실행 기간이 끝났으면 현재 PR에서 새 검토를 시작한다. 새 번들의 실행·시도 번호를 기록한다. |
+
+팀이 쉘에서 보관 이력을 찾을 때는 각 번들을 검토 ID별 폴더에 풀고 `kubewiser review list --root reports --repository owner/repository --pr 17`을 사용한다. 결과의 실행·시도 번호를 원래 실행과 대조한다. GitHub의 아티팩트 다운로드에는 저장소 읽기 권한이, 재실행에는 쓰기 권한이 필요하다. [아티팩트 다운로드](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [워크플로 재실행](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 ## 번들 및 이력
 

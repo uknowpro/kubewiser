@@ -35,6 +35,28 @@ freshness() {
   fi
 }
 
+checkout_failure() {
+  local side="$1" sha="$2"
+  if [[ "$side" != base && "$side" != candidate || ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Invalid checkout failure details.' >&2
+    return 2
+  fi
+  printf '::error::Could not check out the %s commit %s. See the checkout log and recovery steps in the run summary.\n' "$side" "$sha"
+  {
+    printf '## Kubewiser checkout failed\n\nCould not check out the %s commit `%s`. This attempt produced no bundle.\n\n' "$side" "$sha"
+    printf '%s\n' 'Check the failed checkout log for repository access or fetch errors. Rerun the workflow if the PR still has the same base and candidate revisions and the commit is reachable. If the revisions changed, use a new review for the current PR.'
+  } >> "$GITHUB_STEP_SUMMARY"
+}
+
+artifact_link() {
+  local url="${KW_ARTIFACT_URL:-}"
+  if [[ ! "$url" =~ ^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/actions/runs/[1-9][0-9]*/artifacts/[1-9][0-9]*$ ]]; then
+    echo '::warning::Could not add the download link. Open the Artifacts section of this run.'
+    return
+  fi
+  printf '### Download the verified bundle\n\n[kubewiser-network-review](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+}
+
 evaluate() {
   local base head profile result
   local -a provenance=()
@@ -70,7 +92,10 @@ evaluate() {
     return 2
   fi
   "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
-  cat -- "$KW_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+  {
+    cat -- "$KW_OUTPUT/summary.md"
+    printf '\n%s\n' 'The workflow requests 14 days of artifact retention. If the upload was interrupted or the bundle expired, look for a verified team archive for the recorded run and attempt. Rerun the workflow if the original attempt is eligible and the PR revisions still match. Use a new review if either revision changed.'
+  } >> "$GITHUB_STEP_SUMMARY"
   printf 'review_code=%s\n' "$result" >> "$GITHUB_OUTPUT"
 }
 
@@ -84,7 +109,9 @@ conclude() {
 
 case "${1:-}" in
   freshness) freshness ;;
+  checkout-failure) checkout_failure "${2:-}" "${3:-}" ;;
   evaluate) evaluate ;;
+  artifact-link) artifact_link ;;
   conclude) conclude ;;
-  *) echo 'Expected freshness, evaluate or conclude.' >&2; exit 2 ;;
+  *) echo 'Expected freshness, checkout-failure, evaluate, artifact-link or conclude.' >&2; exit 2 ;;
 esac
