@@ -39,9 +39,12 @@
   "starts_at": "2026-12-01T00:00:00Z",
   "ends_at": "2026-12-15T00:00:00Z",
   "cases": [
-    {"id": "unchanged", "expected": "passed", "pull_request": 17},
-    {"id": "policy-deny", "expected": "blocked", "pull_request": 18},
-    {"id": "invalid-yaml", "expected": "execution_error", "pull_request": 19}
+    {"id": "unchanged", "expected": "passed", "pull_request": 17, "mode": "observe"},
+    {"id": "unchanged-block", "expected": "passed", "pull_request": 17, "mode": "block"},
+    {"id": "policy-deny", "expected": "blocked", "pull_request": 18, "mode": "observe"},
+    {"id": "policy-deny-block", "expected": "blocked", "pull_request": 18, "mode": "block"},
+    {"id": "invalid-yaml", "expected": "execution_error", "pull_request": 19, "mode": "observe"},
+    {"id": "invalid-yaml-block", "expected": "execution_error", "pull_request": 19, "mode": "block"}
   ]
 }
 ```
@@ -62,28 +65,43 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
     {
       "id": "unchanged",
       "bundle": "pr-17.zip",
+      "check": {"mode": "observe", "conclusion": "success"},
       "pr_opened_at": "2026-12-08T09:00:00Z",
       "result_available_at": "2026-12-08T09:02:00Z",
       "artifact_search_started_at": "2026-12-08T09:05:00Z",
       "artifact_opened_at": "2026-12-08T09:05:08Z"
     },
-    {"id": "policy-deny", "bundle": "pr-18"},
+    {"id": "unchanged-block", "bundle": "pr-17-block", "check": {"mode": "block", "conclusion": "success"}},
+    {"id": "policy-deny", "bundle": "pr-18", "check": {"mode": "observe", "conclusion": "success"}},
+    {"id": "policy-deny-block", "bundle": "pr-18-block", "check": {"mode": "block", "conclusion": "failure"}},
     {
       "id": "invalid-yaml",
+      "check": {"mode": "observe", "conclusion": "failure"},
       "assessment": {"category": "configuration", "reference": "PILOT-19"},
       "failure": {
         "kind": "input",
         "at": "2026-12-08T09:10:00Z",
         "github": {"repository": "owner/repo", "pull_request": 19, "run_id": 103, "run_attempt": 1}
       }
+    },
+    {
+      "id": "invalid-yaml-block",
+      "check": {"mode": "block", "conclusion": "failure"},
+      "failure": {
+        "kind": "input",
+        "at": "2026-12-08T09:10:00Z",
+        "github": {"repository": "owner/repo", "pull_request": 19, "run_id": 106, "run_attempt": 1}
+      }
     }
   ]
 }
 ```
 
+계획 표본의 `mode`는 선택 항목이다. 지정하면 통과는 두 모드에서 검사 성공을 기대하고, 정책 차단은 관찰 모드에서 성공, 차단 모드에서 실패를 기대한다. 실행 오류 사례는 검사 실패를 기대한다. 결과에는 해당 실행 시도의 Kubewiser 작업에서 확인한 실제 `check.mode`와 최종 `check.conclusion`을 기록한다. 이 값은 작업 설정과 GitHub의 결론을 대조해 옮긴다. 집계에 `planned_check`, `observed_check`, `check_expectation`이 표시되며 검사 불일치는 `check_mismatches`로 확인한다. [GitHub 검사 결론](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
+
 `bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남으며 같은 번들이나 GitHub 시도를 여러 표본에 넣으면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다. 각 파일은 64 KiB까지 읽으며 한 JSON 객체의 필드를 반복하면 해당 위치를 오류로 표시한다.
 
-GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json"}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`을 기록하고, 다르면 해당 표본의 오류를 반환한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
+GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json","check":{"mode":"observe","conclusion":"success"}}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`을 기록하고, 다르면 해당 표본의 오류를 반환한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 
 출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
 

@@ -317,7 +317,7 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 	}
 	passOutput := pilotCommand(t, 0, "observe", "--plan", paths[0])
 	var draft reviewbundle.ObservationReport
-	if err := json.Unmarshal(passOutput, &draft); err != nil || draft.Pending != 3 {
+	if err := json.Unmarshal(passOutput, &draft); err != nil || draft.Pending != 6 || draft.Cases[0].CheckExpectation != "pending" {
 		t.Fatalf("invalid documentation observation plan: %s (%v)", passOutput, err)
 	}
 
@@ -344,16 +344,81 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 		return output
 	}
 	save("pr-18", 18, 102, 1)
+	save("pr-18-block", 18, 105, 1)
 	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
 		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
 	pass := save("pr-17", 17, 101, 0)
+	save("pr-17-block", 17, 104, 0)
 	pilotCommand(t, 0, "pack", "--bundle", pass, "--output", filepath.Join(root, "pr-17.zip"))
 
 	out := pilotCommand(t, 0, "observe", "--plan", paths[0], "--results", paths[1])
 	var report reviewbundle.ObservationReport
-	if err := json.Unmarshal(out, &report); err != nil || report.Passed != 1 || report.Blocked != 1 ||
-		report.ExecutionErrors != 1 || report.Pending != 0 || report.ExpectationMismatches != 0 ||
+	if err := json.Unmarshal(out, &report); err != nil || report.Passed != 2 || report.Blocked != 2 ||
+		report.ExecutionErrors != 2 || report.Pending != 0 || report.ExpectationMismatches != 0 || report.CheckMismatches != 0 ||
 		report.ConfirmedFalsePositives != 0 || report.AssessmentCounts["configuration"] != 1 {
 		t.Fatalf("documentation examples produced unexpected results: %s (%v)", out, err)
 	}
+	for i, want := range []reviewbundle.ObservationCheck{
+		{Mode: "observe", Conclusion: "success"},
+		{Mode: "block", Conclusion: "success"},
+		{Mode: "observe", Conclusion: "success"},
+		{Mode: "block", Conclusion: "failure"},
+		{Mode: "observe", Conclusion: "failure"},
+		{Mode: "block", Conclusion: "failure"},
+	} {
+		item := report.Cases[i]
+		if item.CheckExpectation != "matched" || item.PlannedCheck == nil || *item.PlannedCheck != want ||
+			item.ObservedCheck == nil || *item.ObservedCheck != want {
+			t.Fatalf("incorrect check for %q: %+v", item.ID, item)
+		}
+	}
+	var results struct {
+		SchemaVersion string                       `json:"schema_version"`
+		Cases         []map[string]json.RawMessage `json:"cases"`
+	}
+	if err := json.Unmarshal(pilotRead(t, paths[1]), &results); err != nil {
+		t.Fatal(err)
+	}
+	record := results.Cases[2]
+	runWithCheck := func(t *testing.T, check string, errorText string) {
+		t.Helper()
+		if check == "" {
+			delete(record, "check")
+		} else {
+			record["check"] = json.RawMessage(check)
+		}
+		data, err := json.Marshal(results)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, paths[1], data)
+		args := []string{"observe", "--plan", paths[0], "--results", paths[1]}
+		if errorText != "" {
+			pilotFailure(t, errorText, args...)
+			return
+		}
+		raw := pilotCommand(t, 0, args...)
+		var mismatch reviewbundle.ObservationReport
+		if err := json.Unmarshal(raw, &mismatch); err != nil || mismatch.CheckMismatches != 1 ||
+			mismatch.ExpectationMismatches != 0 || mismatch.Cases[2].Expectation != "matched" ||
+			mismatch.Cases[2].Actual != "blocked" || mismatch.Cases[2].CheckExpectation != "mismatch" {
+			t.Fatalf("check mismatch changed the gate result: %s (%v)", raw, err)
+		}
+	}
+	t.Run("different conclusion", func(t *testing.T) {
+		runWithCheck(t, `{"mode":"observe","conclusion":"failure"}`, "")
+	})
+	t.Run("different mode", func(t *testing.T) {
+		runWithCheck(t, `{"mode":"block","conclusion":"success"}`, "")
+	})
+	t.Run("pending check conclusion", func(t *testing.T) {
+		runWithCheck(t, `{"mode":"observe","conclusion":"in_progress"}`, "final GitHub check conclusion")
+	})
+	t.Run("missing check", func(t *testing.T) {
+		runWithCheck(t, "", "planned check requires an observed check")
+	})
+
+	plan := bytes.Replace(pilotRead(t, paths[0]), []byte(`"mode": "observe"`), []byte(`"mode": "off"`), 1)
+	pilotWrite(t, paths[0], plan)
+	pilotFailure(t, "invalid check mode", "observe", "--plan", paths[0])
 }

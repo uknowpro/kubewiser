@@ -23,6 +23,7 @@ type observationCase struct {
 	ID          string `json:"id"`
 	Expected    string `json:"expected"`
 	PullRequest uint64 `json:"pull_request,omitempty"`
+	Mode        string `json:"mode,omitempty"`
 }
 
 type observationRecord struct {
@@ -31,10 +32,29 @@ type observationRecord struct {
 	ArchiveExpectation *string                `json:"archive_expectation,omitempty"`
 	Failure            *ObservationFailure    `json:"failure,omitempty"`
 	Assessment         *ObservationAssessment `json:"assessment,omitempty"`
+	Check              *ObservationCheck      `json:"check,omitempty"`
 	OpenedAt           *time.Time             `json:"pr_opened_at,omitempty"`
 	AvailableAt        *time.Time             `json:"result_available_at,omitempty"`
 	SearchAt           *time.Time             `json:"artifact_search_started_at,omitempty"`
 	AccessAt           *time.Time             `json:"artifact_opened_at,omitempty"`
+}
+
+// ObservationCheck is the mode and terminal GitHub check conclusion recorded for a case.
+type ObservationCheck struct {
+	Mode       string `json:"mode"`
+	Conclusion string `json:"conclusion"`
+}
+
+func (c ObservationCheck) validate() error {
+	if c.Mode != "observe" && c.Mode != "block" {
+		return fmt.Errorf("check mode must be observe or block")
+	}
+	switch c.Conclusion {
+	case "action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out":
+		return nil
+	default:
+		return fmt.Errorf("check conclusion must be a final GitHub check conclusion")
+	}
 }
 
 type ObservationFailure struct {
@@ -71,6 +91,9 @@ type ObservedCase struct {
 	Expected               string                 `json:"expected"`
 	Actual                 string                 `json:"actual"`
 	Expectation            string                 `json:"expectation"`
+	PlannedCheck           *ObservationCheck      `json:"planned_check,omitempty"`
+	ObservedCheck          *ObservationCheck      `json:"observed_check,omitempty"`
+	CheckExpectation       string                 `json:"check_expectation,omitempty"`
 	Review                 *ReviewSnapshot        `json:"review,omitempty"`
 	Failure                *ObservationFailure    `json:"failure,omitempty"`
 	Assessment             *ObservationAssessment `json:"assessment,omitempty"`
@@ -100,6 +123,7 @@ type ObservationReport struct {
 	Blocked                 int            `json:"blocked"`
 	ExecutionErrors         int            `json:"execution_errors"`
 	ExpectationMismatches   int            `json:"expectation_mismatches"`
+	CheckMismatches         int            `json:"check_mismatches,omitempty"`
 	EvidenceGapCases        int            `json:"evidence_gap_cases"`
 	UnexpectedNetworkBlocks int            `json:"unexpected_network_blocks"`
 	AcceptedExceptionCases  int            `json:"accepted_exception_cases"`
@@ -138,6 +162,17 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 		positions[item.ID] = i
 		report.Cases[i] = ObservedCase{ID: item.ID, Expected: item.Expected, PlannedPullRequest: item.PullRequest,
 			Actual: "pending", Expectation: "pending"}
+		if item.Mode != "" {
+			if item.Mode != "observe" && item.Mode != "block" {
+				return ObservationReport{}, fmt.Errorf("invalid check mode for %q: use observe or block", item.ID)
+			}
+			conclusion := "failure"
+			if item.Expected == "passed" || item.Expected == "blocked" && item.Mode == "observe" {
+				conclusion = "success"
+			}
+			report.Cases[i].PlannedCheck = &ObservationCheck{Mode: item.Mode, Conclusion: conclusion}
+			report.Cases[i].CheckExpectation = "pending"
+		}
 	}
 	report.Pending = len(report.Cases)
 	if resultsFile == "" {
@@ -243,6 +278,9 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	if plan.Repository != "" && (run == nil || !strings.EqualFold(run.Repository, plan.Repository)) {
 		return nil, fmt.Errorf("GitHub repository differs from the plan")
 	}
+	if err := item.recordCheck(run, record.Check); err != nil {
+		return nil, err
+	}
 	if at.Before(plan.StartsAt) || !at.Before(plan.EndsAt) {
 		return nil, fmt.Errorf("execution is outside the observation window")
 	}
@@ -273,6 +311,29 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 		item.Assessment = record.Assessment
 	}
 	return run, nil
+}
+
+func (item *ObservedCase) recordCheck(run *GitHubRun, check *ObservationCheck) error {
+	if check == nil {
+		if item.PlannedCheck != nil {
+			return fmt.Errorf("a planned check requires an observed check")
+		}
+		return nil
+	}
+	if run == nil {
+		return fmt.Errorf("an observed check requires a GitHub run and attempt")
+	}
+	if err := check.validate(); err != nil {
+		return err
+	}
+	item.ObservedCheck = check
+	if item.PlannedCheck != nil {
+		item.CheckExpectation = "matched"
+		if *check != *item.PlannedCheck {
+			item.CheckExpectation = "mismatch"
+		}
+	}
+	return nil
 }
 
 func (item *ObservedCase) addReview(review verifiedReview) {
@@ -317,6 +378,9 @@ func (report *ObservationReport) count(item *ObservedCase) {
 	}
 	if item.Expectation == "mismatch" {
 		report.ExpectationMismatches++
+	}
+	if item.CheckExpectation == "mismatch" {
+		report.CheckMismatches++
 	}
 	if item.EvidenceGap {
 		report.EvidenceGapCases++
