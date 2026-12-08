@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -106,5 +107,109 @@ func TestReviewPilotPackAndMove(t *testing.T) {
 	}
 	if files, err := filepath.Glob(filepath.Join(scratch, ".kubewiser-pack-*")); err != nil || len(files) != 0 {
 		t.Fatalf("staged archive was not cleaned up: %v %v", files, err)
+	}
+}
+
+func TestReviewPilotVerifyArchiveExpectation(t *testing.T) {
+	_, _, inputs := pilotInputs(t)
+	root := t.TempDir()
+	temp := filepath.Join(root, "검증 작업 사본")
+	if err := os.Mkdir(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, temp)
+	}
+
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	fixtureRun := reviewbundle.GitHubRun{Repository: "example/kubewiser", PullRequest: 17, RunID: 103, RunAttempt: 2}
+	run := append(append([]string{"run"}, inputs...), "--before-ref", base, "--after-ref", head)
+	bundle := filepath.Join(root, "hosted")
+	content := pilotCommand(t, 1, append(run, "--output", bundle,
+		"--github-repository", fixtureRun.Repository, "--github-pr", "17", "--github-run-id", "103", "--github-run-attempt", "2")...)
+	archive := filepath.Join(root, "다운로드.zip")
+	pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", archive)
+
+	type expectation struct {
+		SchemaVersion string                 `json:"schema_version"`
+		ArchiveSHA256 string                 `json:"archive_sha256"`
+		BeforeRef     string                 `json:"before_ref"`
+		AfterRef      string                 `json:"after_ref"`
+		ToolCommit    string                 `json:"tool_commit,omitempty"`
+		GitHub        reviewbundle.GitHubRun `json:"github"`
+	}
+	expected := expectation{
+		SchemaVersion: "v1",
+		ArchiveSHA256: fmt.Sprintf("sha256:%X", sha256.Sum256(pilotRead(t, archive))),
+		BeforeRef:     base, AfterRef: head, GitHub: fixtureRun,
+	}
+	expected.GitHub.Repository = "Example/Kubewiser"
+	path := filepath.Join(root, "기대 실행.json")
+	writeExpectation := func(t *testing.T, expected expectation) {
+		t.Helper()
+		raw, err := json.Marshal(expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, path, raw)
+	}
+	writeExpectation(t, expected)
+	if verified := pilotCommand(t, 0, "verify", "--archive", archive, "--expect", path); !bytes.Equal(content, verified) {
+		t.Fatalf("expectation verification changed the established metadata output: %s", verified)
+	}
+	pilotFailure(t, "--expect requires --archive", "verify", "--bundle", bundle, "--expect", path)
+	pilotFailure(t, "a review expectation file is required", "verify", "--archive", archive, "--expect=")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var canceledOut, canceledErr bytes.Buffer
+	if code := RunContext(ctx, []string{"review", "verify", "--archive", archive, "--expect", path}, &canceledOut, &canceledErr); code != 2 ||
+		canceledOut.Len() != 0 || !strings.Contains(canceledErr.String(), "review canceled") {
+		t.Fatalf("expected cancellation before verification, got %d: %s", code, canceledErr.String())
+	}
+
+	for _, test := range []struct {
+		name, want string
+		change     func(*expectation)
+	}{
+		{"different download", "SHA-256 differs", func(e *expectation) { e.ArchiveSHA256 = strings.Repeat("0", 64) }},
+		{"invalid digest", "requires an archive_sha256 digest", func(e *expectation) { e.ArchiveSHA256 = "invalid" }},
+		{"different repository", "repository differs", func(e *expectation) { e.GitHub.Repository = "example/other" }},
+		{"different pull request", "pull request differs", func(e *expectation) { e.GitHub.PullRequest++ }},
+		{"different run", "run or attempt differs", func(e *expectation) { e.GitHub.RunID++ }},
+		{"different attempt", "run or attempt differs", func(e *expectation) { e.GitHub.RunAttempt++ }},
+		{"different base", "before_ref differs", func(e *expectation) { e.BeforeRef = strings.Repeat("c", 40) }},
+		{"different head", "after_ref differs", func(e *expectation) { e.AfterRef = strings.Repeat("d", 40) }},
+		{"different engine", "tool_commit differs", func(e *expectation) { e.ToolCommit = strings.Repeat("e", 40) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			changed := expected
+			test.change(&changed)
+			writeExpectation(t, changed)
+			var out, stderr bytes.Buffer
+			code := Run([]string{"review", "verify", "--archive", archive, "--expect", path}, &out, &stderr)
+			if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), test.want) {
+				t.Fatalf("mismatch returned %d, stdout %q and stderr %q", code, out.String(), stderr.String())
+			}
+		})
+	}
+
+	invalid := filepath.Join(root, "invalid.zip")
+	pilotWrite(t, invalid, []byte("this is not a ZIP"))
+	changed := expected
+	changed.ArchiveSHA256 = fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, invalid)))
+	writeExpectation(t, changed)
+	pilotFailure(t, "invalid review ZIP", "verify", "--archive", invalid, "--expect", path)
+
+	local := filepath.Join(root, "local")
+	pilotCommand(t, 1, append(run, "--output", local)...)
+	localArchive := filepath.Join(root, "local.zip")
+	pilotCommand(t, 0, "pack", "--bundle", local, "--output", localArchive)
+	changed.ArchiveSHA256 = fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, localArchive)))
+	writeExpectation(t, changed)
+	pilotFailure(t, "does not record a GitHub run", "verify", "--archive", localArchive, "--expect", path)
+
+	files, err := os.ReadDir(temp)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("archive verification left temporary snapshots: %v (%v)", files, err)
 	}
 }

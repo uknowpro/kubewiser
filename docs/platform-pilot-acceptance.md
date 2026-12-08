@@ -17,7 +17,7 @@
 - Summary의 도구 버전과 빌드 커밋, UTC 평가 시각을 번들 메타데이터와 함께 기록한다. 정책 규칙은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 차단 후보의 두 HTML에서 차단 판정 링크로 후보 행을 열고 근거 위치와 다음 확인을 찾는다. `candidate.json`의 행 번호도 대조한다.
 - 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 과거 실행이 변경된 PR의 검사에 성공으로 남지 않으며 최신 실행이 자기 기준·후보 SHA를 사용했는지 확인한다.
-- 승인된 리뷰어가 ZIP을 내려받아 `kubewiser review verify --archive FILE`로 검증하고, 다른 위치에 풀어 국문·영문 HTML을 연다.
+- 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받고, 해당 실행에서 따로 기록한 값으로 검증한다. 그런 다음 다른 위치에 풀어 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
 
@@ -90,6 +90,27 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 ```sh
 go test -count=1 ./internal/cli -run '^TestReviewPilotObservationDocumentation$'
 ```
+
+## 다운로드와 실행 정보 대조
+
+GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 그 시도의 업로드 단계나 Summary에서 ZIP SHA-256을 확보하고, 기준·후보 SHA와 저장소·PR 번호·실행 번호·시도 번호를 대조한다. 재사용 워크플로의 고정 커밋도 확인하려면 `tool_commit`을 기록한다. 아래 값은 실행 기록의 실제 값으로 바꿔 `expected-review.json`에 저장한다. [GitHub 아티팩트 해시](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
+
+```json
+{
+  "schema_version": "v1",
+  "archive_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "before_ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "after_ref": "cccccccccccccccccccccccccccccccccccccccc",
+  "tool_commit": "dddddddddddddddddddddddddddddddddddddddd",
+  "github": {"repository": "owner/repo", "pull_request": 17, "run_id": 103, "run_attempt": 2}
+}
+```
+
+```sh
+kubewiser review verify --archive downloaded-review.zip --expect expected-review.json
+```
+
+명령은 ZIP 임시 사본의 SHA-256과 내부 번들을 검증한 뒤 기대 실행 정보와 `review.json`을 대조한다. 성공하면 기존 검증 명령과 같은 메타데이터를 출력한다. 임시 사본을 만들 수 있는 여유 공간이 필요하다. 기대 파일은 원래 실행에서 확보한 값으로 작성하고 ZIP은 다시 압축하기 전에 대조한다. 실행 출처를 외부 수신자가 원본 GitHub 실행 없이 확인해야 한다면 아티팩트 증명을 검토한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 ## 관찰 모드에서 차단 모드로 전환
 

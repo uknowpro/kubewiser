@@ -38,15 +38,27 @@ func openArchive(filename string) (*os.File, error) {
 	return file, nil
 }
 
-func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
-	const directoryReadLimit = 1 << 20
-	maxSize := int64(len(reportNames))*manifest.MaxTotal + maxSettings + directoryReadLimit
+const directoryReadLimit = 1 << 20
+
+func reviewArchiveLimit() int64 {
+	return int64(len(reportNames))*manifest.MaxTotal + maxSettings + directoryReadLimit
+}
+
+func reviewArchiveSize(file *os.File) (int64, error) {
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
-		return verifiedReview{}, fmt.Errorf("invalid review ZIP archive size")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > reviewArchiveLimit() {
+		return 0, fmt.Errorf("invalid review ZIP archive size")
+	}
+	return info.Size(), nil
+}
+
+func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
+	size, err := reviewArchiveSize(file)
+	if err != nil {
+		return verifiedReview{}, err
 	}
 	bounded := &directoryReader{file: file, remaining: directoryReadLimit, opening: true}
-	z, err := zip.NewReader(bounded, info.Size())
+	z, err := zip.NewReader(bounded, size)
 	if err != nil || len(z.File) > len(reportNames)+1 {
 		return verifiedReview{}, fmt.Errorf("invalid review ZIP or too many entries")
 	}

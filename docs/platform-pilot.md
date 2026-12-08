@@ -179,7 +179,7 @@ kubewiser review list --root imported --format html > imported/index.html
 
 ZIP과 각 번들 디렉터리의 최상위에는 `review.json`과 위 다섯 파일이 있어야 한다. `unpack`은 내용을 확인한 뒤 각 파일을 쓰고, 전체 검증이 끝나면 `review.json`을 게시한다. 이력 인덱스와 번들 폴더를 함께 옮기면 상대 링크가 유지된다.
 
-`review verify`는 번들 내부의 해시와 판정 일관성을 확인한다. `pack`이 반환하는 `archive_sha256`은 새 ZIP 전체의 해시다. GitHub에서 받을 때는 실행 Summary에 표시된 아티팩트 해시를 해당 다운로드와 대조할 수 있다. Windows에서는 `Get-FileHash`, macOS와 Linux에서는 `shasum -a 256` 또는 `sha256sum`으로 ZIP 해시를 구한다. 제작자 신원과 실행 출처는 팀이 신뢰하는 원래 Actions 실행에서 확인한다. [GitHub 업로드 아티팩트 출력](https://github.com/actions/upload-artifact#outputs)
+`review verify`는 번들 내부의 해시와 판정 일관성을 확인한다. `pack`이 반환하는 `archive_sha256`은 새 ZIP 전체의 해시다. GitHub에서 받을 때는 실행 Summary에 표시된 아티팩트 해시를 해당 다운로드와 대조할 수 있다. Windows에서는 `Get-FileHash`, macOS와 Linux에서는 `shasum -a 256` 또는 `sha256sum`으로 ZIP 해시를 구한다. 제작자 신원과 실행 출처는 팀이 신뢰하는 원래 Actions 실행에서 확인한다. 그 실행에서 별도로 확보한 해시와 두 커밋을 검증하려면 `review verify --archive ZIP --expect FILE`을 사용한다. [기대 실행 파일 작성](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) · [GitHub 업로드 아티팩트 출력](https://github.com/actions/upload-artifact#outputs)
 
 외부 수신자가 원본 실행에 접근하지 않고도 출처를 확인해야 한다면 ZIP에 대한 서명이나 GitHub 아티팩트 증명을 검토한다. 승인된 워크플로에서 배포할 ZIP의 해시를 증명하고, 수신자는 허용된 저장소·워크플로를 기준으로 검증한다. GitHub 증명을 사용하는 경우 저장소 지원과 `id-token: write`, `attestations: write` 부여 범위를 먼저 확인한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 

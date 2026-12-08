@@ -16,7 +16,7 @@ const reviewHelp = `Offline PR review
   review validate --profile FILE --before-root DIR --after-root DIR [--timeout DURATION]
   review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION]
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
-  review verify --bundle DIR | --archive ZIP
+  review verify --bundle DIR | --archive ZIP [--expect FILE]
   review pack --bundle DIR --output NEW_ZIP
   review unpack --archive ZIP --output NEW_DIR
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
@@ -147,6 +147,14 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 	case "verify":
 		bundle := flags.String("bundle", "", "saved bundle directory")
 		archive := flags.String("archive", "", "ZIP containing the files of one saved review bundle")
+		var expected string
+		flags.Func("expect", "trusted JSON with the expected ZIP hash and GitHub run", func(path string) error {
+			if path == "" {
+				return fmt.Errorf("a review expectation file is required")
+			}
+			expected = path
+			return nil
+		})
 		if err := parse(); err != nil {
 			return parseResult(err)
 		}
@@ -155,7 +163,12 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 		var metadata reviewbundle.Metadata
 		var err error
-		if *bundle != "" {
+		if expected != "" {
+			if *archive == "" {
+				return fail(fmt.Errorf("review verify --expect requires --archive"))
+			}
+			metadata, err = reviewbundle.VerifyExpectedArchive(ctx, *archive, expected)
+		} else if *bundle != "" {
 			metadata, err = reviewbundle.Verify(*bundle)
 		} else {
 			metadata, err = reviewbundle.VerifyArchive(*archive)
