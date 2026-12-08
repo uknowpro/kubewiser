@@ -119,7 +119,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/release.sh "$RELEASE_TAG"
-      - name: Verify release archives
+      - name: Verify release archives and packaged CLI
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/verify-release.sh "$RELEASE_TAG"

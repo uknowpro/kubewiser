@@ -83,23 +83,62 @@ unzip -q "$demo" -d "$demo_dir"
   grep -Fq '<html lang="ko">' review.ko.html
 )
 
-case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) native_arch=amd64 ;;
-  Linux/aarch64) native_arch=arm64 ;;
-  *) native_arch= ;;
-esac
-if [[ -n "$native_arch" ]]; then
-  tar -xzf "./kubewiser_${version}_linux_${native_arch}.tar.gz" -C "$scratch" kubewiser kubewise kubewiser-operator
-  test "$("$scratch/kubewiser" --version)" = "kubewiser $version (commit $commit; linux/$native_arch)"
-  test "$("$scratch/kubewise" --version)" = "kubewiser $version (commit $commit; linux/$native_arch)"
-  test "$("$scratch/kubewiser-operator" --version)" = "kubewiser-operator $version (commit $commit; linux/$native_arch)"
+verify_packaged_cli() {
+  local os="$1" arch="$2" platform_dir="$scratch/$1-$2"
+  local asset="./kubewiser_${version}_${1}_${2}" cli="$scratch/$1-$2/kubewiser"
+  local expected="kubewiser $version (commit $commit; $os/$arch)"
+  local members=(kubewiser kubewise)
+  mkdir -- "$platform_dir"
+  if [[ "$os" == windows ]]; then
+    cli+=.exe
+    unzip -q "$asset.zip" kubewiser.exe -d "$platform_dir"
+  else
+    if [[ "$os" == linux ]]; then members+=(kubewiser-operator); fi
+    tar -xzf "$asset.tar.gz" -C "$platform_dir" "${members[@]}"
+    test "$("$platform_dir/kubewise" --version)" = "$expected"
+    if [[ "$os" == linux ]]; then
+      test "$("$platform_dir/kubewiser-operator" --version)" = "kubewiser-operator $version (commit $commit; linux/$arch)"
+    fi
+  fi
+  test "$("$cli" --version)" = "$expected"
+
   (
     cd "$demo_dir"
     gate_status=0
-    gate_result=$(bash docs/examples/network-migration/review-ci.sh "$scratch/kubewiser" network-review) || gate_status=$?
+    gate_result=$(bash docs/examples/network-migration/review-ci.sh "$cli" "$platform_dir/network-review") || gate_status=$?
     printf '%s\n' "$gate_result"
     [[ "$gate_status" -eq 1 && "$gate_result" == 'Network gate exits: baseline=0 candidate=1.'* ]]
+
+    profile=docs/examples/network-migration/review-profile.json
+    bundle="$platform_dir/pr-review"
+    archive="$platform_dir/pr-review.zip"
+    "$cli" review validate --profile "$profile" --before-root . --after-root . >/dev/null
+    status=0
+    "$cli" review run --profile "$profile" --before-root . --after-root . \
+      --before-ref "$commit" --after-ref "$commit" --output "$bundle" >"$platform_dir/run.json" || status=$?
+    test "$status" -eq 1
+    "$cli" review pack --bundle "$bundle" --output "$archive" >/dev/null
+    "$cli" review verify --archive "$archive" >"$platform_dir/verified.json"
+    cmp -s "$bundle/review.json" "$platform_dir/verified.json"
+    cmp -s "$platform_dir/run.json" "$platform_dir/verified.json"
+    grep -Fq "\"tool_version\": \"$version\"" "$platform_dir/verified.json"
+    grep -Fq "\"tool_commit\": \"$commit\"" "$platform_dir/verified.json"
+    grep -Fq '<html lang="en">' "$bundle/review.en.html"
+    grep -Fq '<html lang="ko">' "$bundle/review.ko.html"
+    printf 'Packaged CLI and PR review ZIP verified on %s/%s.\n' "$os" "$arch"
   )
-fi
+}
+
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) verify_packaged_cli linux amd64 ;;
+  Linux/aarch64) verify_packaged_cli linux arm64 ;;
+  Darwin/x86_64) verify_packaged_cli darwin amd64 ;;
+  Darwin/arm64) verify_packaged_cli darwin arm64 ;;
+  MINGW*/x86_64|MSYS*/x86_64)
+    verify_packaged_cli windows amd64
+    verify_packaged_cli windows 386
+    ;;
+  MINGW*/i686|MSYS*/i686) verify_packaged_cli windows 386 ;;
+esac
 
 printf 'Release archives and metadata verified for %s (%s).\n' "$version" "$commit"

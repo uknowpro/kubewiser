@@ -74,7 +74,7 @@ demo_stage="$stage/demo-app"
 mkdir -p "$demo_stage/$demo/runtime"
 cp "${license_docs[@]}" "$demo_stage/"
 cp docs/network-review.md "$demo_stage/docs/"
-cp "$demo"/{before.yaml,after.yaml,before.jsonl,ci-gate.json,review-ci.sh} "$demo_stage/$demo/"
+cp "$demo"/{before.yaml,after.yaml,before.jsonl,ci-gate.json,review-profile.json,review-ci.sh} "$demo_stage/$demo/"
 cp "$demo/runtime"/{Dockerfile,cgroups.json,evidence.json} "$demo_stage/$demo/runtime/"
 review=(
   plan upgrade --source "$demo/before.yaml" --after "$demo/after.yaml"
@@ -98,6 +98,15 @@ The archive includes synthetic inputs and both HTML reports. The Bash example co
 합성 입력과 영문·국문 HTML 보고서가 들어 있습니다. Bash 예제는 기준과 변경안을 비교합니다. 포함된 변경안은 새 네트워크 정책 차단 때문에 종료 코드 1을 반환합니다.
 
     bash $demo/review-ci.sh kubewiser network-review
+
+To reproduce the PR review from this ZIP, validate the profile, save a bundle and verify the packed ZIP. The supplied candidate produces a gate block and saves the bundle with exit code 1.
+
+PR 검토를 재현하려면 프로필을 확인하고 번들을 저장한 뒤 ZIP을 검증합니다. 포함한 후보안은 게이트 차단을 기록하고 종료 코드 1과 함께 번들을 저장합니다.
+
+    kubewiser review validate --profile $demo/review-profile.json --before-root . --after-root .
+    kubewiser review run --profile $demo/review-profile.json --before-root . --after-root . --before-ref ${commit%-dirty} --after-ref ${commit%-dirty} --output pr-review
+    kubewiser review pack --bundle pr-review --output pr-review.zip
+    kubewiser review verify --archive pr-review.zip
 EOF
   "$demo_binary" "${review[@]}" --lang en > review.en.html
   "$demo_binary" "${review[@]}" --lang ko > review.ko.html
