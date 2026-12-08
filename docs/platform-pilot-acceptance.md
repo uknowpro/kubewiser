@@ -18,7 +18,7 @@
 - 고정된 재사용 워크플로 커밋과 기준 브랜치의 프로필 경로를 확인한다.
 - Actions 실행·시도, 최종 검사 결과, 번들의 검토 ID와 해시를 기록한다.
 - 후보가 프로필이나 게이트를 수정한 경우에도 실행이 기준 정책을 사용했는지 대조한다. 실행 Summary의 **Review provenance**와 검증 명령이 출력한 `review.json`의 `inputs`에서 `profile`과 `gate` 해시를 찾는다. 같은 기준 SHA로 체크아웃한 두 파일의 실제 바이트를 `sha256sum`, `shasum -a 256` 또는 `Get-FileHash`로 계산해 대조한다. 다음 PR에서 기준 파일이 바뀌면 새 기준 SHA와 새 해시를 기록한다.
-- Summary의 도구 버전과 빌드 커밋, UTC 평가 시각을 번들 메타데이터와 함께 기록한다. 정책 규칙은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
+- Summary의 도구 버전, 빌드 커밋과 UTC 평가 시각을 `review.json`과 대조한다. **Network review ruleset**은 `baseline.json`과 `candidate.json`의 `analysis_ruleset`과 대조한다. 적용한 프로젝트 정책은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 차단 후보의 두 HTML에서 차단 판정 링크로 후보 행을 열고 근거 위치와 다음 확인을 찾는다. `candidate.json`의 행 번호도 대조한다.
 - 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 해당 ZIP은 Artifacts에서 이전 리비전의 근거로 찾을 수 있다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다.
 - 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받고, 해당 실행에서 따로 기록한 값으로 검증한다. 그런 다음 다른 위치에 풀어 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)

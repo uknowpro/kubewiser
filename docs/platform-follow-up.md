@@ -127,6 +127,7 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 | 004–007·010·034 | 관찰 결과에서 게이트 판정과 GitHub 검사 결론을 별도로 대조한다. 통과·차단·입력 오류를 관찰·차단 두 모드로 조합한 문서의 여섯 사례를 실제 CLI에 입력했다. Windows amd64·386과 격리 Linux amd64·arm64에서 다른 검사 결론, 다른 모드, 검사 기록 누락을 확인했다. 실제 GitHub 검사 정보는 리뷰어가 호스팅 실행에서 확인한다. [관찰 표본과 검사 결론](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
 | 034·038·040 | 팀이 참조 번호와 함께 확인한 오탐을 자동 집계의 예상 밖 차단과 구별한다. 도구·설정·근거·운영 원인별 표본을 집계하고 재평가에서 바뀐 게이트와 Hubble 수집 범위 해시를 대조했다. 실제 오탐 판정과 전환 승인은 팀 인수 대상이다. [관찰 집계 및 전환](platform-pilot-acceptance.md#관찰-표본-등록과-집계) |
 | 042–046·072 | Summary에서 수동 SHA와 GitHub 실행 출처를 구분하고 도구 빌드, UTC 평가 시각, 프로필·게이트·입력 집합 해시를 대조한다. 실제 임시 Git 체크아웃에서 후보의 프로필과 게이트를 모두 깨뜨려도 기준 파일의 해시만 표시함을 확인했다. 기준 정책을 커밋한 뒤 새 SHA와 새 게이트 해시가 표시된다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. Alpine VM에만 BusyBox realpath 옵션을 맞추는 보조 명령을 사용했다. 호스팅된 Actions 및 팀 승인 기록은 실제 파일럿 인수에서 확인한다. [실행별 증거](platform-pilot-acceptance.md#실행별-증거) |
+| 044 | 기준·후보 보고서의 `analysis_ruleset`을 도구 버전·빌드 커밋과 함께 Summary에 연결했다. Windows 및 격리 Linux amd64·arm64에서 규칙 버전 일치, 불일치 거부 및 서로 다른 규칙 버전의 이력 비교를 확인했다. Windows에서 변경 전 v1·v2 검증기로 새 번들을 읽었고 새 검증기로 기존 번들을 읽었다. [출처 회귀](../internal/cli/review_bundle_test.go) · [번들 검증](platform-pilot.md#검토-파일-형식) |
 | 047 | 프로필·게이트·번들 형식의 필수 필드와 v1·v2 범위를 정리했다. [검토 파일 형식](platform-pilot.md#검토-파일-형식) |
 | 048 | 기존 로컬 검증기가 새 v1 번들을 검증했다. 현재 검증기는 경로 인덱스가 없는 기존 번들과 새 번들을 모두 읽는다. |
 | 050 | 인수 문서의 관찰 계획·결과 JSON을 실제 CLI에 읽히고 ZIP·디렉터리 번들과 실행 오류를 대조한다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. [문서 예제 회귀](../internal/cli/review_observation_test.go) |

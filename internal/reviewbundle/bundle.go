@@ -109,6 +109,12 @@ func exitCode(baseline, candidate int) int {
 	return 0
 }
 
+type comparisonArtifact struct {
+	network.Comparison
+	AnalysisRuleset string `json:"analysis_ruleset"`
+	PathRows        []int  `json:"review_required_path_rows,omitempty"`
+}
+
 func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, error) {
 	return r.SaveContext(context.Background(), dirname, koreanHTML, englishHTML)
 }
@@ -118,14 +124,15 @@ func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, eng
 	if err := CheckContext(ctx); err != nil {
 		return m, err
 	}
-	baseline, err := encodeJSON(r.BaselineReport)
+	baseline, err := encodeJSON(comparisonArtifact{
+		Comparison: r.BaselineReport, AnalysisRuleset: network.ReviewRuleset,
+	})
 	if err != nil {
 		return m, err
 	}
-	candidate, err := encodeJSON(struct {
-		network.Comparison
-		PathRows []int `json:"review_required_path_rows,omitempty"`
-	}{r.CandidateReport, r.candidatePathRows})
+	candidate, err := encodeJSON(comparisonArtifact{
+		Comparison: r.CandidateReport, AnalysisRuleset: network.ReviewRuleset, PathRows: r.candidatePathRows,
+	})
 	if err != nil {
 		return m, err
 	}
@@ -332,9 +339,10 @@ func checkBundleDirectory(root *os.Root) error {
 
 type verifiedReview struct {
 	Metadata
-	paths          []verifiedPath
-	gates          [2]*network.GateReport
-	candidateBlock *HistoryFinding
+	analysisRuleset string
+	paths           []verifiedPath
+	gates           [2]*network.GateReport
+	candidateBlock  *HistoryFinding
 }
 
 func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error,
@@ -395,7 +403,12 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 				return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
 			}
 			review.gates[side] = report.Gate
-			if side == 1 {
+			if side == 0 {
+				review.analysisRuleset = report.AnalysisRuleset
+			} else {
+				if report.AnalysisRuleset != review.analysisRuleset {
+					return review, fmt.Errorf("analysis ruleset differs between baseline and candidate reports")
+				}
 				review.paths, review.candidateBlock = paths, firstHistoryBlock(report)
 			}
 		}
@@ -521,6 +534,9 @@ func (m Metadata) checkReport(raw []byte, want Outcome, target string) (bundleRe
 		report.Before.Environment != "before" || report.After.Environment != target ||
 		report.Before.InputKind != m.inputKind("before") || report.After.InputKind != m.inputKind(target) {
 		return bundleReport{}, fmt.Errorf("report differs from metadata")
+	}
+	if report.AnalysisRuleset != "" && !analysisRulesetPattern.MatchString(report.AnalysisRuleset) {
+		return bundleReport{}, fmt.Errorf("invalid analysis ruleset")
 	}
 	return report, nil
 }

@@ -100,6 +100,12 @@ for lang in en ko; do
   grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
 done
 grep -Fq 'The workflow requests 14 days of artifact retention' "$GITHUB_STEP_SUMMARY"
+ruleset="$(sed -nE 's/^Network review ruleset: `([^`]+)`$/\1/p' "$KW_OUTPUT/summary.md")"
+[[ "$ruleset" =~ ^network-review/v[1-9][0-9]*$ ]]
+grep -Fxq "Network review ruleset: \`$ruleset\`" "$GITHUB_STEP_SUMMARY"
+for report in baseline.json candidate.json; do
+  grep -Fq "\"analysis_ruleset\": \"$ruleset\"" "$KW_OUTPUT/$report"
+done
 archive="$scratch/downloaded-review.zip"
 "$KW_BINARY" review pack --bundle "$KW_OUTPUT" --output "$archive" >/dev/null
 artifact_digest="$("${checksum[@]}" -- "$archive")"

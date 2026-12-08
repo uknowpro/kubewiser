@@ -35,11 +35,12 @@ func policyPathRows(required []network.DependencyRef, report []network.ComparedP
 }
 
 type bundleReport struct {
-	Version string              `json:"schema_version"`
-	Before  network.InputScope  `json:"before_scope"`
-	After   network.InputScope  `json:"after_scope"`
-	Gate    *network.GateReport `json:"gate"`
-	Rows    []struct {
+	AnalysisRuleset string              `json:"analysis_ruleset"`
+	Version         string              `json:"schema_version"`
+	Before          network.InputScope  `json:"before_scope"`
+	After           network.InputScope  `json:"after_scope"`
+	Gate            *network.GateReport `json:"gate"`
+	Rows            []struct {
 		Required  bool   `json:"required"`
 		NextCheck string `json:"next_check"`
 	} `json:"rows"`
@@ -92,18 +93,19 @@ func (r bundleReport) verifiedPaths() ([]verifiedPath, error) {
 }
 
 type ReviewSnapshot struct {
-	ID            string     `json:"id"`
-	Project       string     `json:"project"`
-	Namespace     string     `json:"namespace"`
-	EvaluatedAt   time.Time  `json:"evaluated_at"`
-	BeforeRef     string     `json:"before_ref"`
-	AfterRef      string     `json:"after_ref"`
-	GateSHA256    string     `json:"gate_sha256"`
-	ProfileSHA256 string     `json:"profile_sha256"`
-	ToolVersion   string     `json:"tool_version"`
-	ToolCommit    string     `json:"tool_commit"`
-	Candidate     Outcome    `json:"candidate"`
-	GitHub        *GitHubRun `json:"github,omitempty"`
+	ID              string     `json:"id"`
+	Project         string     `json:"project"`
+	Namespace       string     `json:"namespace"`
+	EvaluatedAt     time.Time  `json:"evaluated_at"`
+	BeforeRef       string     `json:"before_ref"`
+	AfterRef        string     `json:"after_ref"`
+	GateSHA256      string     `json:"gate_sha256"`
+	ProfileSHA256   string     `json:"profile_sha256"`
+	ToolVersion     string     `json:"tool_version"`
+	ToolCommit      string     `json:"tool_commit"`
+	AnalysisRuleset string     `json:"analysis_ruleset,omitempty"`
+	Candidate       Outcome    `json:"candidate"`
+	GitHub          *GitHubRun `json:"github,omitempty"`
 }
 
 type PathChange struct {
@@ -180,13 +182,16 @@ func DiffBundles(before, after string) (BundleComparison, error) {
 	if a.ToolVersion != b.ToolVersion || a.ToolCommit != b.ToolCommit {
 		result.Limitations = append(result.Limitations, "analysis_tool_changed")
 	}
+	if a.analysisRuleset != "" && b.analysisRuleset != "" && a.analysisRuleset != b.analysisRuleset {
+		result.Limitations = append(result.Limitations, "analysis_ruleset_changed")
+	}
 	return result, nil
 }
 
 func (r verifiedReview) reviewSnapshot() ReviewSnapshot {
 	result := ReviewSnapshot{ID: r.ID, Project: r.Project, Namespace: r.Namespace,
 		EvaluatedAt: r.EvaluatedAt, BeforeRef: r.BeforeRef, AfterRef: r.AfterRef, ToolVersion: r.ToolVersion,
-		ToolCommit: r.ToolCommit, Candidate: r.Candidate, GitHub: r.GitHub}
+		ToolCommit: r.ToolCommit, AnalysisRuleset: r.analysisRuleset, Candidate: r.Candidate, GitHub: r.GitHub}
 	for _, input := range r.Inputs {
 		switch input.Role {
 		case "profile":

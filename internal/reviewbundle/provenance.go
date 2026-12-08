@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
 )
 
 const extendedBundleVersion = "v2"
+
+var analysisRulesetPattern = regexp.MustCompile(`^network-review/v[1-9][0-9]*$`)
 
 var githubRepository = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}$`)
 
@@ -42,6 +45,7 @@ func (r Result) writeProvenanceSummary(out io.Writer) {
 		fmt.Fprint(out, "Checkout refs: recorded for the linked GitHub Actions attempt. Compare them with the checkout log for that attempt.\n\n")
 	}
 	fmt.Fprintf(out, "Kubewiser version: `%s` · Build commit: `%s`\n\n", r.ToolVersion, r.ToolCommit)
+	fmt.Fprintf(out, "Network review ruleset: `%s`\n\n", network.ReviewRuleset)
 	fmt.Fprintf(out, "Gate evaluation time (UTC): `%s`\n\n", r.EvaluatedAt.UTC().Format(time.RFC3339Nano))
 	fmt.Fprint(out, "| Input role | SHA-256 |\n| --- | --- |\n")
 	for _, input := range r.Inputs {

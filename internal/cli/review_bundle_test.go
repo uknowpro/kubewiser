@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -368,6 +369,7 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 		want := []string{
 			"Base: `" + m.BeforeRef + "` · Head: `" + m.AfterRef + "`",
 			"Kubewiser version: `" + m.ToolVersion + "` · Build commit: `" + m.ToolCommit + "`",
+			"Network review ruleset: `" + network.ReviewRuleset + "`",
 			"Gate evaluation time (UTC): `" + m.EvaluatedAt.UTC().Format(time.RFC3339Nano) + "`",
 		}
 		for _, input := range m.Inputs {
@@ -463,6 +465,57 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 	pilotCommand(t, 2, "verify", "--bundle", bundle)
 }
 
+func TestReviewPilotRulesetProvenance(t *testing.T) {
+	_, _, inputs := pilotInputs(t)
+	root := t.TempDir()
+	run := append([]string{"run"}, inputs...)
+	run = append(run, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40))
+	original := filepath.Join(root, "original")
+	pilotCommand(t, 1, append(slices.Clone(run), "--output", original)...)
+
+	const later = "network-review/v999"
+	for _, tc := range []struct {
+		name, baseline, candidate, wantError string
+	}{
+		{name: "legacy reports", baseline: "", candidate: ""},
+		{name: "different recorded ruleset", baseline: later, candidate: later},
+		{name: "missing candidate ruleset", baseline: network.ReviewRuleset, candidate: "", wantError: "analysis ruleset differs"},
+		{name: "conflicting rulesets", baseline: network.ReviewRuleset, candidate: later, wantError: "analysis ruleset differs"},
+		{name: "malformed ruleset", baseline: "network-review/v0", candidate: "network-review/v0", wantError: "invalid analysis ruleset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := filepath.Join(t.TempDir(), "review")
+			pilotCommand(t, 1, append(slices.Clone(run), "--output", bundle)...)
+			for name, ruleset := range map[string]string{"baseline.json": tc.baseline, "candidate.json": tc.candidate} {
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(pilotRead(t, filepath.Join(bundle, name)), &fields); err != nil {
+					t.Fatal(err)
+				}
+				if ruleset == "" {
+					delete(fields, "analysis_ruleset")
+				} else {
+					fields["analysis_ruleset"] = json.RawMessage(strconv.Quote(ruleset))
+				}
+				rewritePilotReport(t, bundle, name, fields)
+			}
+			if tc.wantError != "" {
+				pilotFailure(t, tc.wantError, "verify", "--bundle", bundle)
+				return
+			}
+			archive := filepath.Join(t.TempDir(), "review.zip")
+			pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", archive)
+			pilotCommand(t, 0, "verify", "--archive", archive)
+			raw := pilotCommand(t, 0, "diff", "--before", original, "--after", archive)
+			var diff reviewbundle.BundleComparison
+			if err := json.Unmarshal(raw, &diff); err != nil || diff.Before.AnalysisRuleset != network.ReviewRuleset ||
+				diff.After.AnalysisRuleset != tc.candidate ||
+				slices.Contains(diff.Limitations, "analysis_ruleset_changed") != (tc.candidate != "") {
+				t.Fatalf("incorrect ruleset comparison: %s (%v)", raw, err)
+			}
+		})
+	}
+}
+
 func TestReviewPilotIncompatibleHistory(t *testing.T) {
 	_, profile, inputs := pilotInputs(t)
 	root := t.TempDir()
@@ -481,7 +534,7 @@ func TestReviewPilotIncompatibleHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(rawFields, "review_required_path_rows")
-	rewriteCandidate(t, legacy, rawFields)
+	rewritePilotReport(t, legacy, "candidate.json", rawFields)
 	pilotCommand(t, 0, "verify", "--bundle", legacy)
 	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
 	pilotWrite(t, gate, append(pilotRead(t, gate), '\n'))
@@ -502,7 +555,7 @@ func TestReviewPilotIncompatibleHistory(t *testing.T) {
 		}
 	}
 	rawFields["review_required_path_rows"] = json.RawMessage(`[999999]`)
-	rewriteCandidate(t, legacy, rawFields)
+	rewritePilotReport(t, legacy, "candidate.json", rawFields)
 	pilotFailure(t, "invalid required path row", "verify", "--bundle", legacy)
 	metadata := filepath.Join(newer, "review.json")
 	old := pilotRead(t, metadata)
@@ -775,7 +828,7 @@ func TestReviewPilotHistoryWorkerOrdering(t *testing.T) {
 	}
 }
 
-func rewriteCandidate(t *testing.T, bundle string, fields map[string]json.RawMessage) {
+func rewritePilotReport(t *testing.T, bundle, report string, fields map[string]json.RawMessage) {
 	t.Helper()
 	encoded, err := json.Marshal(fields)
 	if err != nil {
@@ -787,7 +840,7 @@ func rewriteCandidate(t *testing.T, bundle string, fields map[string]json.RawMes
 		t.Fatal(err)
 	}
 	for i, art := range meta.Artifacts {
-		if art.Name == "candidate.json" {
+		if art.Name == report {
 			meta.Artifacts[i].Bytes = len(encoded)
 			meta.Artifacts[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256(encoded))
 		}
@@ -796,7 +849,7 @@ func rewriteCandidate(t *testing.T, bundle string, fields map[string]json.RawMes
 	if err != nil {
 		t.Fatal(err)
 	}
-	pilotWrite(t, filepath.Join(bundle, "candidate.json"), encoded)
+	pilotWrite(t, filepath.Join(bundle, report), encoded)
 	pilotWrite(t, metadata, raw)
 }
 

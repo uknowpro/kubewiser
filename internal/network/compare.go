@@ -9,6 +9,9 @@ import (
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
 
+// ReviewRuleset identifies the semantics of network comparisons and gate decisions.
+const ReviewRuleset = "network-review/v1"
+
 type EnvironmentInput struct {
 	Set         manifest.Set
 	Scope       InputScope
