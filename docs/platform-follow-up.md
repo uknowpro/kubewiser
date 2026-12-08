@@ -86,7 +86,7 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 
 #### Linux 소스 동시성 검증
 
-작업 111·113·117에서 `7051867` 소스를 Go 1.27.4로 격리 Linux amd64·arm64에서 실행했다. arm64는 전체 `go test -race`와 `go vet`를 통과했다. amd64는 CLI와 MCP의 네트워크 비교 결과를 대조하는 테스트 한 건이 15초의 고정 제한에 걸렸다. 두 CLI·MCP 결과 대조 테스트가 Go 테스트 실행기의 컨텍스트를 따르도록 수정했다. 수정 후 Windows의 전체 Go 테스트와 vet가 통과했다. [CLI·MCP 비교 회귀](../internal/cli/network_review_test.go)
+작업 111·113·117에서 `7051867` 소스를 Go 1.27.4로 격리 Linux amd64·arm64에서 실행했다. arm64는 전체 `go test -race`와 `go vet`를 통과했다. amd64는 CLI와 MCP의 네트워크 비교 결과를 대조하는 테스트 한 건이 15초의 고정 제한에 걸렸다. 두 CLI·MCP 결과 대조 테스트가 Go 테스트 실행기의 컨텍스트를 따르도록 수정했다. 수정 후 Windows의 전체 Go 테스트와 vet가 통과했다. 같은 수정 커밋 `f271f29`를 네트워크가 분리된 Linux amd64에서 Go 1.27.4로 다시 실행해 `go test -race -mod=readonly -count=1 -timeout=20m ./...`와 `go vet -mod=readonly ./...`가 모두 성공했다. [CLI·MCP 비교 회귀](../internal/cli/network_review_test.go)
 
 ### 다음 인수 순서
 
