@@ -114,11 +114,16 @@ func (p GatePolicy) Validate() error {
 	return nil
 }
 
-func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
-	failOn := policy.FailOn
-	if len(failOn) == 0 {
-		failOn = validGateConditions[:4]
+// EffectiveFailOn returns the configured blocking conditions or the defaults.
+func (p GatePolicy) EffectiveFailOn() []string {
+	if len(p.FailOn) == 0 {
+		return slices.Clone(validGateConditions[:4])
 	}
+	return slices.Clone(p.FailOn)
+}
+
+func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
+	failOn := policy.EffectiveFailOn()
 	gate := GateReport{Status: "passed", Decisions: []GateDecision{}}
 	exceptions := make(map[gateExceptionKey]GateException, len(policy.Exceptions))
 	for _, exception := range policy.Exceptions {

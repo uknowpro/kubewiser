@@ -73,9 +73,13 @@ mkdir -p reports
 
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
 
-정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 차단 건수, 새로 차단되거나 해결된 필수 경로 수를 표시한다. 이 명령의 종료 코드 0은 정책 비교가 완료됐다는 뜻이다. 실제 게이트의 통과·차단은 응답의 두 판정에서 확인한다.
+정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 적용된 차단 조건(`current_fail_on`·`proposed_fail_on`), 차단 건수와 필수 경로별 변화를 표시한다. 명령의 종료 코드 0은 비교가 완료됐다는 뜻이다. 게이트의 통과·차단은 `current.status`와 `proposed.status`에서 확인한다.
 
-게이트의 `fail_on`을 비우면 `target_policy_block`, `partial_backend_block`, `target_evidence_missing`, `cannot_compare`를 차단한다. 저장 관측의 드롭도 차단 대상으로 삼으려면 사용자 목록에 `target_observed_drop`을 포함한다. 각 정책은 프로필의 `gate`가 가리키는 파일에서 읽는다. 예외는 필수 경로, 조건, 담당자, 사유, UTC 만료일을 지정하며 필요하면 `starts_on`을 함께 지정한다. 시작일과 만료일을 모두 포함한 기간에 예외를 적용한다. 예외 시작 전에는 차단 판정과 예외 예정 상태가 함께 표시된다. 잘못된 규칙·경로·예외 값은 `fail_on[0]`이나 `exceptions[0].reason`처럼 JSON 위치를 통해 찾을 수 있다.
+`changes`에는 필수 지정 범위, 적용된 판정 또는 적용 예외의 메모가 달라진 경로가 나온다. `current_required_index`와 `proposed_required_index`는 각 정책의 `required` 목록에서 1부터 세는 번호다. 한쪽 번호가 빠지면 필수 경로가 추가되거나 제거된 경우다. 순서만 바뀐 경로는 생략한다. `blocking_transition`은 신규 차단(`new`), 유지 차단(`remaining`), 해소(`resolved`), 양쪽 모두 차단 없음(`none`)을 구분한다. 해소된 차단은 제안 정책에서 사라진 차단이다. 경로가 필수 목록에 남아 있는지, 예외나 차단 조건이 판정을 바꿨는지 확인한다. 변경된 예외의 시작일, 만료일 및 예정 여부를 확인할 수 있다. 담당자·사유 변경은 `exception_notes_changed`로 표시하고 원문과 경로 이름은 정책 파일에서 확인한다.
+
+정책 리뷰에는 두 SHA-256, 입력에 사용한 기준·후보 커밋, 평가 시점, 결정 근거를 남긴다. 변경된 차단 조건이나 예외가 검토를 통과하면 다음 검토 실행에서 보호된 기준 커밋의 게이트 SHA-256이 승인한 정책과 일치하는지 대조한다.
+
+게이트의 `fail_on`을 비우면 `target_policy_block`, `partial_backend_block`, `target_evidence_missing`, `cannot_compare`를 차단한다. 후보 정책이 통신을 거부하거나 일부 백엔드를 막는 경우, 후보 근거가 없거나 경로를 비교할 수 없는 경우에 해당한다. 비어 있지 않은 `fail_on`은 기본 목록을 대체한다. 기본 조건과 함께 저장 관측의 드롭을 차단하려면 네 기본 조건과 `target_observed_drop`을 모두 넣는다. 각 정책은 프로필의 `gate`가 가리키는 파일에서 읽는다. 예외는 필수 경로, 조건, 담당자, 사유, UTC 만료일을 지정하며 필요하면 `starts_on`을 함께 지정한다. 시작일과 만료일을 모두 포함한 기간에 예외를 적용한다. 예외 시작 전에는 차단 판정과 예외 예정 상태가 함께 표시된다. 잘못된 규칙·경로·예외 값은 `fail_on[0]`이나 `exceptions[0].reason`처럼 JSON 위치를 통해 찾을 수 있다.
 
 저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 경로별 `before_observed_verdicts`와 `after_observed_verdicts`는 전달·드롭의 총 레코드 수, 시각을 가진 수, 최초·최종 UTC 시각을 보여 준다. 국문·영문 HTML의 경로 근거에도 같은 값이 표시된다. 시각이 없는 레코드는 관측 건수에 포함되며 Summary에서 별도로 집계한다. 정책 판정은 공급한 정책 인벤토리를 기준으로 하고, Hubble 시각은 저장 레코드가 관측된 시점이다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
 

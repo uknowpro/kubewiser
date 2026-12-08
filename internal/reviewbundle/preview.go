@@ -11,16 +11,19 @@ import (
 )
 
 type GatePreview struct {
-	SchemaVersion          string    `json:"schema_version"`
-	EvaluatedAt            time.Time `json:"evaluated_at"`
-	Project                string    `json:"project"`
-	CurrentGateSHA256      string    `json:"current_gate_sha256"`
-	ProposedGateSHA256     string    `json:"proposed_gate_sha256"`
-	Current                Outcome   `json:"current"`
-	Proposed               Outcome   `json:"proposed"`
-	NewBlockingPaths       int       `json:"new_blocking_paths"`
-	RemainingBlockingPaths int       `json:"remaining_blocking_paths"`
-	ResolvedBlockingPaths  int       `json:"resolved_blocking_paths"`
+	SchemaVersion          string           `json:"schema_version"`
+	EvaluatedAt            time.Time        `json:"evaluated_at"`
+	Project                string           `json:"project"`
+	CurrentGateSHA256      string           `json:"current_gate_sha256"`
+	ProposedGateSHA256     string           `json:"proposed_gate_sha256"`
+	Current                Outcome          `json:"current"`
+	Proposed               Outcome          `json:"proposed"`
+	CurrentFailOn          []string         `json:"current_fail_on"`
+	ProposedFailOn         []string         `json:"proposed_fail_on"`
+	Changes                []GatePathChange `json:"changes"`
+	NewBlockingPaths       int              `json:"new_blocking_paths"`
+	RemainingBlockingPaths int              `json:"remaining_blocking_paths"`
+	ResolvedBlockingPaths  int              `json:"resolved_blocking_paths"`
 }
 
 func readGate(raw []byte, namespace string) (network.GatePolicy, error) {
@@ -82,6 +85,8 @@ func (run Prepared) PreviewGate(filename string, now time.Time) (GatePreview, er
 		SchemaVersion: SchemaVersion, Project: run.profile.Project, EvaluatedAt: now.UTC(),
 		CurrentGateSHA256: currentSHA, ProposedGateSHA256: digest(proposedRaw),
 		Current: outcome(current.Gate), Proposed: outcome(proposed.Gate),
+		CurrentFailOn: run.gate.EffectiveFailOn(), ProposedFailOn: proposedPolicy.EffectiveFailOn(),
+		Changes:          compareGatePaths(run.gate, proposedPolicy, current, proposed),
 		NewBlockingPaths: change.new, RemainingBlockingPaths: change.remaining, ResolvedBlockingPaths: change.resolved,
 	}, nil
 }

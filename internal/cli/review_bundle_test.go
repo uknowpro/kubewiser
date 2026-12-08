@@ -626,6 +626,97 @@ func TestReviewPilotGatePreview(t *testing.T) {
 		preview.ProposedGateSHA256 != fmt.Sprintf("%x", sha256.Sum256(proposed)) {
 		t.Fatalf("unexpected preview: %s (%v)", out, err)
 	}
+	wantDefaults := []string{"target_policy_block", "partial_backend_block", "target_evidence_missing", "cannot_compare"}
+	if !slices.Equal(preview.CurrentFailOn, wantDefaults) || !slices.Equal(preview.ProposedFailOn, []string{"target_observed_drop"}) ||
+		len(preview.Changes) != 1 {
+		t.Fatalf("unexpected gate scope or conditions: %s", out)
+	}
+	change := preview.Changes[0]
+	if change.CurrentRequiredIndex != 1 || change.ProposedRequiredIndex != 1 || change.BlockingTransition != "resolved" ||
+		!slices.Equal(change.Current, []reviewbundle.GatePreviewDecision{{Condition: "target_policy_block", Decision: "blocking"}}) ||
+		change.Proposed == nil || len(change.Proposed) != 0 {
+		t.Fatalf("unexpected resolved path: %+v", change)
+	}
+
+	for _, fallback := range []struct {
+		name   string
+		failOn json.RawMessage
+	}{
+		{name: "omitted"},
+		{name: "empty", failOn: json.RawMessage(`[]`)},
+	} {
+		t.Run(fallback.name, func(t *testing.T) {
+			delete(policy, "fail_on")
+			if fallback.failOn != nil {
+				policy["fail_on"] = fallback.failOn
+			}
+			proposed, err := json.Marshal(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pilotWrite(t, proposedFile, proposed)
+			out := pilotCommand(t, 0, args...)
+			var preview reviewbundle.GatePreview
+			if err := json.Unmarshal(out, &preview); err != nil || !slices.Equal(preview.ProposedFailOn, wantDefaults) ||
+				preview.Proposed.Status != "failed" || preview.RemainingBlockingPaths != 1 ||
+				preview.Changes == nil || len(preview.Changes) != 0 {
+				t.Fatalf("default policy behavior changed: %s (%v)", out, err)
+			}
+		})
+	}
+
+	var required []network.DependencyRef
+	if err := json.Unmarshal(policy["required"], &required); err != nil || len(required) != 1 {
+		t.Fatalf("bad fixture required paths: %v", err)
+	}
+	t.Run("required evidence missing", func(t *testing.T) {
+		missing := required[0]
+		missing.Destination.Name = "missing-service"
+		proposed, err := json.Marshal(network.GatePolicy{Required: []network.DependencyRef{required[0], missing}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, proposedFile, proposed)
+		out := pilotCommand(t, 0, args...)
+		var preview reviewbundle.GatePreview
+		if err := json.Unmarshal(out, &preview); err != nil || preview.NewBlockingPaths != 1 ||
+			preview.RemainingBlockingPaths != 1 || len(preview.Changes) != 1 {
+			t.Fatalf("unexpected preview for missing evidence: %s (%v)", out, err)
+		}
+		change := preview.Changes[0]
+		if change.CurrentRequiredIndex != 0 || change.ProposedRequiredIndex != 2 || change.BlockingTransition != "new" ||
+			!slices.Equal(change.Proposed, []reviewbundle.GatePreviewDecision{{Condition: "target_evidence_missing", Decision: "blocking"}}) ||
+			bytes.Contains(out, []byte(missing.Destination.Name)) {
+			t.Fatalf("unexpected missing-evidence change: %s", out)
+		}
+	})
+
+	exception := network.GateException{Path: required[0], Condition: "target_policy_block",
+		Owner: "private-owner", Reason: "private-note", StartsOn: "2000-01-01", ExpiresOn: "2200-01-01"}
+	policy["exceptions"], err = json.Marshal([]network.GateException{exception})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposed, err = json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, proposedFile, proposed)
+	out = pilotCommand(t, 0, args...)
+	if err := json.Unmarshal(out, &preview); err != nil || preview.Proposed.Status != "passed" || len(preview.Changes) != 1 ||
+		preview.ResolvedBlockingPaths != 1 || preview.Changes[0].BlockingTransition != "resolved" ||
+		!slices.Equal(preview.Changes[0].Proposed, []reviewbundle.GatePreviewDecision{{
+			Condition: exception.Condition, Decision: "accepted_exception",
+			ExceptionStartsOn: exception.StartsOn, ExceptionExpiresOn: exception.ExpiresOn,
+		}}) {
+		t.Fatalf("unexpected preview for active exception: %s (%v)", out, err)
+	}
+	for _, hidden := range []string{"private-owner", "private-note", required[0].Destination.Name} {
+		if bytes.Contains(out, []byte(hidden)) {
+			t.Fatalf("gate preview exposed %q", hidden)
+		}
+	}
+
 	if !bytes.Equal(raw, pilotRead(t, gate)) {
 		t.Fatal("gate preview modified the trusted policy")
 	}
