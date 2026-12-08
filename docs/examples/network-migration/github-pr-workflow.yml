@@ -1,0 +1,13 @@
+name: Kubewiser network pilot
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  kubewiser-pilot:
+    # Replace KUBEWISER_COMMIT_SHA with the full SHA from the engine repository.
+    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@KUBEWISER_COMMIT_SHA
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: observe

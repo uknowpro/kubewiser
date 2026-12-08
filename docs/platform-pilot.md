@@ -109,24 +109,16 @@ Hubble 흐름의 UUID가 유효하면 캡처별로 UUID가 있는 흐름 레코�
 
 ## PR에 적용
 
-기준 브랜치에 리뷰 프로필과 게이트 정책을 먼저 넣는다. 아래 파일을 호출 저장소의 `.github/workflows`에 두고 예시의 `KUBEWISER_COMMIT_SHA`를 이 기능이 포함된 신뢰된 Kubewiser의 전체 커밋 SHA로 바꾼다. 재사용 워크플로가 그 커밋의 소스로 분석기를 빌드한다. 이 예제는 GitHub.com의 `pull_request` 이벤트를 사용한다.
+기준 브랜치에 리뷰 프로필과 게이트 정책을 먼저 넣는다. [GitHub.com 호출 예제](examples/network-migration/github-pr-workflow.yml)를 호출 저장소의 `.github/workflows/network-review.yml`로 복사한다. `KUBEWISER_COMMIT_SHA`에는 호출 저장소에서 접근 가능한 엔진 저장소의 전체 커밋 SHA를 넣는다. 재사용 워크플로가 그 커밋의 소스로 분석기를 빌드한다. 합성 파일럿에는 예제 폴더의 `before.yaml`, `before.jsonl`, `after.yaml`, `review-profile.json`, `ci-gate.json`을 같은 상대 경로에 둔다. 첫 통과 기준안을 만들려면 기준 브랜치의 `after.yaml`을 `before.yaml`과 같은 내용으로 두고, 차단 후보에는 예제 `after.yaml`을 적용한다. [GitHub 재사용 워크플로](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
 
-```yaml
-name: Network change review
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
-permissions:
-  contents: read
-jobs:
-  network-review:
-    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@KUBEWISER_COMMIT_SHA
-    with:
-      profile: docs/examples/network-migration/review-profile.json
-      mode: observe
-```
+`observe`에서는 정책 차단을 보고서에 남기고 검사를 성공 처리한다. 입력과 실행 오류는 검사 실패로 처리한다. 기준안과 차단 사례의 팀 검토가 끝나면 `block`과 대상 브랜치의 필수 검사를 구성한다. 기준 브랜치에 반영된 정책 변경은 다음 검토부터 적용된다.
 
-`observe`에서는 정책 차단도 검토 결과로 기록하고, 실행 오류는 검사 실패로 처리한다. 기준안과 예상 차단안이 각각 의도대로 평가되고 팀이 파일럿 산출물을 확인한 뒤 `block`과 브랜치의 필수 검사를 구성한다. 기준 브랜치에 반영된 정책 변경은 다음 검토부터 사용한다. 이 예제는 PR의 기준·후보 커밋을 비교하며 병합 큐를 사용하는 저장소는 별도 `merge_group` 검사가 필요하다. [GitHub 재사용 워크플로](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub 필수 워크플로 규칙](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+| 대상 브랜치의 병합 방식 | 파일럿 적용 |
+| --- | --- |
+| PR 검사로 병합 | 관찰 실행에서 GitHub Checks에 표시된 실제 작업 이름과 앱을 기록한다. 같은 이름을 쓰는 다른 워크플로가 없는지 확인한 뒤 승인된 이름을 필수 검사로 설정한다. |
+| GitHub 병합 큐 | 현재 PR 파일럿은 관찰 검사로 사용한다. 큐의 합성 커밋에는 `merge_group`의 검사 생성과 결과 보고를 별도로 검증한 뒤 필수 검사를 적용한다. |
+
+브랜치 보호 변경은 승인된 대상 브랜치에서 전환과 복귀를 각각 확인한다. [GitHub 브랜치 보호와 검사 이름](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) · [GitHub 병합 큐의 필수 검사](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#configuring-continuous-integration-ci-workflows-for-merge-queues)
 
 기준 브랜치의 `.github/CODEOWNERS`에 실제 팀 계정과 프로젝트 경로를 지정한다. 브랜치 규칙에서 코드 소유자 승인을 요구하면 아래 파일을 수정하는 PR에 같은 검토 기준을 적용할 수 있다. [GitHub CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
 

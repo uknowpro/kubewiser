@@ -62,6 +62,7 @@ KW_OUTPUT="$scratch/pass"
 bash "$runner" evaluate >/dev/null
 grep -qx 'review_code=0' "$GITHUB_OUTPUT"
 KW_MODE=block KW_REVIEW_CODE=0 expect_exit 0 bash "$runner" conclude
+KW_MODE=observe KW_REVIEW_CODE=0 expect_exit 0 bash "$runner" conclude
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
 
 cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
@@ -176,10 +177,20 @@ for side in base candidate; do
   grep -Fq 'Rerun the workflow if the PR still has the same base and candidate revisions' "$scratch/$side-checkout.md"
 done
 expect_exit 2 bash "$runner" checkout-failure base invalid
-KW_MODE=observe KW_REVIEW_CODE=1 expect_exit 0 bash "$runner" conclude
 KW_MODE=block KW_REVIEW_CODE=1 expect_exit 1 bash "$runner" conclude
 KW_MODE=unknown KW_REVIEW_CODE=1 expect_exit 2 bash "$runner" conclude
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
+
+# A fresh observation run keeps the blocked policy verdict and allows the check.
+KW_MODE=observe KW_GITHUB_RUN_ID=443 GITHUB_STEP_SUMMARY="$scratch/recovery.md" \
+  GITHUB_OUTPUT="$scratch/recovery-outputs" KW_OUTPUT="$scratch/recovery" bash "$runner" evaluate >/dev/null
+grep -qx 'review_code=1' "$scratch/recovery-outputs"
+grep -Fq 'Candidate | failed | 1 | 1' "$scratch/recovery.md"
+grep -Fq '/actions/runs/443/attempts/1' "$scratch/recovery.md"
+grep -Fxq "$input_hash_line" "$scratch/recovery.md"
+KW_MODE=observe KW_REVIEW_CODE=1 expect_exit 0 bash "$runner" conclude
+"$KW_BINARY" review verify --bundle "$scratch/recovery" >/dev/null
+test "$("${checksum[@]}" -- "$KW_OUTPUT/review.json")" = "$first_meta_hash"
 
 # The CLI is stubbed at the API boundary so these cases never contact GitHub.
 export KW_BASE_BRANCH=main
@@ -215,9 +226,11 @@ KW_BASE_ROOT="$scratch/missing" expect_exit 2 bash "$runner" evaluate
 printf 'bad manifest: [\n' >"$head_files/after.yaml"
 commit_all "$KW_HEAD_ROOT" 'Malformed candidate input'
 KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
-expect_exit 2 bash "$runner" evaluate
-test ! -e "$KW_OUTPUT"
-test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+for mode in observe block; do
+  KW_MODE="$mode" expect_exit 2 bash "$runner" evaluate
+  test ! -e "$KW_OUTPUT"
+  test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+done
 
 cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
 commit_all "$KW_HEAD_ROOT" 'Restore the blocked candidate manifests'
