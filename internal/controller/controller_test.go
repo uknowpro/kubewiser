@@ -141,10 +141,14 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 		success.GateResourceVersion != "34" || success.LastSuccess == nil || len(success.Rows) == 0 {
 		t.Fatalf("recovered review omitted expected evidence: %+v", success)
 	}
+	evaluationSeconds := c.Metrics.evaluationSeconds
 	run(time.Minute+time.Second, "ReviewComplete")
-	if gets != 6 || updates != 2 || c.Metrics.attempts != 2 || c.Metrics.completed != 1 ||
-		c.Metrics.evaluations != 2 || c.Metrics.evaluationSeconds <= 0 {
+	if gets != 6 || updates != 2 {
 		t.Fatalf("duplicate reconcile reached the API: %d gets, %d updates", gets, updates)
+	}
+	if c.Metrics.attempts != 2 || c.Metrics.completed != 1 || c.Metrics.evaluations != 2 || c.Metrics.evaluationSeconds != evaluationSeconds {
+		t.Fatalf("duplicate reconcile changed evaluation metrics: %d attempts, %d completed, %d evaluations, %g seconds (was %g)",
+			c.Metrics.attempts, c.Metrics.completed, c.Metrics.evaluations, c.Metrics.evaluationSeconds, evaluationSeconds)
 	}
 	request.SetGeneration(2)
 	conflict = true
