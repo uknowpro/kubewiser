@@ -32,9 +32,9 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 ## ✨ 주요 기능
 
-**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
+**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
-**공개 릴리스와 소스 빌드.** 공개된 `v0.3.0-alpha.3`에서는 `plan upgrade --network-review`로 독립 네트워크 검토를 실행합니다. 소스에서 빌드하면 [PR 검토 파일럿](#pr-review-pilot)의 기준·후보 게이트 비교, ZIP 검증, 관찰 집계와 로컬 이력 조회를 사용할 수 있습니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
+**공개 릴리스와 소스 빌드.** 공개된 `v0.3.0-alpha.3`에서는 `plan upgrade --network-review`로 독립 네트워크 검토를 실행합니다. 소스에서 빌드하면 [PR 검토 파일럿](#pr-review-pilot)의 기준·후보 게이트 비교, ZIP 검증, 관찰 집계와 로컬 이력 조회를 사용할 수 있습니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility) · [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
@@ -739,4 +739,4 @@ go vet ./...
 
 ## 라이선스
 
-프로젝트 이용 조건은 [Kubewiser 라이선스](LICENSE), 의존성과 내장 Kubernetes 스키마의 조건은 [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)를 확인하세요.
+Kubewiser에는 MIT 라이선스가 적용됩니다. 의존성과 내장 Kubernetes 스키마의 조건은 제3자 고지에서 확인할 수 있습니다. [MIT 라이선스](LICENSE) · [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)

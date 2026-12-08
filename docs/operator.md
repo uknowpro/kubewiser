@@ -57,6 +57,16 @@ In a separate network-isolated Linux guest, K3s 1.35.0 with containerd 2.2.0 sch
 
 A later isolated K3s run used the image exported by BuildKit and the CLI from the same release checkout. The operator stopped with one gate block recorded. During the stop, the target ConfigMap was removed and the last review status stayed available. After restart, the next attempt reported `EvidenceMissing` and kept the previous `lastSuccess`. Restoring the target ConfigMap with the passing manifest produced a new resource version and a successful review in the same `NetworkReview` generation. The saved status and the offline CLI summary agreed on the image’s version and commit. [Build and runtime evidence](platform-follow-up.md#operator-이미지-재현)
 
+## Backup and restore
+
+Keep the deployed chart version, Operator image digest and Helm values together. Save each review’s `spec`, the data in its current, target and gate ConfigMaps, and the completed `NetworkReview` object as JSON. Save any PR review ZIP that belongs to the same change and record its SHA-256 alongside it. Inspect exported values and input data before transferring a backup. Record who owns the backup and set retention and recovery objectives for the deployment.
+
+If inputs or the Operator are unavailable, verify a retained PR ZIP with `kubewiser review verify --archive FILE` and open its HTML report. Read the saved cluster decision with `kubewiser review operator --input FILE`. Each contains evidence from the time it was generated.
+
+For a restore rehearsal, use an isolated test cluster and keep the original namespace name. The Operator scopes the analysis to its namespace, so a different name can change which saved workloads it evaluates. Install the chart with the saved values and verify the intended image digest. Recreate the ConfigMaps from their saved data and the `NetworkReview` from its saved `spec`. Let the Operator compute status for the restored objects. Compare input bytes, counts and the gate result with the original evidence, and verify the copied ZIP against its recorded checksum. Check that the status points to the restored input resource versions. Record the elapsed time to a completed review.
+
+Before upgrading, record the current Helm revision and save a completed review. After the upgrade, confirm that the new Operator processes the same resource and that reports still open. To roll back, use `helm rollback RELEASE REVISION -n NAMESPACE --wait`. Verify the running image and settings, then wait for the restored version to complete a review and compare the gate result with the saved result. Keep the saved reports for audit. [Helm rollback reference](https://helm.sh/docs/helm/helm_rollback/)
+
 ## OpenShift monitoring
 
 With User Workload Monitoring enabled, set `monitoring.enabled=true` for the namespaced Service and ServiceMonitor. Set `monitoring.alertsEnabled=true` for PrometheusRule resources. The controller exposes aggregate metrics for pending requests, missing ConfigMaps, missing path evidence, blocking gate decisions, attempts and failures, and oldest and latest successful reviews. Metrics have no workload or destination labels. Set `spec.gateConfigMap` to a local ConfigMap containing `gate.json` to monitor checks for required paths. Use a staleness threshold above the expected reconciliation interval.

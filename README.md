@@ -32,9 +32,9 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 ## ✨ Features
 
-**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. See the [network review and demo](docs/network-review.md), [optional operator](docs/operator.md), and [14-stage implementation scope](docs/workload-assurance-roadmap.md).
+**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
 
-**Release and source builds.** The published `v0.3.0-alpha.3` includes standalone network review through `plan upgrade --network-review`. The [PR review pilot](#pr-review-pilot) is available from a source build and adds base/candidate gate comparisons, ZIP verification, observation reports and searchable local history. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility)
+**Release and source builds.** The published `v0.3.0-alpha.3` includes standalone network review through `plan upgrade --network-review`. The [PR review pilot](#pr-review-pilot) is available from a source build and adds base/candidate gate comparisons, ZIP verification, observation reports and searchable local history. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility) · [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
 
 | Feature | What you can do |
 | --- | --- |
@@ -695,4 +695,4 @@ Report reproducible problems through [GitHub Issues](https://github.com/uknowpro
 
 ## License
 
-See the [Kubewiser license](LICENSE) for project terms and [third-party notices](THIRD_PARTY_NOTICES.txt) for dependencies and embedded Kubernetes schemas.
+Kubewiser is licensed under the MIT License. The third-party notices list the terms for dependencies and embedded Kubernetes schemas. [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
