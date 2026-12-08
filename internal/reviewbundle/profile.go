@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	SchemaVersion    = "v1"
-	multiFileProfile = "v2"
-	maxSettings      = 64 << 10
+	SchemaVersion   = "v1"
+	extendedProfile = "v2"
+	maxSettings     = 64 << 10
 )
 
 var (
@@ -32,11 +32,12 @@ var (
 )
 
 type source struct {
-	Manifest        string   `json:"manifest,omitempty"`
-	Manifests       []string `json:"manifests,omitempty"`
-	Flows           string   `json:"flows,omitempty"`
-	FlowCapture     string   `json:"flow_capture,omitempty"`
-	PolicyInventory bool     `json:"policy_inventory_complete"`
+	Manifest        string     `json:"manifest,omitempty"`
+	Manifests       []string   `json:"manifests,omitempty"`
+	Helm            *helmInput `json:"helm,omitempty"`
+	Flows           string     `json:"flows,omitempty"`
+	FlowCapture     string     `json:"flow_capture,omitempty"`
+	PolicyInventory bool       `json:"policy_inventory_complete"`
 }
 
 type profile struct {
@@ -58,6 +59,7 @@ type Prepared struct {
 	gate          network.GatePolicy
 	before, after network.EvaluatedEnvironment
 	inputs        []InputDigest
+	helm          []HelmEvidence
 }
 
 func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepared, error) {
@@ -75,12 +77,12 @@ func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepa
 		return run, fmt.Errorf("invalid review profile JSON")
 	}
 	p := run.profile
-	if (p.SchemaVersion != SchemaVersion && p.SchemaVersion != multiFileProfile) ||
+	if (p.SchemaVersion != SchemaVersion && p.SchemaVersion != extendedProfile) ||
 		!labelPattern.MatchString(p.Project) || !labelPattern.MatchString(p.Namespace) {
 		return run, fmt.Errorf("review profile requires schema_version v1 or v2 and valid project and namespace labels")
 	}
-	if p.SchemaVersion == SchemaVersion && (p.Before.Manifests != nil || p.After.Manifests != nil) {
-		return run, fmt.Errorf("manifest lists require review profile schema_version v2")
+	if p.SchemaVersion == SchemaVersion && (p.Before.Manifests != nil || p.After.Manifests != nil || p.Before.Helm != nil || p.After.Helm != nil) {
+		return run, fmt.Errorf("manifest lists and Helm input require review profile schema_version v2")
 	}
 	raw, err = run.readInput(root, p.Gate, "gate", manifest.MaxFile)
 	if err != nil {
@@ -108,14 +110,27 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 		return empty, fmt.Errorf("open %s input root", role)
 	}
 	defer root.Close()
-	set, err := run.readManifests(ctx, root, role, src)
-	if err != nil {
-		return empty, err
-	}
-	input := network.EnvironmentInput{Set: set, Scope: network.InputScope{
+	input := network.EnvironmentInput{Scope: network.InputScope{
 		InputKind: "manifest", Project: run.profile.Project, Environment: role,
 		Namespace: run.profile.Namespace, PoliciesKnown: src.PolicyInventory,
 	}}
+	if src.Helm != nil {
+		if src.Manifest != "" || src.Manifests != nil {
+			return empty, fmt.Errorf("%s requires one manifest, a list of manifests, or a Helm chart", role)
+		}
+		rendered, err := run.readHelm(ctx, root, role, *src.Helm)
+		if err != nil {
+			return empty, err
+		}
+		input.Set = rendered.Set
+		input.Scope.InputKind = "helm"
+		input.Scope.CoverageIssues = rendered.Unchecked
+	} else {
+		input.Set, err = run.readManifests(ctx, root, role, src)
+		if err != nil {
+			return empty, err
+		}
+	}
 	if src.FlowCapture != "" && src.Flows == "" {
 		return empty, fmt.Errorf("%s flow capture requires saved flows", role)
 	}
@@ -212,7 +227,7 @@ func (run Prepared) Compare(beforeRef, afterRef string, github GitHubRun, now ti
 		network.ApplyGate(report, run.gate, now)
 	}
 	result := newResult(run, beforeRef, afterRef, now.UTC(), baseline, candidate)
-	if run.profile.SchemaVersion == multiFileProfile || github != (GitHubRun{}) {
+	if run.profile.SchemaVersion == extendedProfile || github != (GitHubRun{}) {
 		result.SchemaVersion = extendedBundleVersion
 		result.InputSetSHA256 = inputSetDigest(result.Inputs)
 	}

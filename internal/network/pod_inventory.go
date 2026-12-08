@@ -6,7 +6,6 @@ import (
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	core "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
@@ -93,8 +92,15 @@ func topOwner(ref Workload, resources map[Workload]indexedResource) (Workload, b
 }
 
 func serviceSelects(service core.Service, pod core.Pod) bool {
-	return service.Spec.Type != core.ServiceTypeExternalName && service.Namespace == pod.Namespace &&
-		len(service.Spec.Selector) > 0 && labels.SelectorFromSet(service.Spec.Selector).Matches(labels.Set(pod.Labels))
+	if service.Spec.Type == core.ServiceTypeExternalName || service.Namespace != pod.Namespace || len(service.Spec.Selector) == 0 {
+		return false
+	}
+	for key, value := range service.Spec.Selector {
+		if label, ok := pod.Labels[key]; !ok || label != value {
+			return false
+		}
+	}
+	return true
 }
 
 func effectiveProtocol(protocol core.Protocol) string {

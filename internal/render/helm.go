@@ -6,13 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/uknowpro/kubewiser/internal/manifest"
-	"github.com/uknowpro/kubewiser/internal/scan"
-	"github.com/uknowpro/kubewiser/internal/schema"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/engine"
 	"io"
 	"log"
 	"os"
@@ -20,6 +13,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/scan"
+	"github.com/uknowpro/kubewiser/internal/schema"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 )
 
 type Options struct {
@@ -41,24 +42,26 @@ type Result struct {
 var renderMu sync.Mutex
 
 func Render(ctx context.Context, o Options) (Result, error) {
-	// Helm can log raw merged values through the standard logger. Serialize rendering
-	// and suppress those library diagnostics; CLI errors are returned separately.
-	renderMu.Lock()
-	defer renderMu.Unlock()
-	oldWriter := log.Writer()
-	log.SetOutput(io.Discard)
-	defer log.SetOutput(oldWriter)
+	return renderChart(ctx, o, func() (*chart.Chart, error) {
+		return loadLocalChart(ctx, o.Chart)
+	}, func() ([]byte, error) {
+		if o.Values == "" {
+			return nil, nil
+		}
+		return manifest.ReadBounded(o.Values, manifest.MaxFile)
+	})
+}
 
-	r := Result{Release: o.Release, Namespace: o.Namespace, Target: o.Target, APIVersions: o.APIVersions, Unchecked: []string{"lookup returns no live data; Helm values.schema.json validation is skipped to prevent remote schema resolution", "Capabilities use explicit target version/API overrides; no cluster discovery, hooks execution or dependency downloads"}}
-	if o.Chart == "" || o.Release == "" || o.Namespace == "" {
-		return r, fmt.Errorf("local chart, release and namespace required")
+func loadLocalChart(ctx context.Context, dir string) (*chart.Chart, error) {
+	if dir == "" {
+		return nil, fmt.Errorf("local chart, release and namespace required")
 	}
-	st, e := os.Stat(o.Chart)
+	st, e := os.Stat(dir)
 	if e != nil || !st.IsDir() {
-		return r, fmt.Errorf("chart must be a local unpacked directory")
+		return nil, fmt.Errorf("chart must be a local unpacked directory")
 	}
 	total := int64(0)
-	e = filepath.WalkDir(o.Chart, func(path string, d os.DirEntry, e error) error {
+	e = filepath.WalkDir(dir, func(path string, d os.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
@@ -81,11 +84,31 @@ func Render(ctx context.Context, o Options) (Result, error) {
 		return ctx.Err()
 	})
 	if e != nil {
-		return r, e
+		return nil, e
 	}
-	c, e := loader.Load(o.Chart)
+	loaded, err := loader.Load(dir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load local chart")
+	}
+	return loaded, nil
+}
+
+func renderChart(ctx context.Context, o Options, load func() (*chart.Chart, error), readValues func() ([]byte, error)) (Result, error) {
+	// Helm can log raw merged values through the standard logger. Serialize rendering
+	// and suppress those library diagnostics; CLI errors are returned separately.
+	renderMu.Lock()
+	defer renderMu.Unlock()
+	oldWriter := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(oldWriter)
+
+	r := Result{Release: o.Release, Namespace: o.Namespace, Target: o.Target, APIVersions: o.APIVersions, Unchecked: []string{"lookup returns no live data; Helm values.schema.json validation is skipped to prevent remote schema resolution", "Capabilities use explicit target version/API overrides; no cluster discovery, hooks execution or dependency downloads"}}
+	if o.Release == "" || o.Namespace == "" {
+		return r, fmt.Errorf("local chart, release and namespace required")
+	}
+	c, e := load()
 	if e != nil {
-		return r, fmt.Errorf("cannot load local chart")
+		return r, e
 	}
 	if e = checkDeps(c); e != nil {
 		return r, e
@@ -93,11 +116,11 @@ func Render(ctx context.Context, o Options) (Result, error) {
 	r.ChartName = c.Metadata.Name
 	r.ChartVersion = c.Metadata.Version
 	vals := map[string]any{}
-	if o.Values != "" {
-		b, e := manifest.ReadBounded(o.Values, manifest.MaxFile)
-		if e != nil {
-			return r, e
-		}
+	b, e := readValues()
+	if e != nil {
+		return r, e
+	}
+	if b != nil {
 		r.ValuesSHA = fmt.Sprintf("%x", sha256.Sum256(b))
 		v, e := chartutil.ReadValues(b)
 		if e != nil {
@@ -154,7 +177,7 @@ func Render(ctx context.Context, o Options) (Result, error) {
 		if size > manifest.MaxTotal {
 			return r, fmt.Errorf("render output limit exceeded")
 		}
-		s, e := manifest.Decode(ctx, b, "helm:"+k)
+		s, e := manifest.Decode(ctx, b, "helm:"+filepath.ToSlash(k))
 		if e != nil {
 			return r, e
 		}
@@ -163,7 +186,7 @@ func Render(ctx context.Context, o Options) (Result, error) {
 		r.Set.Issues = append(r.Set.Issues, s.Issues...)
 	}
 	for _, f := range c.CRDObjects() {
-		s, e := manifest.Decode(ctx, f.File.Data, "helm:"+f.Filename)
+		s, e := manifest.Decode(ctx, f.File.Data, "helm:"+filepath.ToSlash(f.Filename))
 		if e != nil {
 			return r, e
 		}

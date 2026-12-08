@@ -85,10 +85,12 @@ func TestReviewPilotBundles(t *testing.T) {
 
 	partial := filepath.Join(output, "incomplete")
 	pilotWrite(t, filepath.Join(partial, "baseline.json"), []byte("{}"))
+	pilotWrite(t, filepath.Join(output, "unrelated", "notes.txt"), []byte("keep"))
 	historyRaw := pilotCommand(t, 0, "list", "--root", output, "--project", "demo-app", "--status", "failed", "--limit", "1")
 	var history reviewbundle.History
 	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Entries) != 1 ||
-		history.Entries[0].ID != blocked.ID || len(history.Invalid) != 0 {
+		history.Entries[0].ID != blocked.ID || len(history.Invalid) != 0 ||
+		!slices.Equal(history.Incomplete, []string{"incomplete"}) {
 		t.Fatalf("unexpected review history: %s", historyRaw)
 	}
 	link, err := url.Parse(history.Entries[0].Report)
@@ -369,6 +371,77 @@ func TestReviewPilotGatePreview(t *testing.T) {
 	pilotCommand(t, 2, args...)
 }
 
+func TestReviewPilotHelmInput(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	chart := filepath.Join(after, "파일럿 차트")
+	const metadata = "apiVersion: v2\nname: network-pilot\nversion: 0.1.0\n"
+	pilotWrite(t, filepath.Join(chart, "Chart.yaml"), []byte(metadata))
+	pilotWrite(t, filepath.Join(chart, ".helmignore"), []byte("templates/ignore.yaml\n"))
+	pilotWrite(t, filepath.Join(chart, "templates", "ignore.yaml"), []byte("deliberately invalid: ["))
+	original := pilotRead(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"))
+	docs := bytes.Split(bytes.ReplaceAll(original, []byte("\r\n"), []byte("\n")), []byte("\n---\n"))
+	for i, doc := range docs {
+		if bytes.Contains(doc, []byte("kind: NetworkPolicy")) {
+			doc = []byte("{{ if .Values.isolateAPI }}\n" + string(doc) + "\n{{ end }}\n")
+		}
+		pilotWrite(t, filepath.Join(chart, "templates", fmt.Sprintf("object-%d.yaml", i)), doc)
+	}
+	config := string(pilotRead(t, profile))
+	config = strings.Replace(config, `"schema_version": "v1"`, `"schema_version": "v2"`, 1)
+	config = strings.Replace(config, `"manifest": "docs/examples/network-migration/after.yaml"`,
+		`"helm": {"chart":"파일럿 차트","values":"review-values.yaml","release":"review","target_version":"1.32.0"}`, 1)
+	pilotWrite(t, profile, []byte(config))
+
+	run := func(values []byte, code int) (reviewbundle.Metadata, string) {
+		t.Helper()
+		pilotWrite(t, filepath.Join(after, "review-values.yaml"), values)
+		out := filepath.Join(t.TempDir(), "rendered")
+		raw := pilotCommand(t, code, append(append([]string{"run"}, inputs...),
+			"--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", out)...)
+		var m reviewbundle.Metadata
+		if err := json.Unmarshal(raw, &m); err != nil || m.SchemaVersion != "v2" || len(m.Helm) != 1 {
+			t.Fatalf("unexpected Helm review: %s (%v)", raw, err)
+		}
+		want := fmt.Sprintf("%x", sha256.Sum256(values))
+		if !slices.Contains(m.Inputs, reviewbundle.InputDigest{Role: "after.helm.values", SHA256: want}) {
+			t.Fatalf("missing values hash: %+v", m.Inputs)
+		}
+		pilotCommand(t, 0, "verify", "--bundle", out)
+		return m, out
+	}
+	blocked, out := run([]byte("isolateAPI: true\nmarker: private-values\n"), 1)
+	helm := blocked.Helm[0]
+	if helm.Environment != "after" || helm.Chart != "network-pilot" || helm.ChartVersion != "0.1.0" ||
+		helm.Release != "review" || helm.Target != "1.32.0" || len(helm.RenderedSHA256) != 64 {
+		t.Fatalf("unexpected Helm evidence: %+v", helm)
+	}
+	report := pilotRead(t, filepath.Join(out, "candidate.json"))
+	if !bytes.Contains(report, []byte(`"input_kind": "helm"`)) ||
+		!bytes.Contains(report, []byte("helm:network-pilot/templates/")) ||
+		bytes.Contains(report, []byte("private-values")) || bytes.Contains(report, []byte(after)) {
+		t.Fatalf("missing template attribution or disclosed source data: %s", report)
+	}
+	pilotWrite(t, filepath.Join(chart, "templates", "ignore.yaml"), []byte("still ignored: ["))
+	passed, _ := run([]byte("isolateAPI: false\n"), 0)
+	chartSHA := ""
+	for _, input := range blocked.Inputs {
+		if input.Role == "after.helm.chart" {
+			chartSHA = input.SHA256
+		}
+	}
+	if len(chartSHA) != 64 || !slices.Contains(passed.Inputs, reviewbundle.InputDigest{Role: "after.helm.chart", SHA256: chartSHA}) ||
+		helm.RenderedSHA256 == passed.Helm[0].RenderedSHA256 {
+		t.Fatalf("incorrect chart or rendered digests: %+v and %+v", blocked, passed)
+	}
+
+	pilotWrite(t, filepath.Join(chart, "Chart.yaml"), []byte(metadata+"dependencies:\n- name: fixture-child\n  version: 0.1.0\n  repository: https://example.invalid/charts\n"))
+	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
+	pilotWrite(t, filepath.Join(chart, "charts", "fixture-child", "Chart.yaml"), []byte("apiVersion: v2\nname: fixture-child\nversion: 0.1.0\n"))
+	pilotCommand(t, 0, append([]string{"validate"}, inputs...)...)
+	pilotWrite(t, profile, []byte(strings.Replace(config, "파일럿 차트", "../outside", 1)))
+	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
+}
+
 func TestReviewPilotOperatorStatus(t *testing.T) {
 	input := filepath.Join(t.TempDir(), "status.json")
 	initial := string(pilotRead(t, filepath.Join(pilotExample, "operator-status.json")))
@@ -432,7 +505,7 @@ func pilotCommand(t *testing.T, want int, args ...string) []byte {
 	return out.Bytes()
 }
 
-func pilotRead(t *testing.T, name string) []byte {
+func pilotRead(t testing.TB, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(name)
 	if err != nil {
@@ -441,7 +514,7 @@ func pilotRead(t *testing.T, name string) []byte {
 	return data
 }
 
-func pilotWrite(t *testing.T, name string, data []byte) {
+func pilotWrite(t testing.TB, name string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 		t.Fatal(err)

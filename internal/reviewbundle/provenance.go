@@ -31,7 +31,12 @@ func validGitHubRepository(repository string) bool {
 
 func inputSetDigest(inputs []InputDigest) string {
 	sorted := slices.Clone(inputs)
-	slices.SortFunc(sorted, func(a, b InputDigest) int { return cmp.Compare(a.Role, b.Role) })
+	slices.SortFunc(sorted, func(a, b InputDigest) int {
+		if a.Role == b.Role {
+			return cmp.Compare(a.SHA256, b.SHA256)
+		}
+		return cmp.Compare(a.Role, b.Role)
+	})
 	raw, _ := json.Marshal(sorted)
 	return digest(raw)
 }

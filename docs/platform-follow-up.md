@@ -9,12 +9,12 @@
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단과 근거 요약](../internal/reviewbundle/bundle.go) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [팀 인수와 운용 절차](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) | 실제 Actions 실행 정보와 산출물 대조 |
-| 06 매니페스트와 오프라인 Helm 입력 | [범위가 고정된 v2 파일 목록](../internal/reviewbundle/manifests.go) | 파일럿 팀 차트의 렌더러 연계 및 입력 호환 |
+| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷과 출력 해시](../internal/reviewbundle/helm.go) | 실제 팀 차트의 렌더링과 외부에서 생성한 YAML의 출처 |
 | 07 Hubble 증거와 관측 범위 | [관측 기간, 부분 수집 및 흐름 없음 요약](../internal/reviewbundle/evidence.go) | 선택한 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [동일 입력에서의 게이트 변경 미리보기](../internal/reviewbundle/preview.go) | 팀 필수 경로와 정책 규칙 관리 |
-| 09 번들 저장과 이동 | [압축 해제 없이 ZIP 검증](../internal/reviewbundle/archive.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
+| 09 번들 저장과 이동 | [ZIP 검증](../internal/reviewbundle/archive.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
 | 10 검토 이력과 비교 | [저장소, PR, 커밋, 시점 필터](../internal/reviewbundle/history.go) | 팀 이력에서 두 번들의 상세 변화와 만료 |
-| 11 성능과 실패 복구 | 이 단계의 대표 업무 입력은 파일럿에서 선정 | 시간·메모리·취소·재시도 실측 |
+| 11 성능과 실패 복구 | [합성 입력의 단계별 벤치마크](../internal/cli/review_benchmark_test.go) | 실제 팀 입력의 시간·메모리·취소·재시도 실측 |
 | 12 CLI와 CI 회귀 | [호스팅 CI에 넣은 셸 회귀](../.github/workflows/ci.yml) · [CLI 회귀 테스트](../internal/cli/review_bundle_test.go) | 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
 | 13–18 팀 도입과 공유 서비스 | 첫 파일럿의 운용 결과로 필요 범위를 결정 | 두 번째 팀, 권한·보관 정책, 반복 조회 수요 |
 | 19–23 분석 확장과 운영 | 실제 입력·테스트 클러스터·반복 검토 수요별로 착수 | 분석 우선 영역, 수집 대상, Operator와 모니터링 사용 여부 |
@@ -25,3 +25,21 @@
 `go test -count=1 ./...`과 `go vet ./...`로 기존 CLI와 비교 엔진을 함께 확인한다. `scripts/verify-pr-review.sh`는 Git 체크아웃을 고정해 정상·차단·오류와 기준 정책 선택을 재현한다. `TestReviewPilot` 계열은 ZIP과 디렉터리의 검증 일치, 누락과 변조, 경로 경계, v1 및 v2 형식, 재실행 출처, 파일 목록과 게이트 미리보기를 대조한다.
 
 이번 변경은 Windows amd64 전체 Go 테스트와 vet, Windows 386의 CLI·번들 테스트, 네트워크를 분리한 Linux amd64의 파일럿 테스트를 통과했다. 임시 Git 저장소에서 실제 실행 셸을 재현했고 GitHub Actions YAML의 정적 검사도 통과했다. 호스팅된 첫 PR과 실제 사용자의 보고서 접근은 [파일럿 인수 절차](platform-pilot-acceptance.md)에서 확인한다.
+
+## 합성 입력 성능 기준
+
+기본 네트워크 사례와 그 사례에 Pod 100개, 요청 흐름 100건을 추가한 입력을 비교했다. 2026-12-08 Windows amd64에서 Go 1.27.4로 각 항목을 5회 측정했다. 메모리는 연산당 누적 할당량이다.
+
+| 처리 단계 | 기본 입력 시간 | Pod 100개 추가 시간 | Pod 100개 추가 할당량 |
+| --- | ---: | ---: | ---: |
+| 입력 준비와 정책 인벤토리 | 2.38 ms | 12.94 ms | 9.41 MB |
+| 기준과 후보 비교 | 0.02 ms | 0.30 ms | 0.53 MB |
+| 국문·영문 HTML 생성 | 0.28 ms | 3.68 ms | 6.94 MB |
+| 번들 저장 | 2.78 ms | 5.10 ms | 1.32 MB |
+| 번들 검증 | 1.60 ms | 3.20 ms | 2.05 MB |
+
+```sh
+go test -run '^$' -bench BenchmarkReviewPipeline -benchtime 5x -benchmem ./internal/cli
+```
+
+Pod 100개 입력을 50회씩 프로파일링해 준비 단계의 Service 셀렉터 생성과 HTML의 행별 번역표 생성이 주요 할당 지점임을 확인했다. 두 할당을 줄인 뒤 같은 입력에서 준비 단계는 9.35 MB에서 6.60 MB로, 두 언어의 HTML 생성은 6.96 MB에서 2.64 MB로 줄었다. 같은 실행에서 준비 시간은 14.35 ms에서 12.65 ms로, HTML 생성 시간은 3.71 ms에서 1.73 ms로 줄었다. 위 5회 측정표는 최적화 전 기준이다.

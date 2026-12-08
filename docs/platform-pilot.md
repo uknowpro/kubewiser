@@ -28,7 +28,25 @@ mkdir -p reports
 
 ### 입력 프로필
 
-`project`와 `namespace`는 각각 소문자 DNS 레이블을 쓴다. `v1` 프로필의 `before.manifest`와 `after.manifest`는 각 체크아웃에서 찾는다. 한 파일에 여러 YAML 문서를 넣을 수 있다. `v2` 프로필은 각 환경의 `manifest` 또는 `manifests`를 받는다. `manifests`에는 최대 64개의 YAML·JSON 파일을 지정할 수 있고, 정렬된 경로 순서로 읽는다. 같은 리소스를 여러 번 지정하면 입력 오류로 표시한다. 선택 필드 `flows`는 저장한 Hubble JSONL, `flow_capture`는 수집 범위를 기록한 JSON이다. `gate`는 프로필이 들어 있는 디렉터리를 기준으로 찾는다. 경로는 슬래시로 구분한 상대경로를 사용한다. 대상의 정책 목록을 빠짐없이 제공했을 때 해당 입력의 `policy_inventory_complete`를 켠다.
+`project`와 `namespace`는 각각 소문자 DNS 레이블을 쓴다. `v1` 프로필의 `before.manifest`와 `after.manifest`는 각 체크아웃에서 찾는다. 한 파일에 여러 YAML 문서를 넣을 수 있다. `v2`의 `manifests`에는 최대 64개의 YAML·JSON 파일을 지정할 수 있고, 정렬된 경로 순서로 읽는다. 같은 리소스를 여러 번 지정하면 입력 오류로 표시한다. 선택 필드 `flows`는 저장한 Hubble JSONL, `flow_capture`는 수집 범위를 기록한 JSON이다. `gate`는 프로필이 들어 있는 디렉터리를 기준으로 찾는다. 경로는 슬래시로 구분한 상대경로를 사용한다. 대상의 정책 목록을 빠짐없이 제공했을 때 해당 입력의 `policy_inventory_complete`를 켠다.
+
+`v2` 프로필은 환경별로 `manifest`, `manifests`, `helm` 중 하나를 지정한다. 아래는 후보안을 Helm으로 읽는 설정이다.
+
+```json
+{
+  "after": {
+    "helm": {
+      "chart": "deploy/chart",
+      "values": "deploy/review-values.yaml",
+      "release": "app-review",
+      "target_version": "1.32.0"
+    },
+    "policy_inventory_complete": true
+  }
+}
+```
+
+차트와 선택 사항인 values 파일은 해당 체크아웃 안에 둔다. 차트 의존성은 해당 차트의 `charts/` 아래에 풀어 둔다. 렌더러는 `.helmignore`를 적용해 파일을 메모리에 고정하고 기존 오프라인 Helm 엔진에 전달한다. 번들에 차트 스냅샷과 values의 SHA-256, 릴리스 이름, 목표 버전, 렌더링 결과 해시를 남긴다. 근거 경로는 차트 안의 템플릿 위치를 가리키고 줄 번호는 렌더링한 YAML을 기준으로 한다. 시간이나 난수를 쓰는 템플릿을 다시 렌더링할 때는 입력 해시와 결과 해시를 함께 대조한다.
 
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
 
@@ -79,7 +97,7 @@ Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. �
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. `--commit`으로 기준 또는 후보 커밋, `--since`로 RFC 3339 평가 시점의 하한을 필터링할 수 있다. 손상된 번들은 따로 표시한다.
+HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. `--commit`으로 기준 또는 후보 커밋, `--since`로 RFC 3339 평가 시점의 하한을 필터링할 수 있다. 번들 파일만 남고 완료 메타데이터가 없는 디렉터리는 `incomplete`, 메타데이터가 있지만 검증에 실패한 번들은 `invalid`에 표시한다.
 
 ## 반복 검토가 필요한 팀
 

@@ -36,6 +36,7 @@ type History struct {
 	SchemaVersion string         `json:"schema_version"`
 	Entries       []HistoryEntry `json:"entries"`
 	Invalid       []string       `json:"invalid"`
+	Incomplete    []string       `json:"incomplete,omitempty"`
 }
 
 func List(dirname string, filter HistoryFilter) (History, error) {
@@ -79,6 +80,9 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 		}
 		_, err = bundle.Lstat(metadataFile)
 		if errors.Is(err, fs.ErrNotExist) {
+			if hasReviewFiles(bundle) {
+				history.Incomplete = append(history.Incomplete, name)
+			}
 			bundle.Close()
 			continue
 		}
@@ -118,7 +122,20 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 		history.Entries = append(history.Entries, review.HistoryEntry)
 	}
 	slices.Sort(history.Invalid)
+	slices.Sort(history.Incomplete)
 	return history, nil
+}
+
+func hasReviewFiles(root *os.Root) bool {
+	if _, err := root.Lstat(pendingMetadataFile); err == nil {
+		return true
+	}
+	for _, name := range reportNames {
+		if _, err := root.Lstat(name); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (f HistoryFilter) matches(m Metadata, status string) bool {
@@ -143,6 +160,7 @@ var historyHTML = template.Must(template.New("history").Parse(`<!doctype html>
 <tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}{{end}}</td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
 {{else}}<p>조건에 맞는 검토 결과가 없습니다.</p>{{end}}
 {{if .Invalid}}<h2>검증에 실패한 번들</h2><ul>{{range .Invalid}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Incomplete}}<h2>완성 표시가 없는 번들</h2><ul>{{range .Incomplete}}<li>{{.}}</li>{{end}}</ul>{{end}}
 </main></body></html>
 `))
 

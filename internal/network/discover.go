@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net"
 	"net/netip"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/scan"
@@ -276,6 +278,10 @@ func configEvidence(resource manifest.Resource, key, kind, environmentKey string
 func evidenceFile(s string) string {
 	if s == "" {
 		return ""
+	}
+	if virtual, ok := strings.CutPrefix(s, "helm:"); ok && virtual != "." && fs.ValidPath(virtual) &&
+		!strings.ContainsAny(virtual, `:\`) && strings.IndexFunc(virtual, unicode.IsControl) < 0 {
+		return s
 	}
 	return filepath.Base(filepath.FromSlash(strings.ReplaceAll(s, "\\", "/")))
 }

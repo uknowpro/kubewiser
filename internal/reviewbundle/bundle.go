@@ -17,7 +17,10 @@ import (
 	"github.com/uknowpro/kubewiser/internal/network"
 )
 
-const metadataFile = "review.json"
+const (
+	metadataFile        = "review.json"
+	pendingMetadataFile = ".review.pending"
+)
 
 var reportNames = []string{"baseline.json", "candidate.json", "review.ko.html", "review.en.html", "summary.md"}
 
@@ -34,22 +37,23 @@ type Artifact struct {
 }
 
 type Metadata struct {
-	SchemaVersion  string        `json:"schema_version"`
-	ID             string        `json:"id"`
-	EvaluatedAt    time.Time     `json:"evaluated_at"`
-	Project        string        `json:"project"`
-	Namespace      string        `json:"namespace"`
-	BeforeRef      string        `json:"before_ref"`
-	AfterRef       string        `json:"after_ref"`
-	ToolVersion    string        `json:"tool_version"`
-	ToolCommit     string        `json:"tool_commit"`
-	Baseline       Outcome       `json:"baseline"`
-	Candidate      Outcome       `json:"candidate"`
-	ExitCode       int           `json:"exit_code"`
-	Inputs         []InputDigest `json:"inputs"`
-	Artifacts      []Artifact    `json:"artifacts"`
-	GitHub         *GitHubRun    `json:"github,omitempty"`
-	InputSetSHA256 string        `json:"input_set_sha256,omitempty"`
+	SchemaVersion  string         `json:"schema_version"`
+	ID             string         `json:"id"`
+	EvaluatedAt    time.Time      `json:"evaluated_at"`
+	Project        string         `json:"project"`
+	Namespace      string         `json:"namespace"`
+	BeforeRef      string         `json:"before_ref"`
+	AfterRef       string         `json:"after_ref"`
+	ToolVersion    string         `json:"tool_version"`
+	ToolCommit     string         `json:"tool_commit"`
+	Baseline       Outcome        `json:"baseline"`
+	Candidate      Outcome        `json:"candidate"`
+	ExitCode       int            `json:"exit_code"`
+	Inputs         []InputDigest  `json:"inputs"`
+	Artifacts      []Artifact     `json:"artifacts"`
+	GitHub         *GitHubRun     `json:"github,omitempty"`
+	InputSetSHA256 string         `json:"input_set_sha256,omitempty"`
+	Helm           []HelmEvidence `json:"helm,omitempty"`
 }
 
 type Result struct {
@@ -70,7 +74,7 @@ func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline
 			BeforeRef: beforeRef, AfterRef: afterRef, ToolVersion: buildinfo.Version, ToolCommit: buildinfo.Commit,
 			Baseline: outcome(baseline.Gate), Candidate: outcome(candidate.Gate),
 			ExitCode: exitCode(baseline.Gate.Blocking, candidate.Gate.Blocking),
-			Inputs:   slices.Clone(run.inputs),
+			Inputs:   slices.Clone(run.inputs), Helm: slices.Clone(run.helm),
 		},
 		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes,
 	}
@@ -108,15 +112,21 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 	if err != nil {
 		return m, err
 	}
+	return m, persistBundle(dirname, payloads, data, func(file *os.File, contents []byte) error {
+		_, err := file.Write(contents)
+		return err
+	})
+}
+
+func persistBundle(dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
 	if err := os.Mkdir(dirname, 0700); err != nil {
-		return m, fmt.Errorf("create a new output directory: %w", err)
+		return fmt.Errorf("create a new output directory: %w", err)
 	}
 	root, err := os.OpenRoot(dirname)
 	if err != nil {
 		_ = os.Remove(dirname)
-		return m, err
+		return err
 	}
-	const pending = ".review.pending"
 	created := make([]string, 0, len(reportNames)+1)
 	complete := false
 	defer func() {
@@ -136,7 +146,7 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 			return err
 		}
 		created = append(created, name)
-		_, err = f.Write(data)
+		err = writePayload(f, data)
 		closeErr := f.Close()
 		if err != nil {
 			return err
@@ -145,17 +155,17 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 	}
 	for i, payload := range payloads {
 		if err := write(reportNames[i], payload); err != nil {
-			return m, err
+			return err
 		}
 	}
-	if err := write(pending, data); err != nil {
-		return m, err
+	if err := write(pendingMetadataFile, metadata); err != nil {
+		return err
 	}
-	if err := root.Rename(pending, metadataFile); err != nil {
-		return m, err
+	if err := root.Rename(pendingMetadataFile, metadataFile); err != nil {
+		return err
 	}
 	complete = true
-	return m, nil
+	return nil
 }
 
 func encodeJSON(value any) ([]byte, error) {
@@ -271,17 +281,27 @@ func (m Metadata) checkReport(raw []byte, want Outcome, target string) error {
 		report.Gate == nil || outcome(report.Gate) != want ||
 		report.Before.Project != m.Project || report.After.Project != m.Project ||
 		report.Before.Namespace != m.Namespace || report.After.Namespace != m.Namespace ||
-		report.Before.Environment != "before" || report.After.Environment != target {
+		report.Before.Environment != "before" || report.After.Environment != target ||
+		report.Before.InputKind != m.inputKind("before") || report.After.InputKind != m.inputKind(target) {
 		return fmt.Errorf("report differs from metadata")
 	}
 	return nil
+}
+
+func (m Metadata) inputKind(side string) string {
+	for _, item := range m.Helm {
+		if item.Environment == side {
+			return "helm"
+		}
+	}
+	return "manifest"
 }
 
 func (m Metadata) validate() error {
 	_, offset := m.EvaluatedAt.Zone()
 	switch m.SchemaVersion {
 	case SchemaVersion:
-		if m.GitHub != nil || m.InputSetSHA256 != "" {
+		if m.GitHub != nil || m.InputSetSHA256 != "" || len(m.Helm) != 0 {
 			return fmt.Errorf("invalid v1 review provenance")
 		}
 	case extendedBundleVersion:
@@ -298,7 +318,17 @@ func (m Metadata) validate() error {
 		!m.Baseline.valid() || !m.Candidate.valid() || m.ExitCode != exitCode(m.Baseline.Blocking, m.Candidate.Blocking) {
 		return fmt.Errorf("invalid review metadata fields")
 	}
-	allowed := []string{"profile", "gate", "before.manifest", "after.manifest", "before.flows", "after.flows", "before.flow_capture", "after.flow_capture"}
+	helmSides := map[string]bool{}
+	for _, item := range m.Helm {
+		if (item.Environment != "before" && item.Environment != "after") || helmSides[item.Environment] ||
+			item.Chart == "" || len(item.Chart) > 256 || item.ChartVersion == "" || len(item.ChartVersion) > 256 ||
+			item.Release == "" || len(item.Release) > 53 || item.Target == "" || len(item.Target) > 32 || !validDigest(item.RenderedSHA256) {
+			return fmt.Errorf("invalid Helm review metadata")
+		}
+		helmSides[item.Environment] = true
+	}
+	allowed := []string{"profile", "gate", "before.manifest", "after.manifest", "before.flows", "after.flows", "before.flow_capture", "after.flow_capture",
+		"before.helm.chart", "after.helm.chart", "before.helm.values", "after.helm.values"}
 	seen := map[string]bool{}
 	indexed := map[string]int{}
 	for _, input := range m.Inputs {
@@ -317,9 +347,20 @@ func (m Metadata) validate() error {
 		}
 		seen[input.Role] = true
 	}
-	if !seen["profile"] || !seen["gate"] || !manifestRoles("before", seen, indexed["before"]) || !manifestRoles("after", seen, indexed["after"]) ||
-		seen["before.flow_capture"] && !seen["before.flows"] || seen["after.flow_capture"] && !seen["after.flows"] {
+	if !seen["profile"] || !seen["gate"] {
 		return fmt.Errorf("missing review input digests")
+	}
+	for _, side := range []string{"before", "after"} {
+		if seen[side+".flow_capture"] && !seen[side+".flows"] {
+			return fmt.Errorf("flow capture is missing its flow input digest")
+		}
+		if helmSides[side] {
+			if !seen[side+".helm.chart"] || seen[side+".manifest"] || indexed[side] != 0 {
+				return fmt.Errorf("inconsistent Helm and manifest input digests")
+			}
+		} else if seen[side+".helm.chart"] || seen[side+".helm.values"] || !manifestRoles(side, seen, indexed[side]) {
+			return fmt.Errorf("missing or inconsistent manifest input digests")
+		}
 	}
 	if m.SchemaVersion == extendedBundleVersion && m.InputSetSHA256 != inputSetDigest(m.Inputs) {
 		return fmt.Errorf("review input set digest mismatch")
