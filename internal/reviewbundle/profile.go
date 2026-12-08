@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	SchemaVersion = "v1"
-	maxSettings   = 64 << 10
+	SchemaVersion    = "v1"
+	multiFileProfile = "v2"
+	maxSettings      = 64 << 10
 )
 
 var (
@@ -31,10 +32,11 @@ var (
 )
 
 type source struct {
-	Manifest        string `json:"manifest"`
-	Flows           string `json:"flows,omitempty"`
-	FlowCapture     string `json:"flow_capture,omitempty"`
-	PolicyInventory bool   `json:"policy_inventory_complete"`
+	Manifest        string   `json:"manifest,omitempty"`
+	Manifests       []string `json:"manifests,omitempty"`
+	Flows           string   `json:"flows,omitempty"`
+	FlowCapture     string   `json:"flow_capture,omitempty"`
+	PolicyInventory bool     `json:"policy_inventory_complete"`
 }
 
 type profile struct {
@@ -73,29 +75,30 @@ func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepa
 		return run, fmt.Errorf("invalid review profile JSON")
 	}
 	p := run.profile
-	if p.SchemaVersion != SchemaVersion || !labelPattern.MatchString(p.Project) || !labelPattern.MatchString(p.Namespace) {
-		return run, fmt.Errorf("review profile requires schema_version v1 and valid project and namespace labels")
+	if (p.SchemaVersion != SchemaVersion && p.SchemaVersion != multiFileProfile) ||
+		!labelPattern.MatchString(p.Project) || !labelPattern.MatchString(p.Namespace) {
+		return run, fmt.Errorf("review profile requires schema_version v1 or v2 and valid project and namespace labels")
+	}
+	if p.SchemaVersion == SchemaVersion && (p.Before.Manifests != nil || p.After.Manifests != nil) {
+		return run, fmt.Errorf("manifest lists require review profile schema_version v2")
 	}
 	raw, err = run.readInput(root, p.Gate, "gate", manifest.MaxFile)
 	if err != nil {
 		return run, err
 	}
-	if strictJSON(raw, &run.gate) != nil {
-		return run, fmt.Errorf("invalid gate JSON")
-	}
-	if err := run.gate.Validate(); err != nil {
+	run.gate, err = readGate(raw, p.Namespace)
+	if err != nil {
 		return run, err
-	}
-	for _, required := range run.gate.Required {
-		if required.Workload.Namespace != p.Namespace {
-			return run, fmt.Errorf("gate workload must belong to the review namespace")
-		}
 	}
 	run.before, err = run.inspect(ctx, beforeRoot, "before", p.Before)
 	if err == nil {
 		run.after, err = run.inspect(ctx, afterRoot, "after", p.After)
 	}
 	return run, err
+}
+
+func (run Prepared) ProfileVersion() string {
+	return run.profile.SchemaVersion
 }
 
 func (run *Prepared) inspect(ctx context.Context, dirname, role string, src source) (network.EvaluatedEnvironment, error) {
@@ -105,23 +108,14 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 		return empty, fmt.Errorf("open %s input root", role)
 	}
 	defer root.Close()
-	extension := strings.ToLower(filepath.Ext(src.Manifest))
-	if extension != ".yaml" && extension != ".yml" && extension != ".json" {
-		return empty, fmt.Errorf("%s manifest must use .yaml, .yml or .json", role)
-	}
-	raw, err := run.readInput(root, src.Manifest, role+".manifest", manifest.MaxFile)
+	set, err := run.readManifests(ctx, root, role, src)
 	if err != nil {
 		return empty, err
 	}
-	input := network.EnvironmentInput{Scope: network.InputScope{
+	input := network.EnvironmentInput{Set: set, Scope: network.InputScope{
 		InputKind: "manifest", Project: run.profile.Project, Environment: role,
 		Namespace: run.profile.Namespace, PoliciesKnown: src.PolicyInventory,
 	}}
-	// Keep file paths out of reports while preserving evidence line numbers.
-	input.Set, err = manifest.Decode(ctx, raw, role+".manifest")
-	if err != nil || len(input.Set.Resources) == 0 || len(input.Set.Issues) != 0 {
-		return empty, fmt.Errorf("%s manifest is empty, malformed or exceeds analysis limits", role)
-	}
 	if src.FlowCapture != "" && src.Flows == "" {
 		return empty, fmt.Errorf("%s flow capture requires saved flows", role)
 	}
@@ -198,9 +192,12 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func (run Prepared) Compare(beforeRef, afterRef string, now time.Time) (Result, error) {
+func (run Prepared) Compare(beforeRef, afterRef string, github GitHubRun, now time.Time) (Result, error) {
 	if !refPattern.MatchString(beforeRef) || !refPattern.MatchString(afterRef) {
 		return Result{}, fmt.Errorf("enter full lower-case Git commit IDs with --before-ref and --after-ref")
+	}
+	if github != (GitHubRun{}) && !github.valid() {
+		return Result{}, fmt.Errorf("GitHub review metadata requires a repository, pull request, run ID and attempt")
 	}
 	options := network.CompareOptions{Required: run.gate.Required}
 	baseline, err := network.CompareInventory(run.before, run.before, options)
@@ -213,7 +210,14 @@ func (run Prepared) Compare(beforeRef, afterRef string, now time.Time) (Result, 
 	}
 	for _, report := range []*network.Comparison{&baseline, &candidate} {
 		network.ApplyGate(report, run.gate, now)
-		network.RedactComparisonAddresses(report)
 	}
-	return newResult(run, beforeRef, afterRef, now.UTC(), baseline, candidate), nil
+	result := newResult(run, beforeRef, afterRef, now.UTC(), baseline, candidate)
+	if run.profile.SchemaVersion == multiFileProfile || github != (GitHubRun{}) {
+		result.SchemaVersion = extendedBundleVersion
+		result.InputSetSHA256 = inputSetDigest(result.Inputs)
+	}
+	if github != (GitHubRun{}) {
+		result.GitHub = &github
+	}
+	return result, nil
 }

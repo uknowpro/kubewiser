@@ -1,0 +1,2 @@
+/scripts/run-review-pilot.sh text eol=lf
+/scripts/verify-pr-review.sh text eol=lf

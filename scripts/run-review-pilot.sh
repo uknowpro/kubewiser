@@ -3,8 +3,11 @@ set -euo pipefail
 
 evaluate() {
   local base head profile result
-  base="$(realpath -e -- "$KW_BASE_ROOT")"
-  head="$(realpath -e -- "$KW_HEAD_ROOT")"
+  local -a provenance=()
+  if ! base="$(realpath -e -- "$KW_BASE_ROOT")" || ! head="$(realpath -e -- "$KW_HEAD_ROOT")"; then
+    echo 'Both review checkouts must exist.' >&2
+    return 2
+  fi
   if [[ "$KW_PROFILE" = /* || -z "$KW_PROFILE" ]]; then
     echo 'The profile must be a relative path in the base checkout.' >&2
     return 2
@@ -20,9 +23,14 @@ evaluate() {
     return 2
   fi
 
+  if [[ -n "${KW_GITHUB_REPOSITORY:-}" || -n "${KW_GITHUB_PR:-}" ||
+        -n "${KW_GITHUB_RUN_ID:-}" || -n "${KW_GITHUB_RUN_ATTEMPT:-}" ]]; then
+    provenance=(--github-repository "${KW_GITHUB_REPOSITORY:-}" --github-pr "${KW_GITHUB_PR:-}"
+      --github-run-id "${KW_GITHUB_RUN_ID:-}" --github-run-attempt "${KW_GITHUB_RUN_ATTEMPT:-}")
+  fi
   result=0
   "$KW_BINARY" review run --profile "$profile" --before-root "$base" --after-root "$head" \
-    --before-ref "$KW_BASE_SHA" --after-ref "$KW_HEAD_SHA" --output "$KW_OUTPUT" || result=$?
+    --before-ref "$KW_BASE_SHA" --after-ref "$KW_HEAD_SHA" --output "$KW_OUTPUT" "${provenance[@]}" || result=$?
   if [[ "$result" != 0 && "$result" != 1 ]]; then
     echo 'Kubewiser could not complete the review.' >&2
     return 2

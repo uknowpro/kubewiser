@@ -15,8 +15,9 @@ import (
 const reviewHelp = `Offline PR review
   review validate --profile FILE --before-root DIR --after-root DIR
   review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR
-  review verify --bundle DIR
-  review list --root DIR [--project ID] [--status passed|failed] [--limit 20] [--format json|html]
+  review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE
+  review verify --bundle DIR | --archive ZIP
+  review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--since RFC3339] [--limit 20] [--format json|html]
   review operator --input SAVED_NETWORKREVIEW_JSON
 Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.`
 
@@ -53,17 +54,27 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		return fail(err)
 	}
 	switch subcommand {
-	case "validate", "run":
+	case "validate", "run", "preview-gate":
 		profile := flags.String("profile", "", "trusted review profile JSON")
 		before := flags.String("before-root", "", "before checkout directory")
 		after := flags.String("after-root", "", "after checkout directory")
 		required := []*string{profile, before, after}
 		var output, beforeRef, afterRef *string
+		var github reviewbundle.GitHubRun
+		var proposed *string
 		if subcommand == "run" {
 			output = flags.String("output", "", "new bundle directory")
 			beforeRef = flags.String("before-ref", "", "before commit SHA")
 			afterRef = flags.String("after-ref", "", "after commit SHA")
+			flags.StringVar(&github.Repository, "github-repository", "", "GitHub owner/repository for CI provenance")
+			flags.Uint64Var(&github.PullRequest, "github-pr", 0, "GitHub pull request number")
+			flags.Uint64Var(&github.RunID, "github-run-id", 0, "GitHub Actions run ID")
+			flags.Uint64Var(&github.RunAttempt, "github-run-attempt", 0, "GitHub Actions run attempt")
 			required = append(required, output, beforeRef, afterRef)
+		}
+		if subcommand == "preview-gate" {
+			proposed = flags.String("proposed-gate", "", "local proposed network gate")
+			required = append(required, proposed)
 		}
 		if err := parse(required...); err != nil {
 			return parseResult(err)
@@ -73,9 +84,16 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return fail(err)
 		}
 		if subcommand == "validate" {
-			return emit(out, errOut, map[string]string{"schema_version": reviewbundle.SchemaVersion, "status": "valid"}, "json", 0)
+			return emit(out, errOut, map[string]string{"schema_version": prepared.ProfileVersion(), "status": "valid"}, "json", 0)
 		}
-		result, err := prepared.Compare(*beforeRef, *afterRef, time.Now())
+		if subcommand == "preview-gate" {
+			result, err := prepared.PreviewGate(*proposed, time.Now())
+			if err != nil {
+				return fail(err)
+			}
+			return emit(out, errOut, result, "json", 0)
+		}
+		result, err := prepared.Compare(*beforeRef, *afterRef, github, time.Now())
 		if err != nil {
 			return fail(err)
 		}
@@ -96,19 +114,34 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		return emit(out, errOut, metadata, "json", metadata.ExitCode)
 	case "verify":
 		bundle := flags.String("bundle", "", "saved bundle directory")
-		if err := parse(bundle); err != nil {
+		archive := flags.String("archive", "", "ZIP containing the files of one saved review bundle")
+		if err := parse(); err != nil {
 			return parseResult(err)
 		}
-		metadata, err := reviewbundle.Verify(*bundle)
+		if (*bundle == "") == (*archive == "") {
+			return fail(fmt.Errorf("review verify requires exactly one of --bundle or --archive"))
+		}
+		var metadata reviewbundle.Metadata
+		var err error
+		if *bundle != "" {
+			metadata, err = reviewbundle.Verify(*bundle)
+		} else {
+			metadata, err = reviewbundle.VerifyArchive(*archive)
+		}
 		if err != nil {
 			return fail(err)
 		}
 		return emit(out, errOut, metadata, "json", 0)
 	case "list":
 		root := flags.String("root", "", "directory containing saved bundles")
-		project := flags.String("project", "", "project identifier filter")
-		status := flags.String("status", "", "overall passed or failed filter")
-		limit := flags.Int("limit", 20, "maximum rows (1–100)")
+		var filter reviewbundle.HistoryFilter
+		flags.StringVar(&filter.Project, "project", "", "project identifier filter")
+		flags.StringVar(&filter.Status, "status", "", "overall passed or failed filter")
+		flags.StringVar(&filter.Repository, "repository", "", "GitHub owner/repository filter")
+		flags.Uint64Var(&filter.PullRequest, "pr", 0, "GitHub pull request number filter")
+		flags.StringVar(&filter.Commit, "commit", "", "full base or head commit ID filter")
+		flags.IntVar(&filter.Limit, "limit", 20, "maximum rows (1–100)")
+		since := flags.String("since", "", "oldest evaluation time as RFC 3339")
 		format := flags.String("format", "json", "output json or html")
 		if err := parse(root); err != nil {
 			return parseResult(err)
@@ -116,7 +149,14 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if *format != "html" && *format != "json" {
 			return fail(fmt.Errorf("review list requires --format json|html"))
 		}
-		history, err := reviewbundle.List(*root, *project, *status, *limit)
+		if *since != "" {
+			parsed, err := time.Parse(time.RFC3339Nano, *since)
+			if err != nil {
+				return fail(fmt.Errorf("history requires --since as an RFC 3339 timestamp"))
+			}
+			filter.Since = parsed
+		}
+		history, err := reviewbundle.List(*root, filter)
 		if err != nil {
 			return fail(err)
 		}

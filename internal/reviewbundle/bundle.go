@@ -1,12 +1,14 @@
 package reviewbundle
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,29 +34,35 @@ type Artifact struct {
 }
 
 type Metadata struct {
-	SchemaVersion string        `json:"schema_version"`
-	ID            string        `json:"id"`
-	EvaluatedAt   time.Time     `json:"evaluated_at"`
-	Project       string        `json:"project"`
-	Namespace     string        `json:"namespace"`
-	BeforeRef     string        `json:"before_ref"`
-	AfterRef      string        `json:"after_ref"`
-	ToolVersion   string        `json:"tool_version"`
-	ToolCommit    string        `json:"tool_commit"`
-	Baseline      Outcome       `json:"baseline"`
-	Candidate     Outcome       `json:"candidate"`
-	ExitCode      int           `json:"exit_code"`
-	Inputs        []InputDigest `json:"inputs"`
-	Artifacts     []Artifact    `json:"artifacts"`
+	SchemaVersion  string        `json:"schema_version"`
+	ID             string        `json:"id"`
+	EvaluatedAt    time.Time     `json:"evaluated_at"`
+	Project        string        `json:"project"`
+	Namespace      string        `json:"namespace"`
+	BeforeRef      string        `json:"before_ref"`
+	AfterRef       string        `json:"after_ref"`
+	ToolVersion    string        `json:"tool_version"`
+	ToolCommit     string        `json:"tool_commit"`
+	Baseline       Outcome       `json:"baseline"`
+	Candidate      Outcome       `json:"candidate"`
+	ExitCode       int           `json:"exit_code"`
+	Inputs         []InputDigest `json:"inputs"`
+	Artifacts      []Artifact    `json:"artifacts"`
+	GitHub         *GitHubRun    `json:"github,omitempty"`
+	InputSetSHA256 string        `json:"input_set_sha256,omitempty"`
 }
 
 type Result struct {
 	Metadata
 	BaselineReport  network.Comparison
 	CandidateReport network.Comparison
+	pathChanges     blockingPathChanges
 }
 
 func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline, candidate network.Comparison) Result {
+	changes := compareBlockingPaths(baseline, candidate)
+	network.RedactComparisonAddresses(&baseline)
+	network.RedactComparisonAddresses(&candidate)
 	return Result{
 		Metadata: Metadata{
 			SchemaVersion: SchemaVersion, ID: strings.ToLower(rand.Text()), EvaluatedAt: now,
@@ -64,7 +72,7 @@ func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline
 			ExitCode: exitCode(baseline.Gate.Blocking, candidate.Gate.Blocking),
 			Inputs:   slices.Clone(run.inputs),
 		},
-		BaselineReport: baseline, CandidateReport: candidate,
+		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes,
 	}
 }
 
@@ -156,10 +164,43 @@ func encodeJSON(value any) ([]byte, error) {
 }
 
 func (r Result) summary() []byte {
-	return fmt.Appendf(nil, "## Kubewiser network review\n\nProject: `%s` · Review: `%s`\n\nBase: `%s` · Head: `%s`\n\n| Comparison | Gate | Blocking | Required |\n| --- | --- | ---: | ---: |\n| Baseline | %s | %d | %d |\n| Candidate | %s | %d | %d |\n",
-		r.Project, r.ID, r.BeforeRef, r.AfterRef,
+	var summary bytes.Buffer
+	overall := "passed"
+	if r.ExitCode != 0 {
+		overall = "blocked"
+	}
+	fmt.Fprintf(&summary, "## Kubewiser network review\n\nProject: `%s` · Review: `%s` · Overall gate: **%s**\n\nBase: `%s` · Head: `%s`\n\n| Comparison | Gate | Blocking | Required |\n| --- | --- | ---: | ---: |\n| Baseline | %s | %d | %d |\n| Candidate | %s | %d | %d |\n",
+		r.Project, r.ID, overall, r.BeforeRef, r.AfterRef,
 		r.Baseline.Status, r.Baseline.Blocking, r.Baseline.Required,
 		r.Candidate.Status, r.Candidate.Blocking, r.Candidate.Required)
+	if g := r.GitHub; g != nil {
+		fmt.Fprintf(&summary, "\n[Pull request #%d](https://github.com/%s/pull/%d) · [Actions run %d, attempt %d](https://github.com/%s/actions/runs/%d/attempts/%d)\n",
+			g.PullRequest, g.Repository, g.PullRequest, g.RunID, g.RunAttempt, g.Repository, g.RunID, g.RunAttempt)
+	}
+	fmt.Fprintf(&summary, "\n**Blocking required paths:** %d new, %d still blocking, %d resolved.\n",
+		r.pathChanges.new, r.pathChanges.remaining, r.pathChanges.resolved)
+	if r.Candidate.Blocking > 0 {
+		fmt.Fprint(&summary, "\n| Candidate row | Gate condition | Next check |\n| ---: | --- | --- |\n")
+		const limit = 8
+		written := 0
+		for _, decision := range r.CandidateReport.Gate.Decisions {
+			if !blocks(decision) {
+				continue
+			}
+			if written == limit {
+				break
+			}
+			fmt.Fprintf(&summary, "| %d | `%s` | `%s` |\n", decision.Row,
+				decision.Condition, r.CandidateReport.Rows[decision.Row-1].NextCheck)
+			written++
+		}
+		if remaining := r.Candidate.Blocking - written; remaining > 0 {
+			fmt.Fprintf(&summary, "\n%d more blocking decisions in the candidate report.\n", remaining)
+		}
+	}
+	writeEvidenceSummary(&summary, r.CandidateReport)
+	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Row numbers above are one-based in `candidate.json`. Review `baseline.json` for existing baseline findings.\n")
+	return summary.Bytes()
 }
 
 func Verify(dirname string) (Metadata, error) {
@@ -172,25 +213,29 @@ func Verify(dirname string) (Metadata, error) {
 }
 
 func verify(root *os.Root) (Metadata, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return Metadata{}, err
+	}
+	entries, err := dir.ReadDir(len(reportNames) + 2)
+	_ = dir.Close()
+	if err != nil || len(entries) != len(reportNames)+1 {
+		return Metadata{}, fmt.Errorf("unexpected directory contents or missing review artifact")
+	}
+	return verifyFiles(func(name string, limit int) ([]byte, error) { return readBundleFile(root, name, limit) })
+}
+
+func verifyFiles(read func(name string, limit int) ([]byte, error)) (Metadata, error) {
 	var m Metadata
-	raw, err := readBundleFile(root, metadataFile, maxSettings)
+	raw, err := read(metadataFile, maxSettings)
 	if err != nil || strictJSON(raw, &m) != nil {
 		return m, fmt.Errorf("missing or invalid review metadata")
 	}
 	if err := m.validate(); err != nil {
 		return m, err
 	}
-	dir, err := root.Open(".")
-	if err != nil {
-		return m, err
-	}
-	entries, err := dir.ReadDir(len(reportNames) + 2)
-	_ = dir.Close()
-	if err != nil || len(entries) != len(reportNames)+1 {
-		return m, fmt.Errorf("unexpected directory contents or missing review artifact")
-	}
 	for _, artifact := range m.Artifacts {
-		raw, err := readBundleFile(root, artifact.Name, artifact.Bytes)
+		raw, err := read(artifact.Name, artifact.Bytes)
 		if err != nil || len(raw) != artifact.Bytes || digest(raw) != artifact.SHA256 {
 			return m, fmt.Errorf("missing or modified review artifact %s", artifact.Name)
 		}
@@ -234,7 +279,19 @@ func (m Metadata) checkReport(raw []byte, want Outcome, target string) error {
 
 func (m Metadata) validate() error {
 	_, offset := m.EvaluatedAt.Zone()
-	if m.SchemaVersion != SchemaVersion || len(m.ID) != 26 || !labelPattern.MatchString(m.ID) ||
+	switch m.SchemaVersion {
+	case SchemaVersion:
+		if m.GitHub != nil || m.InputSetSHA256 != "" {
+			return fmt.Errorf("invalid v1 review provenance")
+		}
+	case extendedBundleVersion:
+		if (m.GitHub != nil && !m.GitHub.valid()) || !validDigest(m.InputSetSHA256) {
+			return fmt.Errorf("invalid v2 review provenance")
+		}
+	default:
+		return fmt.Errorf("unsupported review bundle schema")
+	}
+	if len(m.ID) != 26 || !labelPattern.MatchString(m.ID) ||
 		m.EvaluatedAt.IsZero() || offset != 0 || !labelPattern.MatchString(m.Project) || !labelPattern.MatchString(m.Namespace) ||
 		!refPattern.MatchString(m.BeforeRef) || !refPattern.MatchString(m.AfterRef) ||
 		len(m.ToolVersion) == 0 || len(m.ToolVersion) > 128 || (m.ToolCommit != "unknown" && !refPattern.MatchString(m.ToolCommit)) ||
@@ -243,15 +300,29 @@ func (m Metadata) validate() error {
 	}
 	allowed := []string{"profile", "gate", "before.manifest", "after.manifest", "before.flows", "after.flows", "before.flow_capture", "after.flow_capture"}
 	seen := map[string]bool{}
+	indexed := map[string]int{}
 	for _, input := range m.Inputs {
-		if !slices.Contains(allowed, input.Role) || seen[input.Role] || !validDigest(input.SHA256) {
+		if seen[input.Role] || !validDigest(input.SHA256) {
 			return fmt.Errorf("invalid review input digests")
+		}
+		if !slices.Contains(allowed, input.Role) {
+			side, rest, _ := strings.Cut(input.Role, ".")
+			suffix, matched := strings.CutPrefix(rest, "manifest.")
+			index, err := strconv.Atoi(suffix)
+			if m.SchemaVersion != extendedBundleVersion || (side != "before" && side != "after") || !matched ||
+				err != nil || strconv.Itoa(index) != suffix || index < 1 || index > maxManifestFiles {
+				return fmt.Errorf("invalid review input role")
+			}
+			indexed[side]++
 		}
 		seen[input.Role] = true
 	}
-	if !seen["profile"] || !seen["gate"] || !seen["before.manifest"] || !seen["after.manifest"] ||
+	if !seen["profile"] || !seen["gate"] || !manifestRoles("before", seen, indexed["before"]) || !manifestRoles("after", seen, indexed["after"]) ||
 		seen["before.flow_capture"] && !seen["before.flows"] || seen["after.flow_capture"] && !seen["after.flows"] {
 		return fmt.Errorf("missing review input digests")
+	}
+	if m.SchemaVersion == extendedBundleVersion && m.InputSetSHA256 != inputSetDigest(m.Inputs) {
+		return fmt.Errorf("review input set digest mismatch")
 	}
 	if len(m.Artifacts) != len(reportNames) {
 		return fmt.Errorf("invalid review artifact list")

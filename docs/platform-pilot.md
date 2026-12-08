@@ -28,9 +28,11 @@ mkdir -p reports
 
 ### 입력 프로필
 
-`schema_version`은 `v1`이다. `project`와 `namespace`는 각각 소문자 DNS 레이블을 쓴다. `before.manifest`와 `after.manifest`는 각 체크아웃에서 찾는다. 한 파일에 여러 YAML 문서를 넣을 수 있다. 선택 필드 `flows`는 저장한 Hubble JSONL, `flow_capture`는 그 수집 범위를 기록한 JSON이다. `gate`는 프로필이 들어 있는 디렉터리를 기준으로 찾는다. 경로는 슬래시로 구분한 상대경로를 사용한다. 실제로 대상의 정책 목록을 빠짐없이 제공했을 때 해당 입력의 `policy_inventory_complete`를 켠다.
+`project`와 `namespace`는 각각 소문자 DNS 레이블을 쓴다. `v1` 프로필의 `before.manifest`와 `after.manifest`는 각 체크아웃에서 찾는다. 한 파일에 여러 YAML 문서를 넣을 수 있다. `v2` 프로필은 각 환경의 `manifest` 또는 `manifests`를 받는다. `manifests`에는 최대 64개의 YAML·JSON 파일을 지정할 수 있고, 정렬된 경로 순서로 읽는다. 같은 리소스를 여러 번 지정하면 입력 오류로 표시한다. 선택 필드 `flows`는 저장한 Hubble JSONL, `flow_capture`는 수집 범위를 기록한 JSON이다. `gate`는 프로필이 들어 있는 디렉터리를 기준으로 찾는다. 경로는 슬래시로 구분한 상대경로를 사용한다. 대상의 정책 목록을 빠짐없이 제공했을 때 해당 입력의 `policy_inventory_complete`를 켠다.
 
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
+
+정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 차단 건수, 새로 차단되거나 해결된 필수 경로 수를 표시한다. 이 명령의 종료 코드 0은 정책 비교가 완료됐다는 뜻이다. 실제 게이트의 통과·차단은 응답의 두 판정에서 확인한다.
 
 ## PR에 적용
 
@@ -54,6 +56,8 @@ jobs:
 
 검토가 끝나면 실행의 Summary에서 두 게이트를, Artifacts에서 `kubewiser-network-review`를 확인한다. 관찰·차단 모드 모두 완성된 번들을 업로드하고 보존일은 14일이다. 팀의 장기 보관이 필요하면 접근 권한을 설정한 저장소에 ZIP을 내려받아 보관한다.
 
+Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. 후보 차단 행은 `candidate.json`의 1부터 시작하는 행 번호로 찾는다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md)
+
 ## 번들 및 이력
 
 | 파일 | 용도 |
@@ -64,15 +68,18 @@ jobs:
 | `review.ko.html`, `review.en.html` | 후보안의 정책 의도, 관측, 범위와 다음 확인을 보여 주는 정적 보고서 |
 | `summary.md` | PR의 두 판정에 대한 요약 |
 
-받은 ZIP은 검토마다 별도 하위 디렉터리에 푼다. 각 하위 디렉터리에 `review.json`과 위 다섯 파일이 있어야 한다. 번들 검증은 파일 무결성과 판정 일관성을 확인한다. 제작자 신원은 GitHub 실행 등 원래 배포 경로에서 확인한다. 팀이 신뢰하는 실행의 번들을 열고 공유한다.
+받은 ZIP은 `kubewiser review verify --archive review.zip`으로 압축을 풀기 전에 검증할 수 있다. 이력에서 열려면 검토마다 별도 하위 디렉터리에 푼다. ZIP과 각 하위 디렉터리의 최상위에는 `review.json`과 위 다섯 파일이 있어야 한다. 번들 검증은 파일 무결성과 판정 일관성을 확인한다. 제작자 신원은 GitHub 실행 등 원래 배포 경로에서 확인한다. 팀이 신뢰하는 실행의 번들을 열고 공유한다.
+
+로컬 `v1` 프로필 실행은 번들 `v1`을 생성한다. GitHub Actions 또는 `v2` 프로필은 입력 집합 SHA-256이 포함된 번들 `v2`를 생성하고, GitHub 실행인 경우 저장소, PR 번호, 실행 및 시도 번호도 기록한다. 두 시도의 입력 집합 해시가 같으면 분석기에 제공한 프로필·게이트·근거 파일 바이트가 같다. 평가 시점 및 도구 버전은 각 실행의 별도 필드에서 확인한다. 새 검증 명령은 두 번들 버전을 읽는다.
 
 ```sh
 ./kubewiser review verify --bundle reports/demo-blocked
 ./kubewiser review list --root reports --project demo-app --status failed
+./kubewiser review list --root reports --repository owner/repository --pr 17
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. 완성 표시 없는 디렉터리는 제외하고, 손상된 번들은 따로 표시한다.
+HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. `--commit`으로 기준 또는 후보 커밋, `--since`로 RFC 3339 평가 시점의 하한을 필터링할 수 있다. 손상된 번들은 따로 표시한다.
 
 ## 반복 검토가 필요한 팀
 
