@@ -12,7 +12,7 @@
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
-| 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [실제 GitHub 다운로드](#github-합성-pr-실행-기록) | 팀의 장기 보관 정책 |
+| 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [리뷰 인수 사본 검증](#브랜치-정리-뒤-인수-사본) | 팀의 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
 | 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) | macOS 네이티브, 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
@@ -79,6 +79,12 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 | --- | --- |
 | 표본 계획 | `ca33700f6dfbafee0064b5603b0b1c9718bb15c31db825d7a3751e229bfba6da` |
 | 실행 및 측정 기록 | `efe185d1c7ebae6aa3eea9cc060e5eb4eef6ace3a6bfe5011e972bee8d2b577a` |
+
+### 브랜치 정리 뒤 인수 사본
+
+합성 PR 세 건을 닫고 시험 브랜치를 삭제한 뒤 새 공개 Git 체크아웃에서 `refs/pull/1/head`, `refs/pull/2/head`, `refs/pull/3/head`와 과거 기준·후보 SHA를 가져왔다. 과거 기준 두 커밋의 게이트 해시는 위 실행 기록과 일치했다. 닫힌 PR의 Actions 실행에서 ZIP 열 개를 다시 내려받아 GitHub API의 SHA-256과 대조했다. 이 실행들의 아티팩트 만료일은 GitHub API 기준 2026-12-23 한국 시간이다. [최초 통과 실행](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) · [기준 전환 실행](https://github.com/uknowpro/kubewiser/actions/runs/48172280410)
+
+별도 인수 사본 `kubewiser-pilot-evidence-20261209.zip`에는 원본 ZIP, 검사별 검증 JSON, 관찰 계획·결과·집계와 GitHub 실행 정보를 담았다. 외부 ZIP의 SHA-256은 `f03b970672ada32d26cca7e56a36e4a1d7b262f89f64a2c8a7759e4e6ad06f64`이다. [검증된 패키지](#github-actions-패키지-예행연습)의 CLI로 원본 ZIP 열 개를 풀어 국문·영문 HTML과 검사·실행 정보를 확인했다. 같은 사본에서 PR #2의 마지막 시험 리비전 결과 두 개와 이전 결과 여섯 개를 구분했고, 최초 표본의 관찰 집계를 그대로 재현했다. 팀 리뷰어의 다운로드 권한과 인수 기록은 대상 팀에서 확인한다.
 
 ## 릴리스 준비 검증
 
