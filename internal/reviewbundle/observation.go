@@ -448,7 +448,7 @@ func openObservationBundle(ctx context.Context, root *os.Root, name string, expe
 			return verifiedReview{}, "", err
 		}
 		defer bundle.Close()
-		review, err := verify(bundle)
+		review, err := verifyDirectoryFiles(ctx, bundle, nil)
 		return review, "", err
 	}
 	if !info.Mode().IsRegular() {
@@ -460,7 +460,7 @@ func openObservationBundle(ctx context.Context, root *os.Root, name string, expe
 	}
 	defer file.Close()
 	if expectationFile == nil {
-		review, err := verifyArchiveFile(file, nil)
+		review, err := verifyArchiveFile(ctx, file, nil)
 		return review, "", err
 	}
 	if !relativePath(*expectationFile) {

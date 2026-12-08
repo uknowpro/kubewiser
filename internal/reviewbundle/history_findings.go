@@ -2,6 +2,7 @@ package reviewbundle
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -18,7 +19,7 @@ func firstHistoryBlock(report bundleReport) *HistoryFinding {
 	return nil
 }
 
-func historyRowAnchor(root *os.Root, directory string, row, size int, buffer []byte) bool {
+func historyRowAnchor(ctx context.Context, root *os.Root, directory string, row, size int, buffer []byte) bool {
 	bundle, err := root.OpenRoot(directory)
 	if err != nil {
 		return false
@@ -31,7 +32,7 @@ func historyRowAnchor(root *os.Root, directory string, row, size int, buffer []b
 	defer file.Close()
 	// Older bundles contain valid reports without row anchors. Read only the
 	// selected page's HTML and stop at the first exact row ID.
-	return containsReviewRow(io.LimitReader(file, int64(size)), row, buffer)
+	return containsReviewRow(bundleContextReader{ctx, io.LimitReader(file, int64(size))}, row, buffer)
 }
 
 func containsReviewRow(report io.Reader, row int, buffer []byte) bool {

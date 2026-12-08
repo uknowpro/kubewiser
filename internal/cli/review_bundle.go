@@ -182,9 +182,9 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			}
 			metadata, err = reviewbundle.VerifyExpectedArchive(ctx, *archive, expected)
 		} else if *bundle != "" {
-			metadata, err = reviewbundle.Verify(*bundle)
+			metadata, err = reviewbundle.VerifyContext(ctx, *bundle)
 		} else {
-			metadata, err = reviewbundle.VerifyArchive(*archive)
+			metadata, err = reviewbundle.VerifyArchiveContext(ctx, *archive)
 		}
 		if err != nil {
 			return fail(err)
@@ -218,7 +218,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err := parse(before, after); err != nil {
 			return parseResult(err)
 		}
-		result, err := reviewbundle.DiffBundles(*before, *after)
+		result, err := reviewbundle.DiffBundlesContext(ctx, *before, *after)
 		if err != nil {
 			return fail(err)
 		}

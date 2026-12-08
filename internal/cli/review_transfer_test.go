@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/reviewbundle"
 )
@@ -108,6 +110,115 @@ func TestReviewPilotPackAndMove(t *testing.T) {
 	if files, err := filepath.Glob(filepath.Join(scratch, ".kubewiser-pack-*")); err != nil || len(files) != 0 {
 		t.Fatalf("staged archive was not cleaned up: %v %v", files, err)
 	}
+}
+
+func TestReviewPilotCancellationDuringTransfer(t *testing.T) {
+	_, _, inputs := pilotInputs(t)
+	root := t.TempDir()
+	bundle := filepath.Join(root, "source")
+	run := append([]string{"run"}, inputs...)
+	raw := pilotCommand(t, 1, append(run, "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", bundle)...)
+	var metadata reviewbundle.Metadata
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	const report = "review.en.html"
+	reportPath := filepath.Join(bundle, report)
+	padding := make([]byte, 1<<20)
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := range padding {
+		padding[i] = 'a' + byte(random.IntN(26))
+	}
+	data := append(pilotRead(t, reportPath), []byte("\n<!-- test padding\n")...)
+	data = append(data, padding...)
+	data = append(data, []byte("\n-->\n")...)
+	pilotWrite(t, reportPath, data)
+	for i := range metadata.Artifacts {
+		if metadata.Artifacts[i].Name == report {
+			metadata.Artifacts[i].Bytes = len(data)
+			metadata.Artifacts[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, filepath.Join(bundle, "review.json"), raw)
+	keep := filepath.Join(root, "keep")
+	pilotWrite(t, keep, []byte("existing file"))
+
+	archive := filepath.Join(root, "review.zip")
+	output := filepath.Join(root, "extracted")
+	for _, tc := range []struct {
+		args    []string
+		writing string
+		output  string
+	}{
+		{[]string{"pack", "--bundle", bundle, "--output", archive}, filepath.Join(root, ".kubewiser-pack-*.tmp"), archive},
+		{[]string{"unpack", "--archive", archive, "--output", output}, filepath.Join(output, report), output},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			base, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx := &cancelWrittenTransfer{Context: base, cancel: cancel, pattern: tc.writing}
+			var out, stderr bytes.Buffer
+			if code := RunContext(ctx, append([]string{"review"}, tc.args...), &out, &stderr); code != 2 ||
+				out.Len() != 0 || !strings.Contains(stderr.String(), "review canceled") {
+				t.Fatalf("transfer cancellation returned %d: %s; %s", code, out.String(), stderr.String())
+			}
+			if ctx.written < 64<<10 || ctx.written >= int64(len(data)) {
+				t.Fatalf("cancellation did not occur during a partial write: %d bytes", ctx.written)
+			}
+			if _, err := os.Stat(tc.output); !os.IsNotExist(err) {
+				t.Fatalf("partial output remains: %v", err)
+			}
+			if files, err := filepath.Glob(filepath.Join(root, ".kubewiser-pack-*.tmp")); err != nil || len(files) != 0 {
+				t.Fatalf("partial ZIP remains: %v (%v)", files, err)
+			}
+			pilotCommand(t, 0, tc.args...)
+			if string(pilotRead(t, keep)) != "existing file" || !bytes.Equal(pilotRead(t, reportPath), data) {
+				t.Fatal("cancellation or retry changed existing files")
+			}
+		})
+	}
+	pilotCommand(t, 0, "verify", "--bundle", output)
+
+	for _, args := range [][]string{
+		{"verify", "--bundle", bundle}, {"verify", "--archive", archive},
+		{"diff", "--before", bundle, "--after", archive}, {"list", "--root", root},
+	} {
+		ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+		var out, stderr bytes.Buffer
+		code := RunContext(ctx, append([]string{"review"}, args...), &out, &stderr)
+		cancel()
+		if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "review timed out") {
+			t.Fatalf("%v ignored the deadline: %d, %s; %s", args, code, out.String(), stderr.String())
+		}
+	}
+}
+
+type cancelWrittenTransfer struct {
+	context.Context
+	cancel  context.CancelFunc
+	pattern string
+	written int64
+}
+
+func (ctx *cancelWrittenTransfer) Err() error {
+	if err := ctx.Context.Err(); err != nil {
+		return err
+	}
+	files, _ := filepath.Glob(ctx.pattern)
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err == nil && info.Size() >= 64<<10 {
+			ctx.written = info.Size()
+			ctx.cancel()
+			return ctx.Context.Err()
+		}
+	}
+	return nil
 }
 
 func TestReviewPilotVerifyArchiveExpectation(t *testing.T) {

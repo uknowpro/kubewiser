@@ -150,12 +150,25 @@ func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, eng
 	return m, persistBundle(ctx, dirname, payloads, data, writeBundleBytes)
 }
 
-func writeBundleBytes(file *os.File, contents []byte) error {
-	_, err := file.Write(contents)
-	return err
+func writeBundleBytes(ctx context.Context, file io.Writer, contents []byte) error {
+	for len(contents) > 0 {
+		if err := CheckContext(ctx); err != nil {
+			return err
+		}
+		chunk := min(len(contents), bundleIOChunk)
+		n, err := file.Write(contents[:chunk])
+		if err != nil {
+			return err
+		}
+		if n != chunk {
+			return io.ErrShortWrite
+		}
+		contents = contents[n:]
+	}
+	return CheckContext(ctx)
 }
 
-func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
+func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metadata []byte, writePayload func(context.Context, io.Writer, []byte) error) error {
 	return publishBundleDirectory(ctx, dirname, writePayload, func(write func(string, []byte) error) ([]byte, error) {
 		for i, payload := range payloads {
 			if err := write(reportNames[i], payload); err != nil {
@@ -166,7 +179,7 @@ func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metad
 	})
 }
 
-func publishBundleDirectory(ctx context.Context, dirname string, writePayload func(*os.File, []byte) error,
+func publishBundleDirectory(ctx context.Context, dirname string, writePayload func(context.Context, io.Writer, []byte) error,
 	populate func(write func(string, []byte) error) ([]byte, error)) error {
 	if err := CheckContext(ctx); err != nil {
 		return err
@@ -201,7 +214,7 @@ func publishBundleDirectory(ctx context.Context, dirname string, writePayload fu
 			return err
 		}
 		created = append(created, name)
-		err = writePayload(f, data)
+		err = writePayload(ctx, f, data)
 		closeErr := f.Close()
 		if err != nil {
 			return err
@@ -271,34 +284,37 @@ func (r Result) writeBlockingPathSummary(out io.Writer) {
 }
 
 func Verify(dirname string) (Metadata, error) {
-	review, err := verifyDirectory(dirname)
+	return VerifyContext(context.Background(), dirname)
+}
+
+func VerifyContext(ctx context.Context, dirname string) (Metadata, error) {
+	review, err := verifyDirectory(ctx, dirname)
 	return review.Metadata, err
 }
 
-func verifyDirectory(dirname string) (verifiedReview, error) {
+func verifyDirectory(ctx context.Context, dirname string) (verifiedReview, error) {
+	if err := CheckContext(ctx); err != nil {
+		return verifiedReview{}, err
+	}
 	root, err := os.OpenRoot(dirname)
 	if err != nil {
 		return verifiedReview{}, err
 	}
 	defer root.Close()
-	return verify(root)
+	return verifyDirectoryFiles(ctx, root, nil)
 }
 
-func verify(root *os.Root) (verifiedReview, error) {
-	return verifyDirectoryFiles(root, nil)
-}
-
-func verifyDirectoryFiles(root *os.Root, visit func(string, []byte) error) (verifiedReview, error) {
+func verifyDirectoryFiles(ctx context.Context, root *os.Root, visit func(string, []byte) error) (verifiedReview, error) {
 	var buffer []byte
-	return verifyFiles(func(name string, limit int) ([]byte, error) {
-		return readBundleFile(root, name, limit)
+	return verifyFiles(ctx, func(name string, limit int) ([]byte, error) {
+		return readBundleFile(ctx, root, name, limit)
 	}, func() error {
 		return checkBundleDirectory(root)
 	}, visit, func(artifact Artifact) error {
 		if buffer == nil {
 			buffer = make([]byte, 16<<10)
 		}
-		return verifyDirectoryArtifact(root, artifact, buffer)
+		return verifyDirectoryArtifact(ctx, root, artifact, buffer)
 	})
 }
 
@@ -328,9 +344,12 @@ type verifiedReview struct {
 	candidateBlock  *HistoryFinding
 }
 
-func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error,
+func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte, error), checkLayout func() error,
 	visit func(string, []byte) error, verifyArtifact func(Artifact) error) (verifiedReview, error) {
 	var review verifiedReview
+	if err := CheckContext(ctx); err != nil {
+		return review, err
+	}
 	raw, err := read(metadataFile, maxSettings)
 	if errors.Is(err, fs.ErrNotExist) {
 		return review, errMissingReviewMetadata
@@ -356,6 +375,9 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		}
 	}
 	for _, artifact := range review.Artifacts {
+		if err := CheckContext(ctx); err != nil {
+			return review, err
+		}
 		if visit == nil && verifyArtifact != nil && artifact.Name != "baseline.json" && artifact.Name != "candidate.json" {
 			if err := verifyArtifact(artifact); err != nil {
 				return review, err
@@ -365,6 +387,9 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		raw, err := read(artifact.Name, artifact.Bytes)
 		if err != nil {
 			return review, describeReadError(artifact.Name, err)
+		}
+		if err := CheckContext(ctx); err != nil {
+			return review, err
 		}
 		if len(raw) != artifact.Bytes {
 			return review, describeReadError(artifact.Name, errArtifactSize)
@@ -401,7 +426,7 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 			}
 		}
 	}
-	return review, nil
+	return review, CheckContext(ctx)
 }
 
 func decodeReviewMetadata(raw []byte) (Metadata, error) {
@@ -432,6 +457,8 @@ func decodeReviewMetadata(raw []byte) (Metadata, error) {
 
 func describeReadError(name string, err error) error {
 	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("missing review file %s", name)
 	case errors.Is(err, errArtifactSize):
@@ -441,14 +468,14 @@ func describeReadError(name string, err error) error {
 	}
 }
 
-func readBundleFile(root *os.Root, name string, limit int) ([]byte, error) {
+func readBundleFile(ctx context.Context, root *os.Root, name string, limit int) ([]byte, error) {
 	file, size, err := openBundleFile(root, name, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 	data := make([]byte, size+1)
-	n, err := io.ReadFull(file, data)
+	n, err := io.ReadFull(bundleContextReader{ctx, file}, data)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
@@ -485,7 +512,7 @@ func openBundleFile(root *os.Root, name string, limit int) (*os.File, int64, err
 	return file, info.Size(), nil
 }
 
-func verifyDirectoryArtifact(root *os.Root, artifact Artifact, buffer []byte) error {
+func verifyDirectoryArtifact(ctx context.Context, root *os.Root, artifact Artifact, buffer []byte) error {
 	file, size, err := openBundleFile(root, artifact.Name, artifact.Bytes)
 	if err != nil {
 		return describeReadError(artifact.Name, err)
@@ -494,8 +521,12 @@ func verifyDirectoryArtifact(root *os.Root, artifact Artifact, buffer []byte) er
 	if size != int64(artifact.Bytes) {
 		return describeReadError(artifact.Name, errArtifactSize)
 	}
+	return verifyArtifactDigest(ctx, file, artifact, buffer)
+}
+
+func verifyArtifactDigest(ctx context.Context, reader io.Reader, artifact Artifact, buffer []byte) error {
 	hash := sha256.New()
-	read, err := io.CopyBuffer(hash, io.LimitReader(file, int64(artifact.Bytes)+1), buffer)
+	read, err := io.CopyBuffer(hash, io.LimitReader(bundleContextReader{ctx, reader}, int64(artifact.Bytes)+1), buffer)
 	if err != nil {
 		return describeReadError(artifact.Name, err)
 	}

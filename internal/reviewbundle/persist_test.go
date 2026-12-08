@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ func TestPersistBundleCleansPartialWrites(t *testing.T) {
 		t.Run(fmt.Sprint(failAt), func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "new")
 			writeIndex := 0
-			err := persistBundle(t.Context(), output, payloads, metadata, func(file *os.File, data []byte) error {
+			err := persistBundle(t.Context(), output, payloads, metadata, func(ctx context.Context, file io.Writer, data []byte) error {
 				index := writeIndex
 				writeIndex++
 				if index != failAt {
@@ -60,13 +61,13 @@ func TestPersistBundleKeepsTheConcurrentWinner(t *testing.T) {
 	payloads := make([][]byte, len(reportNames))
 	go func() {
 		signaled := false
-		winner <- persistBundle(t.Context(), dir, payloads, []byte("winner"), func(file *os.File, data []byte) error {
+		winner <- persistBundle(t.Context(), dir, payloads, []byte("winner"), func(ctx context.Context, file io.Writer, data []byte) error {
 			if !signaled {
 				signaled = true
 				close(started)
 				<-release
 			}
-			return testWrite(file, data)
+			return testWrite(ctx, file, data)
 		})
 	}()
 	select {
@@ -88,9 +89,34 @@ func TestPersistBundleKeepsTheConcurrentWinner(t *testing.T) {
 	}
 }
 
-func testWrite(file *os.File, data []byte) error {
+func testWrite(_ context.Context, file io.Writer, data []byte) error {
 	_, err := file.Write(data)
 	return err
+}
+
+func TestVerifyArtifactDigestStopsAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	data := bytes.Repeat([]byte("report"), bundleIOChunk)
+	artifact := Artifact{Name: "review.en.html", Bytes: len(data), SHA256: digest(data)}
+	reader := &cancelingArtifactReader{Reader: bytes.NewReader(data), cancel: cancel}
+	err := verifyArtifactDigest(ctx, reader, artifact, make([]byte, 16<<10))
+	if !errors.Is(err, context.Canceled) || reader.calls != 1 {
+		t.Fatalf("canceled hash continued reading: %d calls, %v", reader.calls, err)
+	}
+}
+
+type cancelingArtifactReader struct {
+	io.Reader
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (r *cancelingArtifactReader) Read(p []byte) (int, error) {
+	r.calls++
+	n, err := r.Reader.Read(p)
+	r.cancel()
+	return n, err
 }
 
 func TestPersistBundleCanceledBeforePublication(t *testing.T) {
@@ -99,12 +125,12 @@ func TestPersistBundleCanceledBeforePublication(t *testing.T) {
 	defer cancel()
 	payloads := make([][]byte, len(reportNames))
 	calls := 0
-	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(file *os.File, data []byte) error {
+	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(ctx context.Context, file io.Writer, data []byte) error {
 		calls++
 		if calls == len(payloads)+1 {
 			cancel()
 		}
-		return testWrite(file, data)
+		return testWrite(ctx, file, data)
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled review unexpectedly published: %v", err)
@@ -128,12 +154,12 @@ func TestPersistBundleDeadlineBeforePublication(t *testing.T) {
 	ctx := &deadlineWithoutSignal{Context: context.Background(), deadline: time.Now().Add(time.Hour)}
 	payloads := make([][]byte, len(reportNames))
 	calls := 0
-	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(file *os.File, data []byte) error {
+	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(writeCtx context.Context, file io.Writer, data []byte) error {
 		calls++
 		if calls == len(payloads)+1 {
 			ctx.deadline = time.Now().Add(-time.Second)
 		}
-		return testWrite(file, data)
+		return testWrite(writeCtx, file, data)
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired review unexpectedly published: %v", err)

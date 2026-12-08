@@ -106,7 +106,7 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 				return
 			}
 			if entries[i].IsDir() {
-				inspected[i] = inspectHistoryBundle(root, entries[i].Name(), filter)
+				inspected[i] = inspectHistoryBundle(ctx, root, entries[i].Name(), filter)
 			}
 		}
 	}
@@ -158,7 +158,7 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 			if anchorBuffer == nil {
 				anchorBuffer = make([]byte, 16<<10)
 			}
-			if historyRowAnchor(root, entry.Directory, finding.Row, review.candidateHTMLBytes, anchorBuffer) {
+			if historyRowAnchor(ctx, root, entry.Directory, finding.Row, review.candidateHTMLBytes, anchorBuffer) {
 				finding.Report = historyReportLink(entry.Directory, "review.ko.html", fmt.Sprintf("review-row-%d", finding.Row))
 			}
 		}
@@ -167,7 +167,7 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 	slices.Sort(history.Invalid)
 	slices.Sort(history.Incomplete)
 	slices.Sort(history.Unsupported)
-	return history, nil
+	return history, CheckContext(ctx)
 }
 
 type historyState uint8
@@ -186,13 +186,13 @@ type historyItem struct {
 	candidateHTMLBytes int
 }
 
-func inspectHistoryBundle(root *os.Root, name string, filter HistoryFilter) historyItem {
+func inspectHistoryBundle(ctx context.Context, root *os.Root, name string, filter HistoryFilter) historyItem {
 	bundle, err := root.OpenRoot(name)
 	if err != nil {
 		return historyItem{state: historyInvalid}
 	}
 	defer bundle.Close()
-	m, err := verify(bundle)
+	m, err := verifyDirectoryFiles(ctx, bundle, nil)
 	switch {
 	case errors.Is(err, errMissingReviewMetadata):
 		if hasReviewFiles(bundle) {

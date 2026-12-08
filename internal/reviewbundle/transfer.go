@@ -33,7 +33,7 @@ func Pack(ctx context.Context, bundle, output string) (PackedBundle, error) {
 	defer staged.Close()
 	hash := sha256.New()
 	writer := zip.NewWriter(io.MultiWriter(staged, hash))
-	review, err := verifyDirectoryFiles(root, func(name string, data []byte) error {
+	review, err := verifyDirectoryFiles(ctx, root, func(name string, data []byte) error {
 		if err := CheckContext(ctx); err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func Pack(ctx context.Context, bundle, output string) (PackedBundle, error) {
 		header.SetMode(0600)
 		entry, err := writer.CreateHeader(&header)
 		if err == nil {
-			_, err = entry.Write(data)
+			err = writeBundleBytes(ctx, entry, data)
 		}
 		if err != nil {
 			return fmt.Errorf("write %s to the review ZIP: %w", name, err)
@@ -85,7 +85,7 @@ func Unpack(ctx context.Context, archive, output string) (Metadata, error) {
 	err = publishBundleDirectory(ctx, output, writeBundleBytes, func(write func(string, []byte) error) ([]byte, error) {
 		var metadata []byte
 		var err error
-		review, err = verifyArchiveFile(file, func(name string, data []byte) error {
+		review, err = verifyArchiveFile(ctx, file, func(name string, data []byte) error {
 			if name == metadataFile {
 				metadata = data
 				return nil

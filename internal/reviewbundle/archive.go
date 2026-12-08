@@ -2,6 +2,7 @@ package reviewbundle
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,17 +14,24 @@ import (
 
 // VerifyArchive validates a flat ZIP bundle in place.
 func VerifyArchive(filename string) (Metadata, error) {
-	review, err := verifyArchive(filename)
+	return VerifyArchiveContext(context.Background(), filename)
+}
+
+func VerifyArchiveContext(ctx context.Context, filename string) (Metadata, error) {
+	review, err := verifyArchive(ctx, filename)
 	return review.Metadata, err
 }
 
-func verifyArchive(filename string) (verifiedReview, error) {
+func verifyArchive(ctx context.Context, filename string) (verifiedReview, error) {
+	if err := CheckContext(ctx); err != nil {
+		return verifiedReview{}, err
+	}
 	file, err := openArchive(filename)
 	if err != nil {
 		return verifiedReview{}, err
 	}
 	defer file.Close()
-	return verifyArchiveFile(file, nil)
+	return verifyArchiveFile(ctx, file, nil)
 }
 
 func openArchive(filename string) (*os.File, error) {
@@ -52,14 +60,20 @@ func reviewArchiveSize(file *os.File) (int64, error) {
 	return info.Size(), nil
 }
 
-func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
+func verifyArchiveFile(ctx context.Context, file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
+	if err := CheckContext(ctx); err != nil {
+		return verifiedReview{}, err
+	}
 	size, err := reviewArchiveSize(file)
 	if err != nil {
 		return verifiedReview{}, err
 	}
-	bounded := &directoryReader{file: file, remaining: directoryReadLimit, opening: true}
+	bounded := &directoryReader{ctx: ctx, file: file, remaining: directoryReadLimit, opening: true}
 	z, err := zip.NewReader(bounded, size)
 	if err != nil || len(z.File) > len(reportNames)+1 {
+		if ctxErr := CheckContext(ctx); ctxErr != nil {
+			return verifiedReview{}, ctxErr
+		}
 		return verifiedReview{}, fmt.Errorf("invalid review ZIP or too many entries")
 	}
 	bounded.opening = false
@@ -71,7 +85,7 @@ func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifie
 		}
 		files[entry.Name] = entry
 	}
-	return verifyFiles(func(name string, limit int) ([]byte, error) {
+	open := func(name string, limit int) (io.ReadCloser, error) {
 		f := files[name]
 		if f == nil {
 			return nil, fs.ErrNotExist
@@ -79,30 +93,48 @@ func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifie
 		if f.UncompressedSize64 > uint64(limit) {
 			return nil, errArtifactSize
 		}
-		body, err := f.Open()
+		return f.Open()
+	}
+	var buffer []byte
+	return verifyFiles(ctx, func(name string, limit int) ([]byte, error) {
+		body, err := open(name, limit)
 		if err != nil {
 			return nil, err
 		}
 		defer body.Close()
-		raw, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
+		raw, err := io.ReadAll(io.LimitReader(bundleContextReader{ctx, body}, int64(limit)+1))
 		if err != nil {
-			return nil, fmt.Errorf("invalid review ZIP entry")
+			return nil, err
 		}
 		if len(raw) > limit {
 			return nil, errArtifactSize
 		}
 		return raw, nil
-	}, nil, visit, nil)
+	}, nil, visit, func(artifact Artifact) error {
+		body, err := open(artifact.Name, artifact.Bytes)
+		if err != nil {
+			return describeReadError(artifact.Name, err)
+		}
+		defer body.Close()
+		if buffer == nil {
+			buffer = make([]byte, 16<<10)
+		}
+		return verifyArtifactDigest(ctx, body, artifact, buffer)
+	})
 }
 
 // Limit ZIP directory parsing separately from the validated payload reads.
 type directoryReader struct {
+	ctx       context.Context
 	file      *os.File
 	remaining int
 	opening   bool
 }
 
 func (r *directoryReader) ReadAt(b []byte, off int64) (int, error) {
+	if err := CheckContext(r.ctx); err != nil {
+		return 0, err
+	}
 	if r.opening {
 		if len(b) > r.remaining {
 			return 0, fmt.Errorf("review ZIP directory exceeds size limit")

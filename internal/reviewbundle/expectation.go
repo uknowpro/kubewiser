@@ -58,7 +58,7 @@ func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archi
 	defer snapshot.Close()
 	hash := sha256.New()
 	limit := reviewArchiveLimit()
-	reader := archiveContextReader{ctx: ctx, Reader: io.LimitReader(archive, limit+1)}
+	reader := bundleContextReader{ctx, io.LimitReader(archive, limit+1)}
 	size, err := io.Copy(io.MultiWriter(snapshot, hash), reader)
 	if err != nil {
 		return verifiedReview{}, fmt.Errorf("read review ZIP snapshot: %w", err)
@@ -69,7 +69,7 @@ func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archi
 	if fmt.Sprintf("%x", hash.Sum(nil)) != expected.ArchiveSHA256 {
 		return verifiedReview{}, fmt.Errorf("review ZIP SHA-256 differs from the expected archive digest")
 	}
-	review, err := verifyArchiveFile(snapshot, func(string, []byte) error { return CheckContext(ctx) })
+	review, err := verifyArchiveFile(ctx, snapshot, nil)
 	if err != nil {
 		return verifiedReview{}, err
 	}
@@ -123,16 +123,4 @@ func (a archiveExpectation) match(review Metadata) error {
 	default:
 		return nil
 	}
-}
-
-type archiveContextReader struct {
-	ctx context.Context
-	io.Reader
-}
-
-func (r archiveContextReader) Read(p []byte) (int, error) {
-	if err := CheckContext(r.ctx); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(p)
 }

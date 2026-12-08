@@ -1,6 +1,7 @@
 package reviewbundle
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -129,11 +130,15 @@ type BundleComparison struct {
 }
 
 func DiffBundles(before, after string) (BundleComparison, error) {
-	a, err := openReview(before)
+	return DiffBundlesContext(context.Background(), before, after)
+}
+
+func DiffBundlesContext(ctx context.Context, before, after string) (BundleComparison, error) {
+	a, err := openReview(ctx, before)
 	if err != nil {
 		return BundleComparison{}, fmt.Errorf("before review: %w", err)
 	}
-	b, err := openReview(after)
+	b, err := openReview(ctx, after)
 	if err != nil {
 		return BundleComparison{}, fmt.Errorf("after review: %w", err)
 	}
@@ -185,7 +190,7 @@ func DiffBundles(before, after string) (BundleComparison, error) {
 	if a.analysisRuleset != "" && b.analysisRuleset != "" && a.analysisRuleset != b.analysisRuleset {
 		result.Limitations = append(result.Limitations, "analysis_ruleset_changed")
 	}
-	return result, nil
+	return result, CheckContext(ctx)
 }
 
 func (r verifiedReview) reviewSnapshot() ReviewSnapshot {
@@ -203,13 +208,16 @@ func (r verifiedReview) reviewSnapshot() ReviewSnapshot {
 	return result
 }
 
-func openReview(filename string) (verifiedReview, error) {
+func openReview(ctx context.Context, filename string) (verifiedReview, error) {
+	if err := CheckContext(ctx); err != nil {
+		return verifiedReview{}, err
+	}
 	info, err := os.Stat(filename)
 	if err != nil {
 		return verifiedReview{}, err
 	}
 	if info.IsDir() {
-		return verifyDirectory(filename)
+		return verifyDirectory(ctx, filename)
 	}
-	return verifyArchive(filename)
+	return verifyArchive(ctx, filename)
 }
