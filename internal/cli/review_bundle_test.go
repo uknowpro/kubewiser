@@ -439,6 +439,75 @@ func TestReviewPilotHistoryPagesWithTiedTimes(t *testing.T) {
 	}
 }
 
+func TestReviewPilotHistoryWorkerOrdering(t *testing.T) {
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := prepared.Compare(strings.Repeat("a", 40), strings.Repeat("b", 40),
+		reviewbundle.GitHubRun{}, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	var verified, invalid, incomplete, unsupported []string
+	for i := 15; i >= 0; i-- {
+		name := fmt.Sprintf("review-%02d", i)
+		dir := filepath.Join(root, name)
+		switch i % 4 {
+		case 0, 1:
+			body := []byte("<p>fixture</p>")
+			if _, err := result.Save(dir, body, body); err != nil {
+				t.Fatal(err)
+			}
+			if i%4 == 0 {
+				verified = append(verified, name)
+			} else {
+				file := filepath.Join(dir, "review.ko.html")
+				raw := pilotRead(t, file)
+				raw[0] ^= 1
+				pilotWrite(t, file, raw)
+				invalid = append(invalid, name)
+			}
+		case 2:
+			pilotWrite(t, filepath.Join(dir, "candidate.json"), []byte("{}"))
+			incomplete = append(incomplete, name)
+		case 3:
+			pilotWrite(t, filepath.Join(dir, "review.json"), []byte("{\"schema_version\":\"v99\"}"))
+			unsupported = append(unsupported, name)
+		}
+	}
+	slices.Sort(verified)
+	slices.Sort(invalid)
+	slices.Sort(incomplete)
+	slices.Sort(unsupported)
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, filepath.Join(root, "index.html"), []byte("<p>index</p>"))
+
+	filter := reviewbundle.HistoryFilter{Limit: 2, Offset: 1}
+	history, err := reviewbundle.ListContext(t.Context(), root, filter)
+	if err != nil || len(history.Entries) != 2 || history.Entries[0].Directory != verified[1] ||
+		history.Entries[1].Directory != verified[2] || !slices.Equal(history.Invalid, invalid) ||
+		!slices.Equal(history.Incomplete, incomplete) || !slices.Equal(history.Unsupported, unsupported) {
+		t.Fatalf("incorrect page or classifications: %+v (%v)", history, err)
+	}
+	filter.Project = "another-project"
+	filtered, err := reviewbundle.ListContext(t.Context(), root, filter)
+	if err != nil || len(filtered.Entries) != 0 || !slices.Equal(filtered.Invalid, invalid) ||
+		!slices.Equal(filtered.Incomplete, incomplete) || !slices.Equal(filtered.Unsupported, unsupported) {
+		t.Fatalf("project filtering changed archive diagnostics: %+v (%v)", filtered, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := reviewbundle.ListContext(ctx, root, filter); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled history returned %v", err)
+	}
+}
+
 func rewriteCandidate(t *testing.T, bundle string, fields map[string]json.RawMessage) {
 	t.Helper()
 	encoded, err := json.Marshal(fields)

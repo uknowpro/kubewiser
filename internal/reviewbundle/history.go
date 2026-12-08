@@ -1,15 +1,17 @@
 package reviewbundle
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
-	"io/fs"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +45,10 @@ type History struct {
 }
 
 func List(dirname string, filter HistoryFilter) (History, error) {
+	return ListContext(context.Background(), dirname, filter)
+}
+
+func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (History, error) {
 	history := History{SchemaVersion: SchemaVersion, Entries: []HistoryEntry{}, Invalid: []string{}}
 	const maxEntries = 2000
 	if filter.Limit < 1 || filter.Limit > 100 || filter.Project != "" && !labelPattern.MatchString(filter.Project) ||
@@ -55,6 +61,9 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 	if filter.Repository != "" && !validGitHubRepository(filter.Repository) ||
 		filter.Commit != "" && !refPattern.MatchString(filter.Commit) || filter.Head != "" && !refPattern.MatchString(filter.Head) {
 		return history, fmt.Errorf("history accepts a GitHub owner/repository and a full lower-case Git commit ID")
+	}
+	if err := CheckContext(ctx); err != nil {
+		return history, err
 	}
 	root, err := os.OpenRoot(dirname)
 	if err != nil {
@@ -70,57 +79,42 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxEntries {
 		return history, fmt.Errorf("history root must be readable and contain at most %d entries", maxEntries)
 	}
-	type review struct {
-		HistoryEntry
-		evaluated time.Time
-	}
-	var reviews []review
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		bundle, err := root.OpenRoot(name)
-		if err != nil {
-			history.Invalid = append(history.Invalid, name)
-			continue
-		}
-		_, err = bundle.Lstat(metadataFile)
-		if errors.Is(err, fs.ErrNotExist) {
-			if hasReviewFiles(bundle) {
-				history.Incomplete = append(history.Incomplete, name)
+	inspected := make([]historyItem, len(entries))
+	// Two readers overlap filesystem latency without multiplying the memory cost of large reports.
+	workers := min(2, runtime.GOMAXPROCS(0))
+	scan := func(worker int) {
+		for i := worker; i < len(entries); i += workers {
+			if CheckContext(ctx) != nil {
+				return
 			}
-			bundle.Close()
-			continue
+			if entries[i].IsDir() {
+				inspected[i] = inspectHistoryBundle(root, entries[i].Name(), filter)
+			}
 		}
-		m, err := verify(bundle)
-		bundle.Close()
-		if errors.Is(err, errUnsupportedBundle) {
-			history.Unsupported = append(history.Unsupported, name)
-			continue
-		}
-		if err != nil || !relativePath(name) {
-			history.Invalid = append(history.Invalid, name)
-			continue
-		}
-		result := "passed"
-		if m.ExitCode == 1 {
-			result = "failed"
-		}
-		if !filter.matches(m.Metadata, result) {
-			continue
-		}
-		link := url.URL{Path: "./" + name + "/review.ko.html"}
-		reviews = append(reviews, review{
-			HistoryEntry: HistoryEntry{
-				Directory: name, Report: link.String(), ID: m.ID, Project: m.Project,
-				Time: m.EvaluatedAt.Format(time.RFC3339Nano), Baseline: m.Baseline.Status,
-				Candidate: m.Candidate.Status, Status: result, GitHub: m.GitHub, BeforeRef: m.BeforeRef, AfterRef: m.AfterRef,
-			},
-			evaluated: m.EvaluatedAt,
-		})
 	}
-	slices.SortFunc(reviews, func(a, b review) int {
+	var scans sync.WaitGroup
+	for worker := 1; worker < workers && worker < len(entries); worker++ {
+		scans.Go(func() { scan(worker) })
+	}
+	scan(0)
+	scans.Wait()
+	if err := CheckContext(ctx); err != nil {
+		return history, err
+	}
+	var reviews []historyItem
+	for i, result := range inspected {
+		switch result.state {
+		case historyVerified:
+			reviews = append(reviews, result)
+		case historyInvalid:
+			history.Invalid = append(history.Invalid, entries[i].Name())
+		case historyIncomplete:
+			history.Incomplete = append(history.Incomplete, entries[i].Name())
+		case historyUnsupported:
+			history.Unsupported = append(history.Unsupported, entries[i].Name())
+		}
+	}
+	slices.SortFunc(reviews, func(a, b historyItem) int {
 		if byTime := b.evaluated.Compare(a.evaluated); byTime != 0 {
 			return byTime
 		}
@@ -137,6 +131,58 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 	slices.Sort(history.Incomplete)
 	slices.Sort(history.Unsupported)
 	return history, nil
+}
+
+type historyState uint8
+
+const (
+	historyVerified historyState = iota + 1
+	historyInvalid
+	historyIncomplete
+	historyUnsupported
+)
+
+type historyItem struct {
+	HistoryEntry
+	evaluated time.Time
+	state     historyState
+}
+
+func inspectHistoryBundle(root *os.Root, name string, filter HistoryFilter) historyItem {
+	bundle, err := root.OpenRoot(name)
+	if err != nil {
+		return historyItem{state: historyInvalid}
+	}
+	defer bundle.Close()
+	m, err := verify(bundle)
+	switch {
+	case errors.Is(err, errMissingReviewMetadata):
+		if hasReviewFiles(bundle) {
+			return historyItem{state: historyIncomplete}
+		}
+		return historyItem{}
+	case errors.Is(err, errUnsupportedBundle):
+		return historyItem{state: historyUnsupported}
+	case err != nil || !relativePath(name):
+		return historyItem{state: historyInvalid}
+	}
+	result := "passed"
+	if m.ExitCode == 1 {
+		result = "failed"
+	}
+	if !filter.matches(m.Metadata, result) {
+		return historyItem{}
+	}
+	link := url.URL{Path: "./" + name + "/review.ko.html"}
+	return historyItem{
+		HistoryEntry: HistoryEntry{
+			Directory: name, Report: link.String(), ID: m.ID, Project: m.Project,
+			Time: m.EvaluatedAt.Format(time.RFC3339Nano), Baseline: m.Baseline.Status,
+			Candidate: m.Candidate.Status, Status: result, GitHub: m.GitHub, BeforeRef: m.BeforeRef, AfterRef: m.AfterRef,
+		},
+		evaluated: m.EvaluatedAt,
+		state:     historyVerified,
+	}
 }
 
 func hasReviewFiles(root *os.Root) bool {

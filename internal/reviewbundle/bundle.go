@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +29,7 @@ const (
 var reportNames = []string{"baseline.json", "candidate.json", "review.ko.html", "review.en.html", "summary.md"}
 var errArtifactSize = errors.New("review file exceeds its size limit")
 var errUnsupportedBundle = errors.New("unsupported review bundle schema")
+var errMissingReviewMetadata = errors.New("missing review file " + metadataFile)
 
 type Outcome struct {
 	Status   string `json:"status"`
@@ -273,11 +274,17 @@ func verify(root *os.Root) (verifiedReview, error) {
 }
 
 func verifyDirectoryFiles(root *os.Root, visit func(string, []byte) error) (verifiedReview, error) {
+	var buffer []byte
 	return verifyFiles(func(name string, limit int) ([]byte, error) {
 		return readBundleFile(root, name, limit)
 	}, func() error {
 		return checkBundleDirectory(root)
-	}, visit)
+	}, visit, func(artifact Artifact) error {
+		if buffer == nil {
+			buffer = make([]byte, 16<<10)
+		}
+		return verifyDirectoryArtifact(root, artifact, buffer)
+	})
 }
 
 func checkBundleDirectory(root *os.Root) error {
@@ -304,9 +311,13 @@ type verifiedReview struct {
 	gates [2]*network.GateReport
 }
 
-func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error, visit func(string, []byte) error) (verifiedReview, error) {
+func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error,
+	visit func(string, []byte) error, verifyArtifact func(Artifact) error) (verifiedReview, error) {
 	var review verifiedReview
 	raw, err := read(metadataFile, maxSettings)
+	if errors.Is(err, fs.ErrNotExist) {
+		return review, errMissingReviewMetadata
+	}
 	if err != nil {
 		return review, describeReadError(metadataFile, err)
 	}
@@ -336,6 +347,12 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		}
 	}
 	for _, artifact := range review.Artifacts {
+		if visit == nil && verifyArtifact != nil && artifact.Name != "baseline.json" && artifact.Name != "candidate.json" {
+			if err := verifyArtifact(artifact); err != nil {
+				return review, err
+			}
+			continue
+		}
 		raw, err := read(artifact.Name, artifact.Bytes)
 		if err != nil {
 			return review, describeReadError(artifact.Name, err)
@@ -376,17 +393,70 @@ func describeReadError(name string, err error) error {
 }
 
 func readBundleFile(root *os.Root, name string, limit int) ([]byte, error) {
-	info, err := root.Lstat(name)
+	file, size, err := openBundleFile(root, name, limit)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("invalid bundle file")
+	defer file.Close()
+	data := make([]byte, size+1)
+	n, err := io.ReadFull(file, data)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
 	}
-	if info.Size() > int64(limit) {
+	if int64(n) != size {
 		return nil, errArtifactSize
 	}
-	return readRegular(root, filepath.FromSlash(name), limit)
+	return data[:n], nil
+}
+
+func openBundleFile(root *os.Root, name string, limit int) (*os.File, int64, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("invalid bundle file")
+	}
+	if info.Size() > int64(limit) {
+		return nil, 0, errArtifactSize
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err = file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, 0, fmt.Errorf("invalid open bundle file")
+	}
+	if info.Size() > int64(limit) {
+		_ = file.Close()
+		return nil, 0, errArtifactSize
+	}
+	return file, info.Size(), nil
+}
+
+func verifyDirectoryArtifact(root *os.Root, artifact Artifact, buffer []byte) error {
+	file, size, err := openBundleFile(root, artifact.Name, artifact.Bytes)
+	if err != nil {
+		return describeReadError(artifact.Name, err)
+	}
+	defer file.Close()
+	if size != int64(artifact.Bytes) {
+		return describeReadError(artifact.Name, errArtifactSize)
+	}
+	hash := sha256.New()
+	read, err := io.CopyBuffer(hash, io.LimitReader(file, int64(artifact.Bytes)+1), buffer)
+	if err != nil {
+		return describeReadError(artifact.Name, err)
+	}
+	if read != int64(artifact.Bytes) {
+		return describeReadError(artifact.Name, errArtifactSize)
+	}
+	if fmt.Sprintf("%x", hash.Sum(nil)) != artifact.SHA256 {
+		return fmt.Errorf("checksum mismatch in review file %s", artifact.Name)
+	}
+	return nil
 }
 
 func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifiedPath, *network.GateReport, error) {

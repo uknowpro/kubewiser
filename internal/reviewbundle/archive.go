@@ -80,7 +80,7 @@ func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifie
 			return nil, errArtifactSize
 		}
 		return raw, nil
-	}, nil, visit)
+	}, nil, visit, nil)
 }
 
 // Limit ZIP directory parsing separately from the validated payload reads.

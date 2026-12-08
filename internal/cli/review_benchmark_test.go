@@ -121,3 +121,53 @@ func reviewBenchmarkFixture(b *testing.B, count int) (root, profile string) {
 	}
 	return root, filepath.Join(dir, "review-profile.json")
 }
+
+func BenchmarkReviewHistory(b *testing.B) {
+	for _, scenario := range []struct {
+		bundles, extraPods int
+	}{{50, 0}, {50, 100}, {500, 0}} {
+		name := fmt.Sprintf("bundles-%d-extra-pods-%d", scenario.bundles, scenario.extraPods)
+		b.Run(name, func(b *testing.B) {
+			root, profile := reviewBenchmarkFixture(b, scenario.extraPods)
+			prepared, err := reviewbundle.Prepare(b.Context(), profile, root, root)
+			if err != nil {
+				b.Fatal(err)
+			}
+			now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+			result, err := prepared.Compare(strings.Repeat("a", 40), strings.Repeat("b", 40), reviewbundle.GitHubRun{}, now)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var ko, en bytes.Buffer
+			if err := writeHTML(&ko, comparisonReviewView(result.CandidateReport, "ko"), "ko"); err != nil {
+				b.Fatal(err)
+			}
+			if err := writeHTML(&en, comparisonReviewView(result.CandidateReport, "en"), "en"); err != nil {
+				b.Fatal(err)
+			}
+			archive := b.TempDir()
+			var bundleBytes int
+			for i := range scenario.bundles {
+				name := filepath.Join(archive, fmt.Sprintf("result-%04d", i))
+				saved, err := result.Save(name, ko.Bytes(), en.Bytes())
+				if err != nil {
+					b.Fatal(err)
+				}
+				if i == 0 {
+					for _, file := range saved.Artifacts {
+						bundleBytes += file.Bytes
+					}
+				}
+			}
+			const pageSize = 20
+			b.ReportAllocs()
+			for b.Loop() {
+				found, err := reviewbundle.List(archive, reviewbundle.HistoryFilter{Limit: pageSize})
+				if err != nil || len(found.Entries) != pageSize || len(found.Invalid) != 0 {
+					b.Fatalf("unexpected history: %d rows, %d invalid (%v)", len(found.Entries), len(found.Invalid), err)
+				}
+			}
+			b.ReportMetric(float64(bundleBytes), "payload-bytes/bundle")
+		})
+	}
+}

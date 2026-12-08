@@ -14,7 +14,7 @@
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
-| 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) | 실제 팀 입력의 시간·메모리·재시도 실측 |
+| 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
 | 12 CLI와 CI 회귀 | [호스팅 CI에 넣은 셸 회귀](../.github/workflows/ci.yml) · [CLI 회귀 테스트](../internal/cli/review_bundle_test.go) | 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
 | 13–18 팀 도입과 공유 서비스 | 첫 파일럿의 운용 결과로 필요 범위를 결정 | 두 번째 팀, 권한·보관 정책, 반복 조회 수요 |
 | 19–23 분석 확장과 운영 | 실제 입력·테스트 클러스터·반복 검토 수요별로 착수 | 분석 우선 영역, 수집 대상, Operator와 모니터링 사용 여부 |
@@ -49,6 +49,7 @@
 | 094·095 | 동일 정책의 번들에서 신규·유지·해결 경로를 대조한다. 게이트가 다르거나 과거 번들에 인덱스가 없으면 집계와 제한 사유가 나온다. |
 | 097 | 오류가 있는 번들, 완성 표시가 빠진 번들, 미지원 버전 번들을 서로 구별한다. |
 | 106·107 | 타임아웃과 수동 취소를 별도 메시지로 확인했다. Windows에서 타이머 알림이 늦어져도 완료 표시 전에 마감 시각을 확인한다. 저장 직전 마감이 지났거나 취소된 경우 부분 번들이 제거되는지 검증했다. |
+| 109 | 최대 두 개의 번들을 검증하고 HTML·요약 해시는 고정 버퍼로 계산한다. 같은 판정·시각·ID의 페이지 순서, 손상·미완성·미지원 분류, 취소를 확인했다. [이력 회귀](../internal/cli/review_bundle_test.go) |
 | 111 | 같은 Hubble 샘플을 직접 비교와 번들 명령으로 실행해 게이트와 흐름 집계가 일치하는지 확인했다. |
 | 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
 
@@ -69,3 +70,20 @@ go test -run '^$' -bench BenchmarkReviewPipeline -benchtime 5x -benchmem ./inter
 ```
 
 Pod 100개 입력을 50회씩 프로파일링해 준비 단계의 Service 셀렉터 생성과 HTML의 행별 번역표 생성이 주요 할당 지점임을 확인했다. 두 할당을 줄인 뒤 같은 입력에서 준비 단계는 9.35 MB에서 6.60 MB로, 두 언어의 HTML 생성은 6.96 MB에서 2.64 MB로 줄었다. 같은 실행에서 준비 시간은 14.35 ms에서 12.65 ms로, HTML 생성 시간은 3.71 ms에서 1.73 ms로 줄었다. 위 5회 측정표는 최적화 전 기준이다.
+
+
+### 보관 이력 조회 측정
+
+Windows amd64와 Go 1.27.4에서 디렉터리로 저장한 합성 번들을 조회했다. 한 페이지에는 20개를 표시하고, 보관 위치의 모든 번들을 검증했다. 각 행의 수치는 세 번 실행한 중앙값이다. 한 실행은 조회를 세 번 반복한다. MB는 조회 한 번의 누적 할당량이다.
+
+| 번들 수와 크기 | 변경 전 시간 | 변경 후 시간 | 변경 전 할당량 | 변경 후 할당량 |
+| --- | ---: | ---: | ---: | ---: |
+| 기본 번들 50개 · 각 53.6 KB | 89.85 ms | 39.53 ms | 8.19 MB | 3.25 MB |
+| Pod와 저장 흐름 각각 100개를 추가한 번들 50개 · 각 962.3 KB | 171.86 ms | 87.25 ms | 107.27 MB | 35.58 MB |
+| 기본 번들 500개 · 각 53.6 KB | 806.18 ms | 376.39 ms | 81.96 MB | 32.42 MB |
+
+```sh
+go test -run '^$' -bench '^BenchmarkReviewHistory$' -benchtime 3x -count 3 ./internal/cli
+```
+
+[측정 코드](../internal/cli/review_benchmark_test.go) · [검증 및 정렬](../internal/reviewbundle/history.go)

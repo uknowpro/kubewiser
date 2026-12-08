@@ -234,7 +234,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			}
 			filter.Since = parsed
 		}
-		history, err := reviewbundle.List(*root, filter)
+		history, err := reviewbundle.ListContext(ctx, *root, filter)
 		if err != nil {
 			return fail(err)
 		}
