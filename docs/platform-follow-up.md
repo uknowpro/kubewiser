@@ -131,6 +131,8 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 
 Windows amd64 CI에서 두 검토가 같은 시각으로 기록돼 이력 테스트의 순서 가정이 드러났다. 최신순을 검증하는 입력에는 고정 시각을 사용하고, 같은 시각의 이력은 별도 테스트에서 검토 ID 순서로 확인한다. 두 테스트를 Windows amd64·386에서 각각 100회 반복했고 전체 Go 테스트도 통과했다. 수정 커밋 `026f62a`의 GitHub CI 여섯 작업도 통과했다. [실패한 Windows 실행](https://github.com/uknowpro/kubewiser/actions/runs/48182090128/job/147887463662) · [수정 후 CI](https://github.com/uknowpro/kubewiser/actions/runs/48183082925)
 
+릴리스 검사에 바이너리 아카이브의 제3자 고지 원문 대조와 모든 아카이브의 `LICENSE-MIT` 검색을 추가했다. 위 GitHub Actions 아카이브를 받아 Windows amd64·386에서 새 검사로 실행했다. 별도 사본에서 고지를 누락하거나 변경하고, Windows ZIP 및 Helm 아카이브에 `LICENSE-MIT`를 추가했다. 각 사본의 SHA-256을 다시 만들어 체크섬 검사를 통과시킨 뒤, 고지 누락·변조와 과거 라이선스 재포함 때문에 거부되는 것을 확인했다. [릴리스 검사](../scripts/verify-release.sh)
+
 ### 현재 후보 패키지 검증
 
 #### 후보 `c4edb43`

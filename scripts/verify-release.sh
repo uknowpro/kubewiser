@@ -59,9 +59,22 @@ check_license() {
   }
 }
 for archive in "${archives[@]}"; do
+  if [[ "$archive" == *.zip ]]; then
+    members="$(unzip -Z1 "$archive")"
+  else
+    members="$(tar -tzf "$archive")"
+  fi
+  if grep -Eq '(^|/)LICENSE-MIT$' <<<"$members"; then
+    printf 'Obsolete project license in %s (LICENSE-MIT).\n' "$archive" >&2
+    exit 1
+  fi
+
   prefix=
   if [[ "$archive" == "$chart" ]]; then prefix=kubewiser/; fi
   check_license "$archive" "${prefix}LICENSE" "$root/LICENSE"
+  if [[ "$archive" != "$chart" && "$archive" != "$demo" ]]; then
+    check_license "$archive" THIRD_PARTY_NOTICES.txt "$root/THIRD_PARTY_NOTICES.txt"
+  fi
 done
 
 pinned_go="$(tr -d '\r\n' < "$root/.go-version")"
