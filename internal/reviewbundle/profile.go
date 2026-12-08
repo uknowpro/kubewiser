@@ -2,10 +2,8 @@
 package reviewbundle
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -80,8 +78,8 @@ func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepa
 	if err != nil {
 		return run, err
 	}
-	if strictJSON(raw, &run.profile) != nil {
-		return run, fmt.Errorf("invalid review profile JSON")
+	if err := strictJSON(raw, &run.profile); err != nil {
+		return run, fmt.Errorf("invalid review profile JSON: %w", err)
 	}
 	p := run.profile
 	if (p.SchemaVersion != SchemaVersion && p.SchemaVersion != extendedProfile) ||
@@ -226,15 +224,6 @@ func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 		return nil, errRegularSizeLimit
 	}
 	return data, nil
-}
-
-func strictJSON(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(target) != nil || decoder.Decode(new(any)) != io.EOF {
-		return fmt.Errorf("invalid JSON")
-	}
-	return nil
 }
 
 func digest(data []byte) string {

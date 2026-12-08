@@ -242,6 +242,16 @@ func TestReviewPilotObserve(t *testing.T) {
 	otherPR := map[string]any{"id": "error", "failure": map[string]any{"kind": "checkout", "at": now,
 		"github": reviewbundle.GitHubRun{Repository: "example/kubewiser", PullRequest: 17, RunID: 104, RunAttempt: 1}}}
 	pilotFailure(t, "different pull request", "observe", "--plan", plan, "--results", writeResults([]map[string]any{otherPR}))
+	assessedFile := writeResults(assessed)
+	assessedRaw := pilotRead(t, assessedFile)
+	withDuplicate := bytes.Replace(assessedRaw, []byte(`"category":"tool"`),
+		[]byte(`"category":"tool","category":"evidence"`), 1)
+	if bytes.Equal(assessedRaw, withDuplicate) {
+		t.Fatal("observation fixture did not contain the assessment category")
+	}
+	pilotWrite(t, assessedFile, withDuplicate)
+	pilotFailure(t, `duplicate field "/cases/0/assessment/category"`, "observe", "--plan", plan, "--results", assessedFile)
+
 	summary := filepath.Join(output, "policy", "summary.md")
 	data := pilotRead(t, summary)
 	data[0] ^= 1

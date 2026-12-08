@@ -323,17 +323,9 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 	if err != nil {
 		return review, describeReadError(metadataFile, err)
 	}
-	var version struct {
-		SchemaVersion string `json:"schema_version"`
-	}
-	if json.Unmarshal(raw, &version) != nil || version.SchemaVersion == "" {
-		return review, fmt.Errorf("invalid review metadata JSON")
-	}
-	if version.SchemaVersion != SchemaVersion && version.SchemaVersion != extendedBundleVersion {
-		return review, errUnsupportedBundle
-	}
-	if strictJSON(raw, &review.Metadata) != nil {
-		return review, fmt.Errorf("invalid review metadata JSON")
+	review.Metadata, err = decodeReviewMetadata(raw)
+	if err != nil {
+		return review, err
 	}
 	if err := review.validate(); err != nil {
 		return review, err
@@ -390,6 +382,32 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		}
 	}
 	return review, nil
+}
+
+func decodeReviewMetadata(raw []byte) (Metadata, error) {
+	var metadata Metadata
+	if err := strictJSON(raw, &metadata); err != nil {
+		// Future bundles may add fields or change their representation.
+		var header struct {
+			SchemaVersion string `json:"schema_version"`
+		}
+		if json.Unmarshal(raw, &header) == nil && header.SchemaVersion != "" &&
+			header.SchemaVersion != SchemaVersion && header.SchemaVersion != extendedBundleVersion {
+			if duplicate := uniqueJSONFields(raw); duplicate != nil {
+				return Metadata{}, fmt.Errorf("invalid review metadata JSON: %w", duplicate)
+			}
+			return Metadata{}, errUnsupportedBundle
+		}
+		return Metadata{}, fmt.Errorf("invalid review metadata JSON: %w", err)
+	}
+	switch metadata.SchemaVersion {
+	case "":
+		return Metadata{}, fmt.Errorf("invalid review metadata JSON: schema_version is required")
+	case SchemaVersion, extendedBundleVersion:
+		return metadata, nil
+	default:
+		return Metadata{}, errUnsupportedBundle
+	}
 }
 
 func describeReadError(name string, err error) error {

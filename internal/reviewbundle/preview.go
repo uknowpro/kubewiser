@@ -28,8 +28,8 @@ type GatePreview struct {
 
 func readGate(raw []byte, namespace string) (network.GatePolicy, error) {
 	var policy network.GatePolicy
-	if strictJSON(raw, &policy) != nil {
-		return policy, fmt.Errorf("invalid gate JSON")
+	if err := strictJSON(raw, &policy); err != nil {
+		return policy, fmt.Errorf("invalid gate JSON: %w", err)
 	}
 	if err := policy.Validate(); err != nil {
 		return policy, err

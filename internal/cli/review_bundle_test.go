@@ -251,7 +251,44 @@ func TestReviewPilotInvalidInputs(t *testing.T) {
 			pilotCommand(t, 2, append([]string{"validate"}, inputArgs...)...)
 		})
 	}
+	validate := append([]string{"validate"}, inputArgs...)
+	for _, test := range []struct{ key, path string }{
+		{"project", "/project"},
+		{"PROJECT", "/project"},
+		{`proj\u0065ct`, "/project"},
+	} {
+		pilotWrite(t, profile, []byte("{\""+test.key+"\":\"demo-app\","+valid[1:]))
+		pilotFailure(t, "duplicate field \""+test.path+"\"", validate...)
+	}
+	singleCaseVariant := strings.Replace(valid, `"project"`, `"PROJECT"`, 1)
+	pilotWrite(t, profile, []byte(singleCaseVariant))
+	pilotCommand(t, 0, validate...)
+
+	const settingsLimit = 64 << 10
+	boundary := valid + strings.Repeat(" ", settingsLimit-len(valid))
+	pilotWrite(t, profile, []byte(boundary))
+	pilotCommand(t, 0, validate...)
+	pilotWrite(t, profile, []byte(boundary+" "))
+	pilotFailure(t, "profile exceeds the 65536-byte read limit", validate...)
 	pilotWrite(t, profile, []byte(valid))
+
+	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	rawGate := pilotRead(t, gate)
+	nestedDuplicate := bytes.Replace(rawGate, []byte(`"port": 80`), []byte(`"port": 80, "PORT": 80`), 1)
+	if bytes.Equal(nestedDuplicate, rawGate) {
+		t.Fatal("fixture does not contain the required destination port")
+	}
+	proposed := filepath.Join(t.TempDir(), "duplicate-gate.json")
+	pilotWrite(t, proposed, nestedDuplicate)
+	pilotFailure(t, "duplicate field \"/required/0/destination/PORT\"",
+		append(append([]string{"preview-gate"}, inputArgs...), "--proposed-gate", proposed)...)
+	pilotWrite(t, gate, nestedDuplicate)
+	pilotFailure(t, "duplicate field \"/required/0/destination/PORT\"", validate...)
+	largeGate := append(slices.Clone(rawGate), bytes.Repeat([]byte(" "), settingsLimit)...)
+	pilotWrite(t, gate, largeGate)
+	pilotCommand(t, 0, validate...)
+	pilotWrite(t, gate, rawGate)
+
 	bad := filepath.Join(after, "docs", "examples", "network-migration", "after.yaml")
 	t.Run("malformed candidate leaves no bundle", func(t *testing.T) {
 		pilotWrite(t, bad, []byte("private-input: ["))
@@ -277,6 +314,36 @@ func TestReviewPilotInvalidInputs(t *testing.T) {
 		}
 		pilotCommand(t, 2, append([]string{"validate"}, inputArgs...)...)
 	})
+}
+
+func TestReviewPilotReviewMetadataJSON(t *testing.T) {
+	_, _, inputArgs := pilotInputs(t)
+	root := t.TempDir()
+	bundle := filepath.Join(root, "review")
+	pilotCommand(t, 1, append(append([]string{"run"}, inputArgs...), "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", bundle)...)
+	file := filepath.Join(bundle, "review.json")
+	raw := string(pilotRead(t, file))
+	path := []string{"verify", "--bundle", bundle}
+	for _, test := range []struct{ name, body, want string }{
+		{"duplicate version", `{"schema_version":"v1",` + raw[1:], `duplicate field "/schema_version"`},
+		{"future version cannot hide duplicate", `{"schema_version":"v1",` + strings.Replace(raw[1:], `"v1"`, `"v99"`, 1), `duplicate field "/schema_version"`},
+		{"nested field", strings.Replace(raw, `"name": "baseline.json"`, `"name": "baseline.json", "name": "baseline.json"`, 1), `duplicate field "/artifacts/0/name"`},
+		{"wrong type", strings.Replace(raw, `"exit_code": 1`, `"exit_code": "bad"`, 1), `field "exit_code"`},
+		{"extra document", raw + "{}", "expected one JSON document"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pilotWrite(t, file, []byte(test.body))
+			pilotFailure(t, test.want, path...)
+		})
+	}
+
+	const settingsLimit = 64 << 10
+	boundary := raw + strings.Repeat(" ", settingsLimit-len(raw))
+	pilotWrite(t, file, []byte(boundary))
+	pilotCommand(t, 0, path...)
+	pilotWrite(t, file, []byte(boundary+" "))
+	pilotFailure(t, "size mismatch or limit exceeded in review file review.json", path...)
 }
 
 func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {

@@ -151,8 +151,14 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 		Cases         []observationRecord `json:"cases"`
 	}
 	raw, err := readRegular(root, filepath.Base(resultsFile), maxSettings)
-	if err != nil || strictJSON(raw, &results) != nil || results.SchemaVersion != SchemaVersion {
-		return ObservationReport{}, fmt.Errorf("invalid v1 observation results JSON")
+	if err != nil {
+		return ObservationReport{}, fmt.Errorf("read observation results: %w", err)
+	}
+	if err := strictJSON(raw, &results); err != nil {
+		return ObservationReport{}, fmt.Errorf("invalid v1 observation results JSON: %w", err)
+	}
+	if results.SchemaVersion != SchemaVersion {
+		return ObservationReport{}, fmt.Errorf("invalid v1 observation results JSON: schema_version must be v1")
 	}
 	report.ResultsSHA256 = digest(raw)
 	type attempt struct {
