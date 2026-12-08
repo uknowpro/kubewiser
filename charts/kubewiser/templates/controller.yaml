@@ -1,3 +1,13 @@
+{{- $repository := required "image.repository is required" .Values.image.repository -}}
+{{- $image := "" -}}
+{{- with .Values.image.digest -}}
+  {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .) -}}
+    {{- fail "image.digest must be a SHA-256 digest (sha256: followed by 64 lowercase hexadecimal characters)" -}}
+  {{- end -}}
+  {{- $image = printf "%s@%s" $repository . -}}
+{{- else -}}
+  {{- $image = printf "%s:%s" $repository (required "image.tag is required when image.digest is empty" .Values.image.tag) -}}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -58,7 +68,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: controller
-          image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - {{ printf "--poll-interval=%s" .Values.pollInterval | quote }}

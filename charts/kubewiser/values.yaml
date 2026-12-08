@@ -1,6 +1,7 @@
 image:
   repository: ""
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
 pollInterval: 15s
 monitoring:

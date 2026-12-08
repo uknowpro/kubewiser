@@ -24,6 +24,14 @@ kubectl -n demo create configmap demo-target --from-file=manifest.yaml=docs/exam
 kubectl -n demo create configmap demo-gate --from-file=gate.json=docs/examples/network-migration/ci-gate.json
 ```
 
+To install a verified image by its manifest SHA-256, set `image.digest` to the registry's `sha256:...` value. The chart uses the digest when both it and a tag are set. [Kubernetes image digests](https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy)
+
+```sh
+helm upgrade --install kubewiser ./charts/kubewiser -n demo --create-namespace \
+  --set-string image.repository=REGISTRY/kubewiser-operator \
+  --set-string image.digest="$OPERATOR_DIGEST"
+```
+
 If a capture request was saved with a flow export, include it as `flow-capture.json` in the ConfigMap containing `flows.jsonl`. [Capture scope format](network-review.md)
 
 ```yaml
@@ -63,7 +71,7 @@ Keep the deployed chart version, Operator image digest and Helm values together.
 
 If inputs or the Operator are unavailable, verify a retained PR ZIP with `kubewiser review verify --archive FILE` and open its HTML report. Read the saved cluster decision with `kubewiser review operator --input FILE`. Each contains evidence from the time it was generated.
 
-For a restore rehearsal, use an isolated test cluster and keep the original namespace name. The Operator scopes the analysis to its namespace, so a different name can change which saved workloads it evaluates. Install the chart with the saved values and verify the intended image digest. Recreate the ConfigMaps from their saved data and the `NetworkReview` from its saved `spec`. Let the Operator compute status for the restored objects. Compare input bytes, counts and the gate result with the original evidence, and verify the copied ZIP against its recorded checksum. Check that the status points to the restored input resource versions. Record the elapsed time to a completed review.
+For a restore rehearsal, use an isolated test cluster and keep the original namespace name. The Operator scopes the analysis to its namespace, so a different name can change which saved workloads it evaluates. Install the chart with the saved values and set `image.digest` to the recorded manifest digest. Check the running Pod's image ID against the recorded image. Recreate the ConfigMaps from their saved data and the `NetworkReview` from its saved `spec`. Let the Operator compute status for the restored objects. Compare input bytes, counts and the gate result with the original evidence, and verify the copied ZIP against its recorded checksum. Check that the status points to the restored input resource versions. Record the elapsed time to a completed review.
 
 Before upgrading, record the current Helm revision and save a completed review. After the upgrade, confirm that the new Operator processes the same resource and that reports still open. To roll back, use `helm rollback RELEASE REVISION -n NAMESPACE --wait`. Verify the running image and settings, then wait for the restored version to complete a review and compare the gate result with the saved result. Keep the saved reports for audit. [Helm rollback reference](https://helm.sh/docs/helm/helm_rollback/)
 
