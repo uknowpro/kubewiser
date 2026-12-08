@@ -80,14 +80,14 @@ func TestExceptionStartsAndExpiresOnUTCBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		date, decision string
-		blocking       int
-		pending        bool
+		date, decision, status string
+		blocking               int
+		pending                bool
 	}{
-		{"2026-12-06T08:59:59+09:00", "blocking", 1, true},
-		{"2026-12-06T09:00:00+09:00", "accepted_exception", 0, false},
-		{"2026-12-07T23:59:59Z", "accepted_exception", 0, false},
-		{"2026-12-08T00:00:00Z", "expired_exception", 1, false},
+		{"2026-12-06T08:59:59+09:00", "blocking", "pending", 1, true},
+		{"2026-12-06T09:00:00+09:00", "accepted_exception", "active", 0, false},
+		{"2026-12-07T23:59:59Z", "accepted_exception", "active", 0, false},
+		{"2026-12-08T00:00:00Z", "expired_exception", "expired", 1, false},
 	} {
 		when, err := time.Parse(time.RFC3339, tc.date)
 		if err != nil {
@@ -95,6 +95,9 @@ func TestExceptionStartsAndExpiresOnUTCBoundaries(t *testing.T) {
 		}
 		report := Comparison{Rows: []ComparedPath{{Required: true, RequiredPaths: []DependencyRef{ref}}}}
 		ApplyGate(&report, policy, when)
+		if status := policy.Exceptions[0].StatusAt(when); status != tc.status {
+			t.Errorf("%s produced exception status %q, want %q", tc.date, status, tc.status)
+		}
 		if d := report.Gate.Decisions[0]; d.Decision != tc.decision || report.Gate.Blocking != tc.blocking ||
 			d.ExceptionStartsOn != "2026-12-06" || d.ExceptionExpiresOn != "2026-12-07" || d.ExceptionPending != tc.pending {
 			t.Errorf("%s produced an unexpected decision: %+v", tc.date, report.Gate)

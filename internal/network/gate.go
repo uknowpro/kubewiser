@@ -195,6 +195,20 @@ const (
 	exceptionActive
 )
 
+// StatusAt reports the exception's state on the given UTC date.
+func (e GateException) StatusAt(now time.Time) string {
+	switch e.state(now.UTC().Format(time.DateOnly)) {
+	case exceptionActive:
+		return "active"
+	case exceptionPending:
+		return "pending"
+	case exceptionExpired:
+		return "expired"
+	default:
+		return ""
+	}
+}
+
 func (e GateException) state(today string) exceptionState {
 	switch {
 	case e.ExpiresOn == "":

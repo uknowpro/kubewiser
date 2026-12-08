@@ -2,6 +2,7 @@ package reviewbundle
 
 import (
 	"slices"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/network"
 )
@@ -86,6 +87,89 @@ func indexGatePreview(policy network.GatePolicy, report network.Comparison) map[
 			}
 			index[path] = details
 		}
+	}
+	return index
+}
+
+// GateExceptionChange traces a declaration by its required path and gate condition.
+type GateExceptionChange struct {
+	Condition    string                `json:"condition"`
+	Current      *GatePreviewException `json:"current,omitempty"`
+	Proposed     *GatePreviewException `json:"proposed,omitempty"`
+	NotesChanged bool                  `json:"exception_notes_changed,omitempty"`
+}
+
+type GatePreviewException struct {
+	ExceptionIndex int    `json:"exception_index"`
+	RequiredIndex  int    `json:"required_index"`
+	StartsOn       string `json:"starts_on,omitempty"`
+	ExpiresOn      string `json:"expires_on"`
+	Status         string `json:"status"`
+}
+
+type previewExceptionKey struct {
+	path      network.DependencyRef
+	condition string
+}
+
+type indexedPreviewException struct {
+	exception network.GateException
+	index     int
+	required  int
+}
+
+func (e indexedPreviewException) snapshot(now time.Time) *GatePreviewException {
+	if e.index == 0 {
+		return nil
+	}
+	return &GatePreviewException{
+		ExceptionIndex: e.index, RequiredIndex: e.required,
+		StartsOn: e.exception.StartsOn, ExpiresOn: e.exception.ExpiresOn, Status: e.exception.StatusAt(now),
+	}
+}
+
+func compareGateExceptions(currentPolicy, proposedPolicy network.GatePolicy, now time.Time) []GateExceptionChange {
+	if len(currentPolicy.Exceptions) == 0 && len(proposedPolicy.Exceptions) == 0 {
+		return nil
+	}
+	current := indexGateExceptions(currentPolicy)
+	proposed := indexGateExceptions(proposedPolicy)
+	var changes []GateExceptionChange
+	record := func(key previewExceptionKey) {
+		old, next := current[key], proposed[key]
+		if old.exception == next.exception {
+			return
+		}
+		changes = append(changes, GateExceptionChange{
+			Condition: key.condition, Current: old.snapshot(now), Proposed: next.snapshot(now),
+			NotesChanged: old.index != 0 && next.index != 0 &&
+				(old.exception.Owner != next.exception.Owner || old.exception.Reason != next.exception.Reason),
+		})
+	}
+	for _, e := range currentPolicy.Exceptions {
+		record(previewExceptionKey{path: e.Path, condition: e.Condition})
+	}
+	for _, e := range proposedPolicy.Exceptions {
+		key := previewExceptionKey{path: e.Path, condition: e.Condition}
+		if _, found := current[key]; !found {
+			record(key)
+		}
+	}
+	return changes
+}
+
+func indexGateExceptions(policy network.GatePolicy) map[previewExceptionKey]indexedPreviewException {
+	index := make(map[previewExceptionKey]indexedPreviewException, len(policy.Exceptions))
+	if len(policy.Exceptions) == 0 {
+		return index
+	}
+	required := make(map[network.DependencyRef]int, len(policy.Required))
+	for i, path := range policy.Required {
+		required[path] = i + 1
+	}
+	for i, e := range policy.Exceptions {
+		key := previewExceptionKey{path: e.Path, condition: e.Condition}
+		index[key] = indexedPreviewException{exception: e, index: i + 1, required: required[e.Path]}
 	}
 	return index
 }

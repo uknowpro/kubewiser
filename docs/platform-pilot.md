@@ -75,7 +75,9 @@ mkdir -p reports
 
 정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 적용된 차단 조건(`current_fail_on`·`proposed_fail_on`), 차단 건수와 필수 경로별 변화를 표시한다. 명령의 종료 코드 0은 비교가 완료됐다는 뜻이다. 게이트의 통과·차단은 `current.status`와 `proposed.status`에서 확인한다.
 
-`changes`에는 필수 지정 범위, 적용된 판정 또는 적용 예외의 메모가 달라진 경로가 나온다. `current_required_index`와 `proposed_required_index`는 각 정책의 `required` 목록에서 1부터 세는 번호다. 한쪽 번호가 빠지면 필수 경로가 추가되거나 제거된 경우다. 순서만 바뀐 경로는 생략한다. `blocking_transition`은 신규 차단(`new`), 유지 차단(`remaining`), 해소(`resolved`), 양쪽 모두 차단 없음(`none`)을 구분한다. 해소된 차단은 제안 정책에서 사라진 차단이다. 경로가 필수 목록에 남아 있는지, 예외나 차단 조건이 판정을 바꿨는지 확인한다. 변경된 예외의 시작일, 만료일 및 예정 여부를 확인할 수 있다. 담당자·사유 변경은 `exception_notes_changed`로 표시하고 원문과 경로 이름은 정책 파일에서 확인한다.
+`changes`에는 필수 지정 범위, 적용된 판정 또는 적용 예외의 메모가 달라진 경로가 나온다. `current_required_index`와 `proposed_required_index`는 각 정책의 `required` 목록에서 1부터 세는 번호다. 한쪽 번호가 빠지면 필수 경로가 추가되거나 제거된 경우다. 순서만 바뀐 경로는 생략한다. `blocking_transition`은 신규 차단(`new`), 유지 차단(`remaining`), 해소(`resolved`), 양쪽 모두 차단 없음(`none`)을 구분한다. 해소된 차단은 제안 정책에서 사라진 차단이다. 경로가 필수 목록에 남아 있는지, 예외나 차단 조건이 판정을 바꿨는지 확인한다. 변경된 판정에 적용된 예외의 시작일, 만료일 및 예정 여부도 확인할 수 있다.
+
+정책 파일의 예외 추가·제거·수정은 `exception_changes`에서 확인한다. 각 항목은 경로와 조건을 기준으로 대응하며, 평가에서 조건이 발동하지 않은 예외도 포함한다. `current`·`proposed`의 `exception_index`와 `required_index`는 해당 정책의 `exceptions`와 `required` 목록에서 1부터 세는 번호다. 날짜 범위 상태인 `pending`·`active`·`expired`는 미리보기의 UTC 평가일에 따른다. 담당자나 사유를 수정하면 `exception_notes_changed`가 표시된다. 원문과 경로 이름은 해당 정책에서 확인한다. 필수 경로를 제거할 때에는 그 경로에 연결된 예외도 함께 제거해야 정책 검증을 통과한다.
 
 정책 리뷰에는 두 SHA-256, 입력에 사용한 기준·후보 커밋, 평가 시점, 결정 근거를 남긴다. 변경된 차단 조건이나 예외가 검토를 통과하면 다음 검토 실행에서 보호된 기준 커밋의 게이트 SHA-256이 승인한 정책과 일치하는지 대조한다.
 

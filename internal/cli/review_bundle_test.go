@@ -1022,6 +1022,90 @@ func TestReviewPilotGatePreview(t *testing.T) {
 	pilotCommand(t, 2, args...)
 }
 
+func TestReviewPilotGateExceptionChanges(t *testing.T) {
+	_, profile, inputs := pilotInputs(t)
+	gateFile := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	var original network.GatePolicy
+	if err := json.Unmarshal(pilotRead(t, gateFile), &original); err != nil {
+		t.Fatal(err)
+	}
+	path := original.Required[0]
+	retired := path
+	retired.Destination.Name = "private-retired-service"
+	expired := network.GateException{
+		Path: retired, Condition: "target_observed_drop", Owner: "private-retired-owner",
+		Reason: "private-retired-note", ExpiresOn: "2000-01-01",
+	}
+	before := network.GateException{
+		Path: path, Condition: "target_observed_drop", Owner: "private-current-owner",
+		Reason: "private-current-note", ExpiresOn: "2200-01-01",
+	}
+	revised := before
+	revised.Owner = "private-proposed-owner"
+	revised.StartsOn, revised.ExpiresOn = "2200-01-01", "2201-01-01"
+	added := network.GateException{
+		Path: path, Condition: "partial_backend_block", Owner: "private-added-owner",
+		Reason: "private-added-note", ExpiresOn: "2200-01-01",
+	}
+	trusted := network.GatePolicy{
+		Required: []network.DependencyRef{path, retired}, FailOn: []string{"target_policy_block"},
+		Exceptions: []network.GateException{before, expired},
+	}
+	proposed := network.GatePolicy{
+		Required: []network.DependencyRef{path}, FailOn: trusted.FailOn,
+		Exceptions: []network.GateException{added, revised},
+	}
+	writePolicy := func(file string, policy network.GatePolicy) {
+		t.Helper()
+		raw, err := json.Marshal(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, file, raw)
+	}
+	writePolicy(gateFile, trusted)
+	proposedFile := filepath.Join(t.TempDir(), "proposed.json")
+	writePolicy(proposedFile, proposed)
+	args := append(append([]string{"preview-gate"}, inputs...), "--proposed-gate", proposedFile)
+	raw := pilotCommand(t, 0, args...)
+	var preview reviewbundle.GatePreview
+	if err := json.Unmarshal(raw, &preview); err != nil {
+		t.Fatal(err)
+	}
+	want := []reviewbundle.GateExceptionChange{
+		{
+			Condition: "target_observed_drop", NotesChanged: true,
+			Current:  &reviewbundle.GatePreviewException{ExceptionIndex: 1, RequiredIndex: 1, ExpiresOn: before.ExpiresOn, Status: "active"},
+			Proposed: &reviewbundle.GatePreviewException{ExceptionIndex: 2, RequiredIndex: 1, StartsOn: revised.StartsOn, ExpiresOn: revised.ExpiresOn, Status: "pending"},
+		},
+		{
+			Condition: "target_observed_drop",
+			Current:   &reviewbundle.GatePreviewException{ExceptionIndex: 2, RequiredIndex: 2, ExpiresOn: expired.ExpiresOn, Status: "expired"},
+		},
+		{
+			Condition: "partial_backend_block",
+			Proposed:  &reviewbundle.GatePreviewException{ExceptionIndex: 1, RequiredIndex: 1, ExpiresOn: added.ExpiresOn, Status: "active"},
+		},
+	}
+	if !reflect.DeepEqual(preview.ExceptionChanges, want) || preview.NewBlockingPaths != 0 ||
+		preview.ResolvedBlockingPaths != 0 || preview.RemainingBlockingPaths != 1 ||
+		len(preview.Changes) != 1 || preview.Changes[0].CurrentRequiredIndex != 2 ||
+		preview.Changes[0].ProposedRequiredIndex != 0 || bytes.Contains(raw, []byte("private-")) {
+		t.Fatalf("unexpected gate exception preview: %s", raw)
+	}
+
+	reordered := trusted
+	reordered.Exceptions = []network.GateException{expired, before}
+	writePolicy(proposedFile, reordered)
+	if raw := pilotCommand(t, 0, args...); bytes.Contains(raw, []byte("exception_changes")) {
+		t.Fatalf("exception reordering produced a change: %s", raw)
+	}
+
+	proposed.Exceptions = append(proposed.Exceptions, expired)
+	writePolicy(proposedFile, proposed)
+	pilotFailure(t, "exceptions[2].path must be a required dependency", args...)
+}
+
 func TestReviewPilotCancellationAndDeadline(t *testing.T) {
 	_, _, args := pilotInputs(t)
 	out := filepath.Join(t.TempDir(), "review")
