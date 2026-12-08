@@ -832,10 +832,22 @@ func TestReviewPilotHelmInput(t *testing.T) {
 		t.Fatalf("incorrect chart or rendered digests: %+v and %+v", blocked, passed)
 	}
 
-	pilotWrite(t, filepath.Join(chart, "Chart.yaml"), []byte(metadata+"dependencies:\n- name: fixture-child\n  version: 0.1.0\n  repository: https://example.invalid/charts\n"))
-	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
-	pilotWrite(t, filepath.Join(chart, "charts", "fixture-child", "Chart.yaml"), []byte("apiVersion: v2\nname: fixture-child\nversion: 0.1.0\n"))
-	pilotCommand(t, 0, append([]string{"validate"}, inputs...)...)
+	pilotWrite(t, filepath.Join(chart, "Chart.yaml"), []byte(metadata+"dependencies:\n- name: fixture-child\n  alias: child-alias\n  version: ~0.1.0\n  repository: https://example.invalid/charts\n"))
+	validate := append([]string{"validate"}, inputs...)
+	pilotFailure(t, `missing vendored dependency "fixture-child"`, validate...)
+	child := filepath.Join(chart, "charts", "한글 의존성")
+	pilotWrite(t, filepath.Join(child, "Chart.yaml"), []byte("apiVersion: v2\nname: fixture-child\nversion: 0.2.0\n"))
+	pilotFailure(t, `no vendored copy of dependency "fixture-child" matching "~0.1.0"`, validate...)
+	pilotWrite(t, filepath.Join(child, "Chart.yaml"), []byte("apiVersion: v2\nname: fixture-child\nversion: 0.1.0\n"))
+	pilotWrite(t, filepath.Join(child, "templates", "probe.yaml"), []byte("apiVersion: v1\nkind: Pod\nmetadata: {name: child-probe, namespace: demo}\nspec:\n  containers:\n    - name: app\n      image: example.invalid/probe:1\n      env:\n        - {name: CACHE_ADDR, value: 'internal-cache:6379'}\n"))
+	pilotCommand(t, 0, validate...)
+	_, withChild := run([]byte("isolateAPI: false\n"), 0)
+	source := []byte("helm:network-pilot/charts/한글 의존성/templates/probe.yaml")
+	for _, file := range []string{"candidate.json", "review.ko.html", "review.en.html"} {
+		if !bytes.Contains(pilotRead(t, filepath.Join(withChild, file)), source) {
+			t.Fatalf("%s did not retain the vendored template location", file)
+		}
+	}
 	pilotWrite(t, profile, []byte(strings.Replace(config, "파일럿 차트", "../outside", 1)))
 	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
 }

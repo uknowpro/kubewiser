@@ -149,6 +149,17 @@ func renderChart(ctx context.Context, o Options, load func() (*chart.Chart, erro
 	if e = chartutil.ProcessDependencies(c, vals); e != nil {
 		return r, fmt.Errorf("chart dependency conditions invalid")
 	}
+	sources, err := chartSourcePaths(c)
+	if err != nil {
+		return r, err
+	}
+	sourcePath := func(name string) string {
+		name = filepath.ToSlash(name)
+		if source, ok := sources[name]; ok {
+			return source
+		}
+		return name
+	}
 	values, e := chartutil.ToRenderValuesWithSchemaValidation(c, vals, chartutil.ReleaseOptions{Name: o.Release, Namespace: o.Namespace, Revision: 1, IsInstall: true}, caps, true)
 	if e != nil {
 		return r, fmt.Errorf("cannot construct render values")
@@ -177,7 +188,7 @@ func renderChart(ctx context.Context, o Options, load func() (*chart.Chart, erro
 		if size > manifest.MaxTotal {
 			return r, fmt.Errorf("render output limit exceeded")
 		}
-		s, e := manifest.Decode(ctx, b, "helm:"+filepath.ToSlash(k))
+		s, e := manifest.Decode(ctx, b, "helm:"+sourcePath(k))
 		if e != nil {
 			return r, e
 		}
@@ -185,8 +196,10 @@ func renderChart(ctx context.Context, o Options, load func() (*chart.Chart, erro
 		r.Set.Inputs = append(r.Set.Inputs, s.Inputs...)
 		r.Set.Issues = append(r.Set.Issues, s.Issues...)
 	}
-	for _, f := range c.CRDObjects() {
-		s, e := manifest.Decode(ctx, f.File.Data, "helm:"+filepath.ToSlash(f.Filename))
+	crds := c.CRDObjects()
+	sort.SliceStable(crds, func(i, j int) bool { return crds[i].Filename < crds[j].Filename })
+	for _, f := range crds {
+		s, e := manifest.Decode(ctx, f.File.Data, "helm:"+sourcePath(f.Filename))
 		if e != nil {
 			return r, e
 		}
@@ -198,25 +211,6 @@ func renderChart(ctx context.Context, o Options, load func() (*chart.Chart, erro
 		return r, fmt.Errorf("render resource limit exceeded")
 	}
 	return r, nil
-}
-func checkDeps(c *chart.Chart) error {
-	for _, want := range c.Metadata.Dependencies {
-		found := false
-		for _, got := range c.Dependencies() {
-			if got.Name() == want.Name {
-				found = true
-			}
-		}
-		if !found {
-			return fmt.Errorf("chart dependencies must be vendored locally")
-		}
-	}
-	for _, child := range c.Dependencies() {
-		if e := checkDeps(child); e != nil {
-			return e
-		}
-	}
-	return nil
 }
 func (r Result) Metadata() map[string]any {
 	b, _ := json.Marshal(r)
