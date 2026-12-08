@@ -77,6 +77,7 @@
 | 113·114 | Windows amd64·386과 격리 Linux amd64·arm64에서 같은 Git 체크아웃 회귀를 실행했다. 네 환경 모두 260자를 넘는 한글·공백 경로에서 실제 CRLF 바이트, 종료 코드 0·1·2, 검증된 입력 해시가 일치했다. macOS amd64·arm64는 테스트 바이너리를 교차 컴파일했다. [체크아웃 회귀](../internal/cli/review_checkout_test.go) |
 | 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
 | 116 | 검토를 완료한 뒤 아티팩트 전송이 실패하면 분석 판정과 전송 실패를 Summary에서 구별한다. 같은 PR의 두 번째 시도에서 입력 해시·시도 링크·기존 번들 보존을 대조했다. 관찰 집계가 입력 오류, 제한 시간, 취소, 업로드 실패를 각 시도에서 구별함을 확인했다. 다른 실행이나 저장소의 다운로드 URL은 연결하지 않는다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 Actions 전송 실패와 취소는 호스팅 인수에서 확인한다. [CI 실패 분류](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
+| 117 | Kubewiser `eafc6b6`을 Go `1.27.4`와 개발 빌드 `1.28-devel_9013abea`로 대조했다. Windows amd64 전체 테스트·vet·Git 워크플로 재현, Windows 386 및 격리 Linux amd64의 선택 회귀를 두 버전 모두 통과했다. Windows amd64에서 동일한 합성 PR의 종료 코드 0·1·2, 게이트·입력 해시, 국문·영문 HTML과 양쪽 JSON 보고서가 일치했다. v1·v2 ZIP은 서로의 실행 파일로 검증했다. [도구체인 비교 방법](platform-pilot-acceptance.md#후보-go-도구체인-검사) · [검증에 사용한 Go 소스](https://go.googlesource.com/go/+/9013abea94e8f1591415123c1580d87e7568864f) |
 | 118 | 프로필·게이트·검토 메타데이터·관찰 결과에서 중복 키를 거부한다. 중첩 위치, 대소문자와 유니코드 이스케이프의 동일 필드, 잘못된 값 형식, 64 KiB 경계 및 1바이트 초과를 재현했다. 기존 v1·v2 번들과 미지원 버전 분류도 검증했다. Windows amd64·386과 격리 Linux amd64·arm64에서 회귀를 통과했다. [입력 및 메타데이터 회귀](../internal/cli/review_bundle_test.go) |
 | 119·120 | 체크아웃·PR 변경·입력·정책·업로드 실패별 로그 위치와 매트릭스 한 환경의 실패를 재현하는 Git·Go 명령을 정리했다. [CI 인수 절차](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 

@@ -119,6 +119,21 @@ git --version
 go test -v -run '^TestReviewPilotGitCheckoutPortability$' -count=1 ./internal/cli
 ```
 
+### 후보 Go 도구체인 검사
+
+`.go-version`의 배포 기준과 후보 Go를 각각 준비한다. 공개 후보 바이너리가 나오기 전에는 공식 Go 소스에서 커밋을 고정해 별도 폴더에서 빌드할 수 있다. 각 터미널에서 시험할 Go 실행 파일을 선택하고 같은 Kubewiser 커밋과 입력으로 실행한다. [Go 소스 빌드 안내](https://go.dev/doc/install/source)
+
+```sh
+export GOTOOLCHAIN=local
+go version
+go test -mod=readonly -count=1 ./...
+go vet -mod=readonly ./...
+go build -mod=readonly -trimpath -o ./kubewiser ./cmd/kubewiser
+bash scripts/verify-pr-review.sh ./kubewiser
+```
+
+Windows에서는 `kubewiser.exe`로 빌드하고 워크플로 회귀는 Git Bash에서 실행한다. 통과·차단·입력 오류의 종료 코드와 진단을 비교한다. 각 버전으로 만든 v1·v2 ZIP을 다른 버전의 `review verify --archive`로 검증하고, 기준·후보 판정, 입력 해시, 두 JSON 보고서와 국문·영문 HTML을 대조한다. 검토 ID와 UTC 평가 시각은 실행별 메타데이터에서 확인한다.
+
 ### 저장 실패 재현
 
 격리 Linux VM에서 합성 입력과 전용 tmpfs를 사용한다. `review run`과 `review unpack`은 각각 8 KiB와 4 KiB 볼륨으로 출력한다. `review pack`은 4 KiB 볼륨에 작은 보존 확인 파일을 먼저 써서 여유 공간을 없앤 뒤 실행한다. 세 명령이 종료 코드 2와 공간 부족 오류를 반환하는지, 번들·ZIP·임시 파일이 남지 않는지, 먼저 둔 파일의 내용이 유지되는지 확인한다. 볼륨을 2 MiB로 늘려 같은 경로로 재실행하고 `review verify` 결과를 대조한다.
