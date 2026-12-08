@@ -31,8 +31,12 @@ if [[ "$actual_archives" != "$expected_archives" ]]; then
 fi
 checksum=(sha256sum)
 if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
-declared_checksums="$(sort checksums.txt)"
-computed_checksums="$("${checksum[@]}" "${archives[@]}" | sort)"
+normalize_checksums() {
+  # sha256sum on Windows marks binary-mode records with an asterisk.
+  sed -E 's/^([[:xdigit:]]{64}) \*/\1  /' | sort
+}
+declared_checksums="$(normalize_checksums < checksums.txt)"
+computed_checksums="$("${checksum[@]}" "${archives[@]}" | normalize_checksums)"
 if [[ "$computed_checksums" != "$declared_checksums" ]]; then
   printf 'Release archive checksums or checksum inventory differ.\n' >&2
   exit 1
@@ -77,11 +81,16 @@ unzip -q "$demo" -d "$demo_dir"
   grep -Fq '<html lang="ko">' review.ko.html
 )
 
-if [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]]; then
-  tar -xzf "./kubewiser_${version}_linux_amd64.tar.gz" -C "$scratch" kubewiser kubewise kubewiser-operator
-  test "$("$scratch/kubewiser" --version)" = "kubewiser $version (commit $commit; linux/amd64)"
-  test "$("$scratch/kubewise" --version)" = "kubewiser $version (commit $commit; linux/amd64)"
-  test "$("$scratch/kubewiser-operator" --version)" = "kubewiser-operator $version (commit $commit; linux/amd64)"
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) native_arch=amd64 ;;
+  Linux/aarch64) native_arch=arm64 ;;
+  *) native_arch= ;;
+esac
+if [[ -n "$native_arch" ]]; then
+  tar -xzf "./kubewiser_${version}_linux_${native_arch}.tar.gz" -C "$scratch" kubewiser kubewise kubewiser-operator
+  test "$("$scratch/kubewiser" --version)" = "kubewiser $version (commit $commit; linux/$native_arch)"
+  test "$("$scratch/kubewise" --version)" = "kubewiser $version (commit $commit; linux/$native_arch)"
+  test "$("$scratch/kubewiser-operator" --version)" = "kubewiser-operator $version (commit $commit; linux/$native_arch)"
   (
     cd "$demo_dir"
     gate_status=0

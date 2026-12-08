@@ -1,2 +1,6 @@
+/LICENSE text eol=lf
+/docs/examples/network-migration/review-ci.sh text eol=lf
+/scripts/release.sh text eol=lf
 /scripts/run-review-pilot.sh text eol=lf
 /scripts/verify-pr-review.sh text eol=lf
+/scripts/verify-release.sh text eol=lf
