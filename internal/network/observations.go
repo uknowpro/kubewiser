@@ -25,6 +25,7 @@ func AttachObservations(ctx context.Context, report *Discovery, set manifest.Set
 func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, capture flowCapture) error {
 	report.Scope.FlowSupplied = true
 	report.Scope.FlowCoverage = capture.coverage
+	report.Scope.FlowRecords = &capture.counts
 	if capture.coverage != nil {
 		report.Scope.CoverageIssues = append(report.Scope.CoverageIssues, capture.coverage.notice())
 	}
@@ -60,6 +61,7 @@ func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, captu
 			continue
 		}
 		key := dependencyKey{source, target}
+		flow.Association = "direct_destination"
 		if _, exists := deps[key]; !exists && target.Kind == PodEndpoint {
 			var matching []dependencyKey
 			for _, candidate := range servicesBySource[source] {
@@ -73,6 +75,7 @@ func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, captu
 			}
 			if len(matching) == 1 {
 				key = matching[0]
+				flow.Association = "service_selector_and_target_port"
 			} else if len(matching) > 1 {
 				report.UnassignedFlows++
 				continue

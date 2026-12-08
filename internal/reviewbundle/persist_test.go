@@ -2,6 +2,7 @@ package reviewbundle
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,7 +23,7 @@ func TestPersistBundleCleansPartialWrites(t *testing.T) {
 		t.Run(fmt.Sprint(failAt), func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "new")
 			writeIndex := 0
-			err := persistBundle(output, payloads, metadata, func(file *os.File, data []byte) error {
+			err := persistBundle(t.Context(), output, payloads, metadata, func(file *os.File, data []byte) error {
 				index := writeIndex
 				writeIndex++
 				if index != failAt {
@@ -40,7 +41,7 @@ func TestPersistBundleCleansPartialWrites(t *testing.T) {
 			if _, err := os.Stat(output); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("partial output still exists or could not be checked: %v", err)
 			}
-			if err := persistBundle(output, payloads, metadata, testWrite); err != nil {
+			if err := persistBundle(t.Context(), output, payloads, metadata, testWrite); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(filepath.Join(output, metadataFile))
@@ -58,7 +59,7 @@ func TestPersistBundleKeepsTheConcurrentWinner(t *testing.T) {
 	payloads := make([][]byte, len(reportNames))
 	go func() {
 		signaled := false
-		winner <- persistBundle(dir, payloads, []byte("winner"), func(file *os.File, data []byte) error {
+		winner <- persistBundle(t.Context(), dir, payloads, []byte("winner"), func(file *os.File, data []byte) error {
 			if !signaled {
 				signaled = true
 				close(started)
@@ -72,7 +73,7 @@ func TestPersistBundleKeepsTheConcurrentWinner(t *testing.T) {
 	case err := <-winner:
 		t.Fatalf("initial save did not start writing: %v", err)
 	}
-	second := persistBundle(dir, payloads, []byte("loser"), testWrite)
+	second := persistBundle(t.Context(), dir, payloads, []byte("loser"), testWrite)
 	close(release)
 	if err := <-winner; err != nil {
 		t.Fatal(err)
@@ -89,4 +90,25 @@ func TestPersistBundleKeepsTheConcurrentWinner(t *testing.T) {
 func testWrite(file *os.File, data []byte) error {
 	_, err := file.Write(data)
 	return err
+}
+
+func TestPersistBundleCanceledBeforePublication(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "canceled")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	payloads := make([][]byte, len(reportNames))
+	calls := 0
+	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(file *os.File, data []byte) error {
+		calls++
+		if calls == len(payloads)+1 {
+			cancel()
+		}
+		return testWrite(file, data)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled review unexpectedly published: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("partial canceled output still exists: %v", err)
+	}
 }

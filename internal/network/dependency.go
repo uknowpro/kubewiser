@@ -78,6 +78,7 @@ type InputScope struct {
 	FlowSupplied   bool                      `json:"flow_input_supplied"`
 	FlowCapture    *FlowCaptureScope         `json:"flow_capture_scope,omitempty"`
 	FlowCoverage   *FlowCoverage             `json:"flow_coverage,omitempty"`
+	FlowRecords    *FlowRecordCounts         `json:"flow_record_counts,omitempty"`
 	PolicyCoverage *PolicyEvaluationCoverage `json:"policy_evaluation_coverage,omitempty"`
 	FirstObserved  string                    `json:"first_observed,omitempty"`
 	LastObserved   string                    `json:"last_observed,omitempty"`

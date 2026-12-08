@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const maxFlowCaptureBytes = 64 << 10
 
 // FlowCaptureScope describes the request used to produce saved Hubble flows.
 type FlowCaptureScope struct {
+	SourceNamespace string            `json:"source_namespace,omitempty"`
 	Since           string            `json:"since,omitempty"`
 	Until           string            `json:"until,omitempty"`
 	Number          int               `json:"number,omitempty"`
@@ -49,6 +51,9 @@ func readFlowCaptureScope(file string, data []byte) (*FlowCaptureScope, error) {
 	if decoder.Decode(&scope) != nil || scope == nil || decoder.Decode(new(any)) != io.EOF || scope.RedactedFilters != nil {
 		return nil, fmt.Errorf("invalid Hubble capture scope JSON")
 	}
+	if scope.SourceNamespace != "" && len(validation.IsDNS1123Label(scope.SourceNamespace)) > 0 {
+		return nil, fmt.Errorf("Hubble capture source_namespace must be a Kubernetes namespace label")
+	}
 	var start, end time.Time
 	for _, bound := range []struct {
 		field string
@@ -82,6 +87,9 @@ func readFlowCaptureScope(file string, data []byte) (*FlowCaptureScope, error) {
 }
 
 func checkFlowCaptureScope(scope *InputScope) {
+	if source := scope.FlowCapture.SourceNamespace; source != "" && scope.Namespace != "" && source != scope.Namespace {
+		scope.CoverageIssues = append(scope.CoverageIssues, "flow_source_namespace_differs_from_review_scope")
+	}
 	first, firstErr := time.Parse(time.RFC3339Nano, scope.FirstObserved)
 	last, lastErr := time.Parse(time.RFC3339Nano, scope.LastObserved)
 	start, startErr := time.Parse(time.RFC3339Nano, scope.FlowCapture.Since)

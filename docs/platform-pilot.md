@@ -26,6 +26,8 @@ mkdir -p reports
 | 1 | 둘 중 하나 이상 차단. 전체 보고서 번들 저장 완료 |
 | 2 | 입력, 비교, 렌더링 또는 저장 오류 |
 
+`validate`, `run`, `preview-gate`에 `--timeout 30s`처럼 제한 시간을 지정할 수 있다. 종료 코드 2에서 `review timed out`, `review canceled`, 입력 오류 메시지를 구별한다. 분석 단계 사이에서 남은 시간을 확인하고, Helm 렌더링처럼 진행 중인 외부 라이브러리 호출은 제어가 돌아온 뒤 확인한다.
+
 ### 입력 프로필
 
 `project`와 `namespace`는 각각 소문자 DNS 레이블을 쓴다. `v1` 프로필의 `before.manifest`와 `after.manifest`는 각 체크아웃에서 찾는다. 한 파일에 여러 YAML 문서를 넣을 수 있다. `v2`의 `manifests`에는 최대 64개의 YAML·JSON 파일을 지정할 수 있고, 정렬된 경로 순서로 읽는다. 같은 리소스를 여러 번 지정하면 입력 오류로 표시한다. 선택 필드 `flows`는 저장한 Hubble JSONL, `flow_capture`는 수집 범위를 기록한 JSON이다. `gate`는 프로필이 들어 있는 디렉터리를 기준으로 찾는다. 경로는 슬래시로 구분한 상대경로를 사용한다. 대상의 정책 목록을 빠짐없이 제공했을 때 해당 입력의 `policy_inventory_complete`를 켠다.
@@ -68,6 +70,10 @@ mkdir -p reports
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
 
 정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 차단 건수, 새로 차단되거나 해결된 필수 경로 수를 표시한다. 이 명령의 종료 코드 0은 정책 비교가 완료됐다는 뜻이다. 실제 게이트의 통과·차단은 응답의 두 판정에서 확인한다.
+
+게이트의 `fail_on`을 비우면 `target_policy_block`, `partial_backend_block`, `target_evidence_missing`, `cannot_compare`를 차단한다. 저장 관측의 드롭도 차단 대상으로 삼으려면 사용자 목록에 `target_observed_drop`을 포함한다. 각 정책은 프로필의 `gate`가 가리키는 파일에서 읽는다. 예외는 필수 경로, 조건, 담당자, 사유, UTC 만료일을 지정하며 필요하면 `starts_on`을 함께 지정한다. 시작일과 만료일을 모두 포함한 기간에 예외를 적용한다. 예외 시작 전에는 차단 판정과 예외 예정 상태가 함께 표시된다. 잘못된 규칙·경로·예외 값은 `fail_on[0]`이나 `exceptions[0].reason`처럼 JSON 위치를 통해 찾을 수 있다.
+
+저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
 
 ## PR에 적용
 

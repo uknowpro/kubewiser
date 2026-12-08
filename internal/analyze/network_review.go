@@ -34,6 +34,13 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 		for i, side := range []*network.EvaluatedDependency{row.Before, row.After} {
 			if side != nil {
 				details = append(details, side.Policy.Issues...)
+				stage := [2]string{"AS-IS", "TO-BE"}[i]
+				for _, observation := range side.Observations[:min(2, len(side.Observations))] {
+					if observation.Association != "" {
+						details = append(details, fmt.Sprintf("%s observed %s → %s:%d %s (%s)",
+							stage, observation.Source, observation.Destination, observation.DestinationPort, observation.Verdict, observation.Association))
+					}
+				}
 				for _, backend := range side.Policy.Backends[:min(3, len(side.Policy.Backends))] {
 					reasons := append([]string{}, backend.Issues...)
 					if ev := backend.IngressNamespace; ev.Status != "" {
@@ -43,7 +50,6 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 						reasons = append(reasons, fmt.Sprintf("egress %s %s", ev.Namespace, ev.Status))
 					}
 					if backend.Result != network.PolicyAllowed || len(reasons) != 0 || backend.Scope == network.PolicySourceEgress {
-						stage := [2]string{"AS-IS", "TO-BE"}[i]
 						description := fmt.Sprintf("%s %s:%d %s %s", stage, backend.Backend, backend.Port, backend.Result, strings.Join(backend.Policies, ", "))
 						if backend.Scope == network.PolicySourceEgress {
 							description += " · source " + backend.Source + " egress " + backend.Egress
@@ -131,6 +137,12 @@ func gateDecisionEvidence(decision network.GateDecision) string {
 	if decision.ExceptionOwner != "" {
 		details = append(details, "owner "+decision.ExceptionOwner, "reason "+decision.ExceptionReason)
 	}
+	if decision.ExceptionStartsOn != "" {
+		details = append(details, "starts "+decision.ExceptionStartsOn+" UTC")
+	}
+	if decision.ExceptionPending {
+		details = append(details, "exception scheduled")
+	}
 	if decision.ExceptionExpiresOn != "" {
 		details = append(details, "expires "+decision.ExceptionExpiresOn+" UTC")
 	}
@@ -146,6 +158,9 @@ func flowCaptureSummary(scope network.InputScope) string {
 	}
 	var details []string
 	if capture := scope.FlowCapture; capture != nil {
+		if capture.SourceNamespace != "" {
+			details = append(details, "source namespace "+capture.SourceNamespace)
+		}
 		if capture.Since != "" {
 			details = append(details, "requested since "+capture.Since)
 		}
@@ -174,6 +189,10 @@ func flowCaptureSummary(scope network.InputScope) string {
 	}
 	if len(details) == 0 {
 		details = append(details, "requested scope unavailable")
+	}
+	if records := scope.FlowRecords; records != nil {
+		details = append(details, fmt.Sprintf("%d records · %d flow records in %d groups · %d replies ignored · %d coverage events",
+			records.Records, records.FlowRecords, records.FlowGroups, records.ReplyRecordsIgnored, records.CoverageEvents))
 	}
 	if scope.FirstObserved != "" {
 		details = append(details, "first observed "+scope.FirstObserved)

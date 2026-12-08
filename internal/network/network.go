@@ -24,6 +24,7 @@ type Flow struct {
 	Protocol        string `json:"protocol,omitempty"`
 	DestinationPort int    `json:"destination_port,omitempty"`
 	Direction       string `json:"direction,omitempty"`
+	Association     string `json:"association,omitempty"`
 	Source          string `json:"source"`
 	Destination     string `json:"destination"`
 	Verdict         string `json:"verdict"`

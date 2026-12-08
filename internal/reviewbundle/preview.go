@@ -31,9 +31,9 @@ func readGate(raw []byte, namespace string) (network.GatePolicy, error) {
 	if err := policy.Validate(); err != nil {
 		return policy, err
 	}
-	for _, required := range policy.Required {
+	for i, required := range policy.Required {
 		if required.Workload.Namespace != namespace {
-			return policy, fmt.Errorf("gate workload must belong to the review namespace")
+			return policy, fmt.Errorf("required[%d].workload.namespace must match the review namespace", i)
 		}
 	}
 	return policy, nil

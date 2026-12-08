@@ -2,6 +2,7 @@ package network
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +67,70 @@ func TestMappedAliasExceptionsUseLatestExpiry(t *testing.T) {
 	policy.Exceptions[0].Owner = "  "
 	if err := policy.Validate(); err == nil {
 		t.Fatal("whitespace-only exception owner accepted")
+	}
+}
+
+func TestExceptionStartsAndExpiresOnUTCBoundaries(t *testing.T) {
+	ref := DependencyRef{Workload: Workload{Kind: "Pod", Namespace: "demo", Name: "app"},
+		Destination: Endpoint{Kind: HostEndpoint, Name: "sample.example", Port: 443, Protocol: "TCP"}}
+	policy := GatePolicy{Required: []DependencyRef{ref}, Exceptions: []GateException{
+		{Path: ref, Condition: gateMissing, Owner: "team", Reason: "staging", StartsOn: "2026-12-06", ExpiresOn: "2026-12-07"},
+	}}
+	if err := policy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		date, decision string
+		blocking       int
+		pending        bool
+	}{
+		{"2026-12-06T08:59:59+09:00", "blocking", 1, true},
+		{"2026-12-06T09:00:00+09:00", "accepted_exception", 0, false},
+		{"2026-12-07T23:59:59Z", "accepted_exception", 0, false},
+		{"2026-12-08T00:00:00Z", "expired_exception", 1, false},
+	} {
+		when, err := time.Parse(time.RFC3339, tc.date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := Comparison{Rows: []ComparedPath{{Required: true, RequiredPaths: []DependencyRef{ref}}}}
+		ApplyGate(&report, policy, when)
+		if d := report.Gate.Decisions[0]; d.Decision != tc.decision || report.Gate.Blocking != tc.blocking ||
+			d.ExceptionStartsOn != "2026-12-06" || d.ExceptionExpiresOn != "2026-12-07" || d.ExceptionPending != tc.pending {
+			t.Errorf("%s produced an unexpected decision: %+v", tc.date, report.Gate)
+		}
+	}
+	for _, tc := range []struct {
+		want   string
+		update func(*GatePolicy)
+	}{
+		{"required[1]", func(p *GatePolicy) { p.Required = append(p.Required, ref) }},
+		{"fail_on[0]", func(p *GatePolicy) { p.FailOn = []string{"unknown"} }},
+		{"exceptions[0].reason", func(p *GatePolicy) { p.Exceptions[0].Reason = "  " }},
+		{"exceptions[0].starts_on", func(p *GatePolicy) { p.Exceptions[0].StartsOn = "2026-12-08" }},
+		{"exceptions[0].path", func(p *GatePolicy) {
+			p.Required[0].Destination.Port = 8443
+		}},
+	} {
+		input := GatePolicy{Required: slices.Clone(policy.Required), Exceptions: slices.Clone(policy.Exceptions)}
+		tc.update(&input)
+		if err := input.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "sample.example") {
+			t.Fatalf("expected field %s without sensitive destination, got %v", tc.want, err)
+		}
+	}
+}
+
+func TestScheduledAliasExceptionDoesNotSupersedeActiveException(t *testing.T) {
+	before := DependencyRef{Workload: Workload{Kind: "Pod", Namespace: "demo", Name: "app"}}
+	after := before
+	after.Workload.Name = "new-app"
+	current := GateException{Path: before, Condition: gateMissing, ExpiresOn: "2026-12-07"}
+	future := GateException{Path: after, Condition: gateMissing, StartsOn: "2026-12-08", ExpiresOn: "2026-12-20"}
+	policy := GatePolicy{Exceptions: []GateException{future, current}}
+	result := Comparison{Rows: []ComparedPath{{Required: true, RequiredPaths: []DependencyRef{before, after}}}}
+	ApplyGate(&result, policy, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC))
+	if d := result.Gate.Decisions[0]; d.Decision != "accepted_exception" || d.ExceptionPath == nil || *d.ExceptionPath != before {
+		t.Fatalf("future exception masked active exception: %+v", result.Gate)
 	}
 }
 

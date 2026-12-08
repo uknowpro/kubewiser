@@ -1,0 +1,6 @@
+{
+  "source_namespace": "demo",
+  "since": "2026-11-24T00:00:00Z",
+  "until": "2026-11-24T00:05:00Z",
+  "allowlist": [{"source_pod": ["demo/"]}]
+}

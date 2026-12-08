@@ -2,6 +2,7 @@ package reviewbundle
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -100,7 +101,14 @@ func exitCode(baseline, candidate int) int {
 }
 
 func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, error) {
+	return r.SaveContext(context.Background(), dirname, koreanHTML, englishHTML)
+}
+
+func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, englishHTML []byte) (Metadata, error) {
 	m := r.Metadata
+	if err := ctx.Err(); err != nil {
+		return m, err
+	}
 	baseline, err := encodeJSON(r.BaselineReport)
 	if err != nil {
 		return m, err
@@ -123,13 +131,16 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 	if err != nil {
 		return m, err
 	}
-	return m, persistBundle(dirname, payloads, data, func(file *os.File, contents []byte) error {
+	return m, persistBundle(ctx, dirname, payloads, data, func(file *os.File, contents []byte) error {
 		_, err := file.Write(contents)
 		return err
 	})
 }
 
-func persistBundle(dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
+func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.Mkdir(dirname, 0700); err != nil {
 		return fmt.Errorf("create a new output directory: %w", err)
 	}
@@ -152,6 +163,9 @@ func persistBundle(dirname string, payloads [][]byte, metadata []byte, writePayl
 		}
 	}()
 	write := func(name string, data []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
@@ -170,6 +184,9 @@ func persistBundle(dirname string, payloads [][]byte, metadata []byte, writePayl
 		}
 	}
 	if err := write(pendingMetadataFile, metadata); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := root.Rename(pendingMetadataFile, metadataFile); err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -165,6 +166,10 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 	if err != nil {
 		if ctx.Err() != nil {
 			return empty, ctx.Err()
+		}
+		var flowErr *network.FlowInputError
+		if errors.As(err, &flowErr) {
+			return empty, fmt.Errorf("%s %w", role, flowErr)
 		}
 		return empty, fmt.Errorf("%s network inputs could not be analyzed; check manifest and flow evidence format and limits", role)
 	}

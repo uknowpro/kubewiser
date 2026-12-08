@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +35,14 @@ func TestHubbleGroupsRequestsRepliesAndUnknownDirection(t *testing.T) {
 				t.Errorf("unexpected flow group: %+v", f)
 			}
 		}
+		ignored := 0
+		if tc.excludeReplies {
+			ignored = 2
+		}
+		if counts := capture.counts; counts.Records != 6 || counts.FlowRecords != 6-ignored ||
+			counts.FlowGroups != len(tc.want) || counts.ReplyRecordsIgnored != ignored {
+			t.Fatalf("unexpected record counts: %+v", counts)
+		}
 	}
 }
 
@@ -52,6 +61,9 @@ func TestHubbleRecognizesLossAndRelayGaps(t *testing.T) {
 	if c := capture.coverage; c.LossNotices != 3 || c.ReportedLostEvents != 9007199254740995 || c.RelayGapNotices != 1 {
 		t.Fatalf("unexpected coverage: %+v", c)
 	}
+	if c := capture.counts; c.Records != 7 || c.FlowRecords != 1 || c.CoverageEvents != 6 || c.MissingTransport != 1 {
+		t.Fatalf("unexpected notice and transport counts: %+v", c)
+	}
 }
 
 func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
@@ -61,8 +73,18 @@ func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
 	if _, err := parseFlows(ctx, []byte(line), false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	if _, err := parseFlows(context.Background(), []byte(line+`{"flow":`), false); err == nil || !strings.Contains(err.Error(), "invalid flow JSON at line 2") {
-		t.Fatalf("expected line-specific invalid JSON, got %v", err)
+	if _, err := parseFlows(context.Background(), []byte(line+"\n"+`{"flow":`), false); err == nil ||
+		!strings.Contains(err.Error(), "truncated final Hubble record at line 3 (1 flow records processed, 0 reply records ignored)") {
+		t.Fatalf("expected line-specific truncated capture diagnostic, got %v", err)
+	}
+	if _, err := parseFlows(context.Background(), []byte(line+`{"flow":`+"\n"+line), false); err == nil ||
+		!strings.Contains(err.Error(), "invalid flow JSON at line 2") {
+		t.Fatalf("invalid middle record was not distinguished from truncation: %v", err)
+	}
+	if _, err := parseFlows(context.Background(), []byte(line+`{"unrecognized":"private-record-content"}`), false); err == nil ||
+		!strings.Contains(err.Error(), "unsupported Hubble flow at line 2 (1 flow records processed") ||
+		strings.Contains(err.Error(), "private-record-content") {
+		t.Fatalf("unsupported flow diagnostics incomplete or leaked input: %v", err)
 	}
 	if _, err := parseFlows(context.Background(), []byte(line+`{"lost_events":{"num_events_lost":-1}}`), false); err == nil || !strings.Contains(err.Error(), "coverage event at line 2") {
 		t.Fatalf("expected line-specific loss error, got %v", err)
@@ -73,5 +95,19 @@ func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
 	}
 	if _, err := parseFlows(context.Background(), []byte(strings.Repeat(line, 10001)), false); err == nil || !strings.Contains(err.Error(), "flow record limit exceeded") {
 		t.Fatalf("expected record limit error, got %v", err)
+	}
+}
+
+func TestHubbleRecordOrderDoesNotChangeGroups(t *testing.T) {
+	const first = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","time":"2026-11-24T00:00:00Z"}`
+	const later = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","time":"2026-11-24T00:00:01Z"}`
+	forward, err := parseFlows(context.Background(), []byte(first+"\n"+later+"\n"+first), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverse, err := parseFlows(context.Background(), []byte(later+"\n"+first+"\n"+first), true)
+	if err != nil || !slices.Equal(forward.flows, reverse.flows) || forward.counts != reverse.counts ||
+		forward.counts.FlowRecords != 3 || forward.counts.FlowGroups != 1 || forward.flows[0].Count != 3 {
+		t.Fatalf("reordered source data changed grouped observations: %+v and %+v (%v)", forward, reverse, err)
 	}
 }

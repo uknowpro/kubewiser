@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/bits"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
@@ -27,9 +27,36 @@ type FlowCoverage struct {
 	RelayGapNotices    int    `json:"relay_gap_notices,omitempty"`
 }
 
+type FlowRecordCounts struct {
+	Records             int `json:"records"`
+	FlowRecords         int `json:"flow_records"`
+	FlowGroups          int `json:"flow_groups"`
+	ReplyRecordsIgnored int `json:"reply_records_ignored"`
+	CoverageEvents      int `json:"coverage_events"`
+	MissingTransport    int `json:"missing_transport"`
+}
+
+// FlowInputError reports the location and accepted record counts without including input text.
+type FlowInputError struct {
+	line   int
+	reason string
+	detail error
+	counts FlowRecordCounts
+}
+
+func (e *FlowInputError) Error() string {
+	message := fmt.Sprintf("%s at line %d", e.reason, e.line)
+	if e.detail != nil {
+		message += ": " + e.detail.Error()
+	}
+	return fmt.Sprintf("%s (%d flow records processed, %d reply records ignored)",
+		message, e.counts.FlowRecords, e.counts.ReplyRecordsIgnored)
+}
+
 type flowCapture struct {
 	flows    []Flow
 	coverage *FlowCoverage
+	counts   FlowRecordCounts
 }
 
 func (c *FlowCoverage) notice() string {
@@ -55,27 +82,42 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	flows := map[string]*Flow{}
 	line := 0
+	terminalLine := 0
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		terminalLine = bytes.Count(b, []byte{'\n'}) + 1
+	}
+	fail := func(reason string, detail error) (flowCapture, error) {
+		return flowCapture{}, &FlowInputError{line: line, reason: reason, detail: detail, counts: result.counts}
+	}
 	for scanner.Scan() {
+		line++
 		if e := ctx.Err(); e != nil {
 			return flowCapture{}, e
 		}
-		if strings.TrimSpace(scanner.Text()) == "" {
+		if len(bytes.TrimSpace(scanner.Bytes())) == 0 {
 			continue
 		}
-		line++
-		if line > 10000 {
-			return flowCapture{}, fmt.Errorf("flow record limit exceeded")
+		result.counts.Records++
+		if result.counts.Records > 10000 {
+			return fail("flow record limit exceeded", nil)
 		}
 		var obj map[string]any
 		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
 		decoder.UseNumber()
-		if decoder.Decode(&obj) != nil || decoder.Decode(new(any)) != io.EOF {
-			return flowCapture{}, fmt.Errorf("invalid flow JSON at line %d", line)
+		if err := decoder.Decode(&obj); err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) && line == terminalLine {
+				return fail("truncated final Hubble record", nil)
+			}
+			return fail("invalid flow JSON", nil)
+		}
+		if decoder.Decode(new(any)) != io.EOF {
+			return fail("invalid flow JSON", nil)
 		}
 		if event, err := readHubbleCoverage(obj, &coverage); event {
 			if err != nil {
-				return flowCapture{}, fmt.Errorf("invalid Hubble coverage event at line %d: %w", line, err)
+				return fail("invalid Hubble coverage event", err)
 			}
+			result.counts.CoverageEvents++
 			continue
 		}
 		f := manifest.Map(obj["flow"])
@@ -92,12 +134,13 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 		}
 		direction := hubbleDirection(f)
 		if excludeReplies && direction == replyFlow {
+			result.counts.ReplyRecordsIgnored++
 			continue
 		}
 		src, dst := endpoint("source", "source"), endpoint("destination", "destination")
 		verdict := manifest.String(f, "verdict")
 		if src == "" || dst == "" || verdict == "" {
-			return flowCapture{}, fmt.Errorf("unsupported Hubble flow at line %d", line)
+			return fail("unsupported Hubble flow", nil)
 		}
 		protocol := ""
 		port := 0
@@ -124,7 +167,7 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 		if ts != "" {
 			stamp, err := time.Parse(time.RFC3339Nano, ts)
 			if err != nil {
-				return flowCapture{}, fmt.Errorf("invalid flow timestamp at line %d", line)
+				return fail("invalid flow timestamp", nil)
 			}
 			first, _ := time.Parse(time.RFC3339Nano, row.First)
 			last, _ := time.Parse(time.RFC3339Nano, row.Last)
@@ -135,9 +178,14 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 				row.Last = stamp.UTC().Format(time.RFC3339Nano)
 			}
 		}
+		result.counts.FlowRecords++
+		if protocol == "" || port == 0 {
+			result.counts.MissingTransport++
+		}
 	}
 	if scanner.Err() != nil {
-		return flowCapture{}, fmt.Errorf("flow line exceeds limit")
+		line++
+		return fail("flow line exceeds limit", nil)
 	}
 	keys := []string{}
 	for k := range flows {
@@ -147,6 +195,7 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 	for _, k := range keys {
 		result.flows = append(result.flows, *flows[k])
 	}
+	result.counts.FlowGroups = len(result.flows)
 	if coverage.LossNotices != 0 || coverage.RelayGapNotices != 0 {
 		result.coverage = &coverage
 	}

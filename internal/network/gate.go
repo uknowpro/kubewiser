@@ -18,6 +18,7 @@ type GateException struct {
 	Condition string        `json:"condition"`
 	Owner     string        `json:"owner"`
 	Reason    string        `json:"reason"`
+	StartsOn  string        `json:"starts_on,omitempty"`
 	ExpiresOn string        `json:"expires_on"`
 }
 
@@ -25,7 +26,9 @@ type GateDecision struct {
 	Row                      int            `json:"row"`
 	Condition                string         `json:"condition"`
 	Decision                 string         `json:"decision"`
+	ExceptionStartsOn        string         `json:"exception_starts_on,omitempty"`
 	ExceptionExpiresOn       string         `json:"exception_expires_on,omitempty"`
+	ExceptionPending         bool           `json:"exception_pending,omitempty"`
 	ExceptionPath            *DependencyRef `json:"exception_path,omitempty"`
 	ExceptionOwner           string         `json:"exception_owner,omitempty"`
 	ExceptionReason          string         `json:"exception_reason,omitempty"`
@@ -56,29 +59,55 @@ type gateExceptionKey struct {
 
 func (p GatePolicy) Validate() error {
 	if len(p.Required) == 0 {
-		return fmt.Errorf("CI gate requires at least one declared required dependency")
+		return fmt.Errorf("required must contain at least one dependency")
 	}
 	required := map[DependencyRef]bool{}
-	for _, ref := range p.Required {
-		if !validWorkload(ref.Workload) || !validEndpoint(ref.Destination) || required[ref] {
-			return fmt.Errorf("invalid or duplicate required CI dependency")
+	for i, ref := range p.Required {
+		switch {
+		case !validWorkload(ref.Workload):
+			return fmt.Errorf("required[%d].workload is invalid", i)
+		case !validEndpoint(ref.Destination):
+			return fmt.Errorf("required[%d].destination is invalid", i)
+		case required[ref]:
+			return fmt.Errorf("required[%d] duplicates a required dependency", i)
 		}
 		required[ref] = true
 	}
 	conditions := map[string]bool{}
-	for _, c := range p.FailOn {
-		if !slices.Contains(validGateConditions, c) || conditions[c] {
-			return fmt.Errorf("invalid or duplicate CI gate condition")
+	for i, c := range p.FailOn {
+		if !slices.Contains(validGateConditions, c) {
+			return fmt.Errorf("fail_on[%d] is not a supported gate condition", i)
+		}
+		if conditions[c] {
+			return fmt.Errorf("fail_on[%d] duplicates a gate condition", i)
 		}
 		conditions[c] = true
 	}
 	seen := map[gateExceptionKey]bool{}
-	for _, e := range p.Exceptions {
+	for i, e := range p.Exceptions {
 		id := gateExceptionKey{e.Path, e.Condition}
-		_, err := time.Parse(time.DateOnly, e.ExpiresOn)
-		if !required[e.Path] || !slices.Contains(validGateConditions, e.Condition) ||
-			strings.TrimSpace(e.Owner) == "" || strings.TrimSpace(e.Reason) == "" || err != nil || seen[id] {
-			return fmt.Errorf("invalid, duplicate or out-of-scope CI exception")
+		switch {
+		case !required[e.Path]:
+			return fmt.Errorf("exceptions[%d].path must be a required dependency", i)
+		case !slices.Contains(validGateConditions, e.Condition):
+			return fmt.Errorf("exceptions[%d].condition is not a supported gate condition", i)
+		case strings.TrimSpace(e.Owner) == "":
+			return fmt.Errorf("exceptions[%d].owner is required", i)
+		case strings.TrimSpace(e.Reason) == "":
+			return fmt.Errorf("exceptions[%d].reason is required", i)
+		case seen[id]:
+			return fmt.Errorf("exceptions[%d] duplicates an exception for the same dependency and condition", i)
+		}
+		if _, err := time.Parse(time.DateOnly, e.ExpiresOn); err != nil {
+			return fmt.Errorf("exceptions[%d].expires_on must be a UTC date in YYYY-MM-DD format", i)
+		}
+		if e.StartsOn != "" {
+			if _, err := time.Parse(time.DateOnly, e.StartsOn); err != nil {
+				return fmt.Errorf("exceptions[%d].starts_on must be a UTC date in YYYY-MM-DD format", i)
+			}
+			if e.StartsOn > e.ExpiresOn {
+				return fmt.Errorf("exceptions[%d].starts_on must be on or before expires_on", i)
+			}
 		}
 		seen[id] = true
 	}
@@ -106,14 +135,18 @@ func ApplyGate(report *Comparison, policy GatePolicy, now time.Time) {
 				continue
 			}
 			decision := GateDecision{Row: i + 1, Condition: condition, Decision: "blocking"}
-			if exception := matchingGateException(row, condition, exceptions); exception.ExpiresOn != "" {
+			if exception := matchingGateException(row, condition, today, exceptions); exception.ExpiresOn != "" {
 				decision.ExceptionPath = &exception.Path
 				decision.ExceptionOwner = exception.Owner
 				decision.ExceptionReason = exception.Reason
+				decision.ExceptionStartsOn = exception.StartsOn
 				decision.ExceptionExpiresOn = exception.ExpiresOn
-				if exception.ExpiresOn >= today {
+				switch exception.state(today) {
+				case exceptionActive:
 					decision.Decision = "accepted_exception"
-				} else {
+				case exceptionPending:
+					decision.ExceptionPending = true
+				case exceptionExpired:
 					decision.Decision = "expired_exception"
 				}
 			}
@@ -148,7 +181,29 @@ func gateConditions(row ComparedPath) []string {
 	return result
 }
 
-func matchingGateException(row ComparedPath, condition string, exceptions map[gateExceptionKey]GateException) GateException {
+type exceptionState int
+
+const (
+	exceptionAbsent exceptionState = iota
+	exceptionExpired
+	exceptionPending
+	exceptionActive
+)
+
+func (e GateException) state(today string) exceptionState {
+	switch {
+	case e.ExpiresOn == "":
+		return exceptionAbsent
+	case e.ExpiresOn < today:
+		return exceptionExpired
+	case e.StartsOn > today:
+		return exceptionPending
+	default:
+		return exceptionActive
+	}
+}
+
+func matchingGateException(row ComparedPath, condition, today string, exceptions map[gateExceptionKey]GateException) GateException {
 	paths := row.RequiredPaths
 	if len(paths) == 0 {
 		for _, side := range []*EvaluatedDependency{row.Before, row.After} {
@@ -159,7 +214,12 @@ func matchingGateException(row ComparedPath, condition string, exceptions map[ga
 	}
 	var selected GateException
 	for _, path := range paths {
-		if exception, ok := exceptions[gateExceptionKey{path, condition}]; ok &&
+		exception, ok := exceptions[gateExceptionKey{path, condition}]
+		if !ok {
+			continue
+		}
+		state, selectedState := exception.state(today), selected.state(today)
+		if state > selectedState || state == selectedState &&
 			(exception.ExpiresOn > selected.ExpiresOn || exception.ExpiresOn == selected.ExpiresOn &&
 				dependencyOrder(dependencyKey(exception.Path), dependencyKey(selected.Path)) < 0) {
 			selected = exception

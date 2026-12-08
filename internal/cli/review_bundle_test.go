@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/reviewbundle"
 )
 
@@ -515,6 +517,94 @@ func TestReviewPilotGatePreview(t *testing.T) {
 	}
 	pilotWrite(t, proposedFile, []byte(`{"invalid": true}`))
 	pilotCommand(t, 2, args...)
+}
+
+func TestReviewPilotCancellationAndDeadline(t *testing.T) {
+	_, _, args := pilotInputs(t)
+	out := filepath.Join(t.TempDir(), "review")
+	run := append([]string{"review", "run"}, args...)
+	run = append(run, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", out)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		ctx     context.Context
+		options []string
+		want    string
+	}{
+		{canceled, nil, "review canceled"},
+		{context.Background(), []string{"--timeout", "1ns"}, "review timed out"},
+		{context.Background(), []string{"--timeout", "-1s"}, "review timeout cannot be negative"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := RunContext(tc.ctx, append(slices.Clone(run), tc.options...), &stdout, &stderr)
+		if code != 2 || strings.TrimSpace(stderr.String()) != tc.want || stdout.Len() != 0 {
+			t.Fatalf("unexpected %s result (%d): %s %s", tc.want, code, stderr.String(), stdout.String())
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("review emitted an output after %s: %v", tc.want, err)
+		}
+	}
+}
+
+func TestReviewPilotSavedHubbleRecordEvidence(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	const afterFields = `"after": {"flows": "requested.jsonl", "flow_capture": "requested.capture.json",`
+	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte(`"after": {`), []byte(afterFields), 1))
+	pilotWrite(t, filepath.Join(after, "requested.capture.json"), []byte(`{"source_namespace":"demo","since":"2026-11-25T00:00:00Z"}`))
+	file := filepath.Join(after, "requested.jsonl")
+	pilotWrite(t, file, nil)
+	root := t.TempDir()
+	run := append([]string{"run"}, inputs...)
+	run = append(run, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40))
+	emptyOutput := filepath.Join(root, "empty")
+	pilotCommand(t, 1, append(slices.Clone(run), "--output", emptyOutput)...)
+	summary := pilotRead(t, filepath.Join(emptyOutput, "summary.md"))
+	for _, want := range []string{"Request observations supplied | Empty capture", "demo · 2026-11-25T00:00:00Z", "2 / 2 / 2 | 0 / 0 / 0"} {
+		if !bytes.Contains(summary, []byte(want)) {
+			t.Fatalf("saved flow summary omitted %q", want)
+		}
+	}
+	raw := pilotRead(t, filepath.Join(emptyOutput, "candidate.json"))
+	if !bytes.Contains(raw, []byte(`"association": "service_selector_and_target_port"`)) ||
+		bytes.Contains(raw, []byte("internal-api")) || bytes.Contains(raw, []byte("private-filter.example")) {
+		t.Fatal("bundle lost service association or exposed redacted flow context")
+	}
+	pilotWrite(t, file, []byte(`{"node_status":{"state_change":"NODE_CONNECTED"}}`+"\n"+`{"flow":`))
+	badOutput := filepath.Join(root, "truncated")
+	pilotFailure(t, "after truncated final Hubble record at line 2", append(slices.Clone(run), "--output", badOutput)...)
+	if _, err := os.Stat(badOutput); !os.IsNotExist(err) {
+		t.Fatalf("truncated capture generated a bundle: %v", err)
+	}
+}
+
+func TestReviewPilotHubbleExampleMatchesDirectComparison(t *testing.T) {
+	fixture := pilotExample
+	root := filepath.Join("..", "..")
+	out := filepath.Join(t.TempDir(), "review")
+	pilotCommand(t, 1, "run", "--profile", filepath.Join(fixture, "review-profile-hubble.json"),
+		"--before-root", root, "--after-root", root,
+		"--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", out)
+	pilotCommand(t, 0, "verify", "--bundle", out)
+	args := []string{"compare", "network", "--before-source", filepath.Join(fixture, "before.yaml"),
+		"--after-source", filepath.Join(fixture, "after.yaml"), "--before-flows", filepath.Join(fixture, "before.jsonl"),
+		"--before-flow-capture", filepath.Join(fixture, "before.capture.json"), "--before-namespace", "demo",
+		"--after-namespace", "demo", "--before-policy-inventory", "--after-policy-inventory",
+		"--gate", filepath.Join(fixture, "ci-gate.json"), "--redact-addresses"}
+	var stdout, stderr bytes.Buffer
+	if code := Run(args, &stdout, &stderr); code != 1 {
+		t.Fatalf("direct comparison returned %d: %s", code, stderr.String())
+	}
+	var direct, saved network.Comparison
+	if err := json.Unmarshal(stdout.Bytes(), &direct); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(pilotRead(t, filepath.Join(out, "candidate.json")), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(direct.Gate, saved.Gate) || !reflect.DeepEqual(direct.Before.FlowRecords, saved.Before.FlowRecords) ||
+		saved.Before.FlowCapture == nil || saved.Before.FlowCapture.SourceNamespace != "demo" {
+		t.Fatalf("saved comparison differs from direct comparison: %v vs %v", saved.Gate, direct.Gate)
+	}
 }
 
 func TestReviewPilotExternalRender(t *testing.T) {

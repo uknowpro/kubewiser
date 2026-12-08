@@ -13,9 +13,9 @@ import (
 )
 
 const reviewHelp = `Offline PR review
-  review validate --profile FILE --before-root DIR --after-root DIR
-  review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR
-  review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE
+  review validate --profile FILE --before-root DIR --after-root DIR [--timeout DURATION]
+  review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION]
+  review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
@@ -28,7 +28,14 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		return 0
 	}
 	fail := func(err error) int {
-		fmt.Fprintln(errOut, err)
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			fmt.Fprintln(errOut, "review timed out")
+		case errors.Is(err, context.Canceled):
+			fmt.Fprintln(errOut, "review canceled")
+		default:
+			fmt.Fprintln(errOut, err)
+		}
 		return 2
 	}
 	subcommand := args[0]
@@ -59,6 +66,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		profile := flags.String("profile", "", "trusted review profile JSON")
 		before := flags.String("before-root", "", "before checkout directory")
 		after := flags.String("after-root", "", "after checkout directory")
+		timeout := flags.Duration("timeout", 0, "cooperative review deadline such as 30s or 2m")
 		required := []*string{profile, before, after}
 		var output, beforeRef, afterRef *string
 		var github reviewbundle.GitHubRun
@@ -80,8 +88,22 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err := parse(required...); err != nil {
 			return parseResult(err)
 		}
+		if *timeout < 0 {
+			return fail(fmt.Errorf("review timeout cannot be negative"))
+		}
+		if *timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, *timeout)
+			defer cancel()
+		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		prepared, err := reviewbundle.Prepare(ctx, *profile, *before, *after)
 		if err != nil {
+			return fail(err)
+		}
+		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
 		if subcommand == "validate" {
@@ -92,10 +114,16 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			if err != nil {
 				return fail(err)
 			}
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
 			return emit(out, errOut, result, "json", 0)
 		}
 		result, err := prepared.Compare(*beforeRef, *afterRef, github, time.Now())
 		if err != nil {
+			return fail(err)
+		}
+		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
 		var korean, english bytes.Buffer
@@ -108,7 +136,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		metadata, err := result.Save(*output, korean.Bytes(), english.Bytes())
+		metadata, err := result.SaveContext(ctx, *output, korean.Bytes(), english.Bytes())
 		if err != nil {
 			return fail(err)
 		}
