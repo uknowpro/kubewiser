@@ -1,36 +1,47 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+freshness_failure() {
+  local message="$1"
+  printf '%s\n' "$message" >&2
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      printf '## Kubewiser PR revision check failed\n\n%s\n\n' "$message"
+      printf '%s\n' 'Use a review for the current PR revisions. If this attempt already uploaded a bundle, keep it as evidence for the revisions it recorded.'
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
 freshness() {
   local response
   local -a current
   if [[ ! "${KW_GITHUB_REPOSITORY:-}" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ||
         ! "${KW_GITHUB_PR:-}" =~ ^[1-9][0-9]*$ || -z "${KW_BASE_BRANCH:-}" ||
         ! "${KW_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ || ! "${KW_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-    echo 'Missing or invalid pull request identity.' >&2
+    freshness_failure 'Missing or invalid pull request identity.'
     return 2
   fi
   if ! response="$(gh api --hostname github.com "repos/$KW_GITHUB_REPOSITORY/pulls/$KW_GITHUB_PR" \
       --jq '[.state, .base.ref, .base.sha, .head.sha] | .[]')"; then
-    echo 'Could not verify the current pull request. Check connectivity and contents: read for the workflow token.' >&2
+    freshness_failure 'Could not verify the current pull request. Check connectivity and contents: read for the workflow token.'
     return 2
   fi
   mapfile -t current <<< "$response"
   if [[ "${#current[@]}" != 4 || ! "${current[2]}" =~ ^[0-9a-f]{40}$ ||
         ! "${current[3]}" =~ ^[0-9a-f]{40}$ ]]; then
-    echo 'GitHub did not return the current pull request revisions.' >&2
+    freshness_failure 'GitHub did not return the current pull request revisions.'
     return 2
   fi
   if [[ "${current[0]}" != open ]]; then
-    echo 'The pull request is no longer open.' >&2
+    freshness_failure 'The pull request is no longer open.'
     return 2
   fi
   if [[ "${current[1]}" != "$KW_BASE_BRANCH" || "${current[2]}" != "$KW_BASE_SHA" ]]; then
-    echo 'The base branch or commit changed. Update the pull request and start a review for the new revisions.' >&2
+    freshness_failure 'The base branch or commit changed. Update the pull request and start a review for the new revisions.'
     return 2
   fi
   if [[ "${current[3]}" != "$KW_HEAD_SHA" ]]; then
-    echo 'The candidate commit changed. Use the review run for the latest commit.' >&2
+    freshness_failure 'The candidate commit changed. Use the review run for the latest commit.'
     return 2
   fi
 }
@@ -146,12 +157,17 @@ conclude() {
   esac
 }
 
+finalize() {
+  freshness && artifact_link && conclude
+}
+
 case "${1:-}" in
   freshness) freshness ;;
+  finalize) finalize ;;
   checkout-failure) checkout_failure "${2:-}" "${3:-}" ;;
   evaluate) evaluate ;;
   artifact-link) artifact_link ;;
   artifact-failure) artifact_failure ;;
   conclude) conclude ;;
-  *) echo 'Expected freshness, checkout-failure, evaluate, artifact-link, artifact-failure or conclude.' >&2; exit 2 ;;
+  *) echo 'Expected freshness, finalize, checkout-failure, evaluate, artifact-link, artifact-failure or conclude.' >&2; exit 2 ;;
 esac

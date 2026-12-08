@@ -208,6 +208,32 @@ chmod +x "$scratch/bin/gh"
 export PATH="$scratch/bin:$PATH"
 printf '%s\n' open main "$KW_BASE_SHA" "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
 bash "$runner" freshness
+
+for mode in observe block; do
+  expected=0
+  if [[ "$mode" == block ]]; then expected=1; fi
+  summary="$scratch/final-$mode.md"
+  GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" KW_REVIEW_CODE=1 \
+    KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" KW_TOOL_COMMIT="$engine_commit" \
+    expect_exit "$expected" bash "$runner" finalize
+  grep -Fq "### Download the verified bundle" "$summary"
+  grep -Fq "$artifact_digest" "$summary"
+done
+
+stale_summary="$scratch/final-stale.md"
+printf '%s\n' open main "$KW_BASE_SHA" "$KW_BASE_SHA" >"$KW_FIXTURE_PR"
+GITHUB_STEP_SUMMARY="$stale_summary" KW_MODE=observe KW_REVIEW_CODE=1 \
+  KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" \
+  expect_exit 2 bash "$runner" finalize
+grep -Fq '## Kubewiser PR revision check failed' "$stale_summary"
+grep -Fq 'The candidate commit changed.' "$stale_summary"
+if grep -Fq 'Download the verified bundle' "$stale_summary"; then
+  echo 'The stale attempt advertised its bundle as the current review.' >&2
+  exit 1
+fi
+"$KW_BINARY" review verify --archive "$archive" --expect "$scratch/expected-review.json" >/dev/null
+printf '%s\n' open main "$KW_BASE_SHA" "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
+
 KW_HEAD_SHA="$KW_BASE_SHA" expect_exit 2 bash "$runner" freshness
 KW_BASE_SHA="$KW_HEAD_SHA" expect_exit 2 bash "$runner" freshness
 KW_BASE_BRANCH=release expect_exit 2 bash "$runner" freshness

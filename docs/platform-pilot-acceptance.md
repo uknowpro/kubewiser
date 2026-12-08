@@ -20,7 +20,7 @@
 - 후보가 프로필이나 게이트를 수정한 경우에도 실행이 기준 정책을 사용했는지 대조한다. 실행 Summary의 **Review provenance**와 검증 명령이 출력한 `review.json`의 `inputs`에서 `profile`과 `gate` 해시를 찾는다. 같은 기준 SHA로 체크아웃한 두 파일의 실제 바이트를 `sha256sum`, `shasum -a 256` 또는 `Get-FileHash`로 계산해 대조한다. 다음 PR에서 기준 파일이 바뀌면 새 기준 SHA와 새 해시를 기록한다.
 - Summary의 도구 버전과 빌드 커밋, UTC 평가 시각을 번들 메타데이터와 함께 기록한다. 정책 규칙은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 차단 후보의 두 HTML에서 차단 판정 링크로 후보 행을 열고 근거 위치와 다음 확인을 찾는다. `candidate.json`의 행 번호도 대조한다.
-- 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 과거 실행이 변경된 PR의 검사에 성공으로 남지 않으며 최신 실행이 자기 기준·후보 SHA를 사용했는지 확인한다.
+- 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 해당 ZIP은 Artifacts에서 이전 리비전의 근거로 찾을 수 있다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다.
 - 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받고, 해당 실행에서 따로 기록한 값으로 검증한다. 그런 다음 다른 위치에 풀어 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
@@ -153,9 +153,9 @@ kubewiser review verify --archive downloaded-review.zip --expect expected-review
 | 실행 화면 | 확인할 로그와 데이터 |
 | --- | --- |
 | 기준 또는 후보 체크아웃 실패 | **Report an unavailable review checkout**의 실패한 쪽과 SHA를 확인하고 해당 checkout 단계의 가져오기 오류를 읽는다. |
-| PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Recheck pull request revisions before concluding**에서 기준·후보 변경 여부를 확인한다. 현재 PR의 실행과 대조한다. |
+| PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Confirm the PR revisions and conclude the check**의 리비전 확인 결과와 Summary를 읽는다. 현재 PR의 실행과 대조한다. |
 | 입력, 타임아웃, 취소 | **Evaluate and verify the review**에서 역할별 입력 오류와 제한 시간 메시지를 확인한다. GitHub가 작업을 취소했으면 해당 시도의 완료 상태와 마지막 로그를 기록한다. |
-| 정책 차단 | **Conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 기준 행과 근거 위치를 대조한다. |
+| 정책 차단 | **Confirm the PR revisions and conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 행과 근거 위치를 대조한다. |
 | 로컬 번들 저장·ZIP 작성·가져오기 실패 | CLI의 종료 코드 2와 쓰기 오류가 발생한 파일을 확인한다. `no space left on device`면 출력 볼륨의 여유 공간을 확보하고, `permission denied`면 해당 출력 경로의 쓰기 권한을 복구한다. 같은 입력으로 재실행한 뒤 `review verify`로 무결성을 확인한다. |
 | 산출물 업로드 실패 | **Report a bundle upload failure**에서 분석 판정과 전송 실패를 구별한다. **Upload the verified bundle**의 로그와 해당 시도의 Artifacts를 확인한다. 보관 사본을 검증하거나 두 SHA가 같을 때 기존 실행을 재시도한다. 관찰 집계에는 해당 실행·시도의 실패 유형을 `upload`로 기록한다. |
 
