@@ -61,9 +61,7 @@ check_license() {
 for archive in "${archives[@]}"; do
   prefix=
   if [[ "$archive" == "$chart" ]]; then prefix=kubewiser/; fi
-  for license in LICENSE LICENSE-MIT; do
-    check_license "$archive" "$prefix$license" "$root/$license"
-  done
+  check_license "$archive" "${prefix}LICENSE" "$root/LICENSE"
 done
 
 pinned_go="$(tr -d '\r\n' < "$root/.go-version")"

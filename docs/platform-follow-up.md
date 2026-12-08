@@ -159,7 +159,7 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 
 `88d3142`에서 내부 업무용 PolyForm 원문과 기존 MIT 고지를 함께 패키지에 넣었다. 검증용 버전 `v0.0.0-license.88d3142`의 플랫폼별 아카이브 6개와 차트·데모 아카이브에서 두 파일의 원문과 체크섬을 대조했다. [라이선스 적용 범위](../README.ko.md#라이선스)
 
-`uknowpro/xdocs`의 원격 `LICENSE`와 Kubewiser의 현행 `LICENSE`가 동일한 Git 블롭 `2cbd67a66dff2d0037e00787e5856c64dc1675a1`임을 확인했다. `LICENSE-MIT`의 블롭 `c035a96931d80a22fc20a24799cd1aff8440b486`은 공개 `v0.3.0-alpha.3`의 `LICENSE`와 일치한다. [xdocs 라이선스](https://github.com/uknowpro/xdocs/blob/main/LICENSE)
+`uknowpro/xdocs`의 원격 `LICENSE`와 Kubewiser의 현행 `LICENSE`가 동일한 Git 블롭 `2cbd67a66dff2d0037e00787e5856c64dc1675a1`임을 확인했다. 당시 예행연습에 포함한 MIT 원문은 공개 `v0.3.0-alpha.3` 태그의 `LICENSE`에 있다. 현재 소스와 새 패키지는 프로젝트의 PolyForm `LICENSE`를 사용한다. 바이너리 배포물과 Operator 이미지에는 제3자 고지를 계속 포함한다. [xdocs 라이선스](https://github.com/uknowpro/xdocs/blob/main/LICENSE) · [이전 태그의 MIT 원문](https://github.com/uknowpro/kubewiser/blob/v0.3.0-alpha.3/LICENSE)
 
 작업 234~236에서 후보 `88da640`을 `v0.0.0-stage24.88da640`으로 패키징하고 Windows amd64·386 및 네트워크가 분리된 Linux amd64·arm64에서 검증했다. 플랫폼별 아카이브 6개, 차트, 데모 ZIP의 체크섬과 두 라이선스 원문이 일치했다. 데모 ZIP만 풀어 기준안 통과(`0`)와 후보 차단(`1`)을 재현하고, 같은 입력으로 별도 PR 검토 번들을 생성·압축·검증했다. 검토 JSON의 버전·빌드 커밋과 두 언어의 HTML을 확인했다. macOS Intel·Apple Silicon 패키지의 Mach-O 아키텍처, 내장 빌드 정보와 CLI 별칭을 대조했다. macOS 호스트에서의 실행 검증은 남아 있다. [패키지 검증 명령](../scripts/verify-release.sh)
 

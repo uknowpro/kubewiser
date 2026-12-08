@@ -20,6 +20,6 @@ LABEL org.opencontainers.image.source="https://github.com/uknowpro/kubewiser" \
       org.opencontainers.image.version="$KUBEWISER_VERSION" \
       org.opencontainers.image.revision="$KUBEWISER_COMMIT"
 COPY --from=build /out/kubewiser-operator /kubewiser-operator
-COPY LICENSE LICENSE-MIT THIRD_PARTY_NOTICES.txt /
+COPY LICENSE THIRD_PARTY_NOTICES.txt /
 USER 65532:65532
 ENTRYPOINT ["/kubewiser-operator"]

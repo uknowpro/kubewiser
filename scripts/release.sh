@@ -21,8 +21,7 @@ trap 'rm -rf "$stage"' EXIT
 export CGO_ENABLED=0
 host_os="$(go env GOHOSTOS)"
 release_ldflags="-s -w -X github.com/uknowpro/kubewiser/internal/buildinfo.Version=$version -X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$commit"
-license_docs=(LICENSE LICENSE-MIT)
-release_docs=("${license_docs[@]}" README.md README.ko.md THIRD_PARTY_NOTICES.txt)
+release_docs=(LICENSE README.md README.ko.md THIRD_PARTY_NOTICES.txt)
 checksum=(sha256sum)
 if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/386; do
@@ -60,7 +59,7 @@ done
 chart_stage="$stage/chart"
 mkdir -- "$chart_stage"
 cp -R -- charts/kubewiser "$chart_stage/"
-cp -- "${license_docs[@]}" "$chart_stage/kubewiser/"
+cp -- LICENSE "$chart_stage/kubewiser/"
 tar -czf "$stage/kubewiser_chart_${version}.tar.gz" -C "$chart_stage" kubewiser
 rm -rf -- "$chart_stage"
 
@@ -72,7 +71,7 @@ GOOS="$host_os" GOARCH="$host_arch" go build -mod=readonly -trimpath \
 demo="docs/examples/network-migration"
 demo_stage="$stage/demo-app"
 mkdir -p "$demo_stage/$demo/runtime"
-cp "${license_docs[@]}" "$demo_stage/"
+cp -- LICENSE "$demo_stage/"
 cp docs/network-review.md "$demo_stage/docs/"
 cp "$demo"/{before.yaml,after.yaml,before.jsonl,ci-gate.json,review-profile.json,review-ci.sh} "$demo_stage/$demo/"
 cp "$demo/runtime"/{Dockerfile,cgroups.json,evidence.json} "$demo_stage/$demo/runtime/"
@@ -110,10 +109,10 @@ PR 검토를 재현하려면 프로필을 확인하고 번들을 저장한 뒤 Z
 EOF
   "$demo_binary" "${review[@]}" --lang en > review.en.html
   "$demo_binary" "${review[@]}" --lang ko > review.ko.html
-  { printf '%s\n' "${license_docs[@]}" START.md review.en.html review.ko.html; find docs -type f; } |
+  { printf '%s\n' LICENSE START.md review.en.html review.ko.html; find docs -type f; } |
     LC_ALL=C sort |
     while IFS= read -r path; do "${checksum[@]}" "$path"; done > SHA256SUMS.txt
-  zip -q -r "../kubewiser_demo-app_${version}.zip" "${license_docs[@]}" START.md SHA256SUMS.txt review.en.html review.ko.html docs
+  zip -q -r "../kubewiser_demo-app_${version}.zip" LICENSE START.md SHA256SUMS.txt review.en.html review.ko.html docs
 )
 rm -rf "$demo_stage"
 rm -f "$demo_binary"
