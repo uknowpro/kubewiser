@@ -89,6 +89,10 @@ func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
 	if _, err := parseFlows(context.Background(), []byte(line+`{"lost_events":{"num_events_lost":-1}}`), false); err == nil || !strings.Contains(err.Error(), "coverage event at line 2") {
 		t.Fatalf("expected line-specific loss error, got %v", err)
 	}
+	if _, err := parseFlows(context.Background(), []byte(strings.TrimSuffix(line, "}\n")+`,"time":123}`), false); err == nil ||
+		!strings.Contains(err.Error(), "invalid flow timestamp at line 1") {
+		t.Fatalf("invalid timestamp type was treated as missing: %v", err)
+	}
 	const overflow = `{"lost_events":{"num_events_lost":"18446744073709551615"}}` + "\n" + `{"lost_events":{"num_events_lost":"1"}}`
 	if _, err := parseFlows(context.Background(), []byte(overflow), false); err == nil || !strings.Contains(err.Error(), "reported loss total exceeds uint64") {
 		t.Fatalf("expected overflow error, got %v", err)
@@ -100,14 +104,36 @@ func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
 
 func TestHubbleRecordOrderDoesNotChangeGroups(t *testing.T) {
 	const first = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","time":"2026-11-24T00:00:00Z"}`
-	const later = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","time":"2026-11-24T00:00:01Z"}`
-	forward, err := parseFlows(context.Background(), []byte(first+"\n"+later+"\n"+first), true)
+	const later = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED","time":"2026-11-24T09:00:00.000000001+09:00"}`
+	const missing = `{"IP":{"source":"192.0.2.1","destination":"192.0.2.2"},"verdict":"FORWARDED"}`
+	forward, err := parseFlows(context.Background(), []byte(first+"\n"+later+"\n"+first+"\n"+missing), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reverse, err := parseFlows(context.Background(), []byte(later+"\n"+first+"\n"+first), true)
+	reverse, err := parseFlows(context.Background(), []byte(missing+"\n"+later+"\n"+first+"\n"+first), true)
 	if err != nil || !slices.Equal(forward.flows, reverse.flows) || forward.counts != reverse.counts ||
-		forward.counts.FlowRecords != 3 || forward.counts.FlowGroups != 1 || forward.flows[0].Count != 3 {
+		forward.counts.FlowRecords != 4 || forward.counts.FlowGroups != 1 || forward.counts.MissingTimestamp != 1 ||
+		forward.flows[0].Count != 4 || forward.flows[0].TimestampedRecords != 3 ||
+		forward.flows[0].First != "2026-11-24T00:00:00Z" || forward.flows[0].Last != "2026-11-24T00:00:00.000000001Z" {
 		t.Fatalf("reordered source data changed grouped observations: %+v and %+v (%v)", forward, reverse, err)
+	}
+}
+
+func TestSummarizeObservedVerdictsOrdersDifferentGroups(t *testing.T) {
+	got := SummarizeObservedVerdicts([]Flow{
+		{Verdict: "FORWARDED", Count: 2, TimestampedRecords: 1, First: "2026-11-25T00:00:00.008Z", Last: "2026-11-25T00:00:00.008Z"},
+		{Verdict: "FORWARDED", Count: 1, TimestampedRecords: 1, First: "2026-11-25T00:00:00Z", Last: "2026-11-25T00:00:00Z"},
+		{Verdict: "DROPPED", Count: 1},
+		{Verdict: "ERROR", Count: 4},
+	})
+	if got == nil || got.Forwarded == nil || got.Dropped == nil {
+		t.Fatalf("missing observation summaries: %+v", got)
+	}
+	if want := (ObservedInterval{Records: 3, TimestampedRecords: 2,
+		FirstObserved: "2026-11-25T00:00:00Z", LastObserved: "2026-11-25T00:00:00.008Z"}); *got.Forwarded != want {
+		t.Fatalf("unexpected forwarding interval: %+v", got.Forwarded)
+	}
+	if *got.Dropped != (ObservedInterval{Records: 1}) {
+		t.Fatalf("untimed drop was not retained: %+v", got.Dropped)
 	}
 }

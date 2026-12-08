@@ -34,6 +34,7 @@ type FlowRecordCounts struct {
 	ReplyRecordsIgnored int `json:"reply_records_ignored"`
 	CoverageEvents      int `json:"coverage_events"`
 	MissingTransport    int `json:"missing_transport"`
+	MissingTimestamp    int `json:"missing_timestamp"`
 }
 
 // FlowInputError reports the location and accepted record counts without including input text.
@@ -163,20 +164,27 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 			flows[key] = row
 		}
 		row.Count++
-		ts := manifest.String(f, "time")
+		ts, isString := f["time"].(string)
+		if f["time"] != nil && !isString {
+			return fail("invalid flow timestamp", nil)
+		}
 		if ts != "" {
 			stamp, err := time.Parse(time.RFC3339Nano, ts)
 			if err != nil {
 				return fail("invalid flow timestamp", nil)
 			}
+			row.TimestampedRecords++
+			stamp = stamp.UTC()
 			first, _ := time.Parse(time.RFC3339Nano, row.First)
 			last, _ := time.Parse(time.RFC3339Nano, row.Last)
 			if row.First == "" || stamp.Before(first) {
-				row.First = stamp.UTC().Format(time.RFC3339Nano)
+				row.First = stamp.Format(time.RFC3339Nano)
 			}
 			if row.Last == "" || stamp.After(last) {
-				row.Last = stamp.UTC().Format(time.RFC3339Nano)
+				row.Last = stamp.Format(time.RFC3339Nano)
 			}
+		} else {
+			result.counts.MissingTimestamp++
 		}
 		result.counts.FlowRecords++
 		if protocol == "" || port == 0 {

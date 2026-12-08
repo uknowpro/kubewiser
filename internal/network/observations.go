@@ -121,14 +121,59 @@ func flowEndpoint(f Flow) (Endpoint, bool) {
 }
 
 func updateObservationRange(scope *InputScope, f Flow) {
-	if first, err := time.Parse(time.RFC3339Nano, f.First); err == nil {
-		if current, err := time.Parse(time.RFC3339Nano, scope.FirstObserved); err != nil || first.Before(current) {
-			scope.FirstObserved = f.First
+	extendObservedInterval(&scope.FirstObserved, &scope.LastObserved, f)
+}
+
+// ObservedVerdicts summarizes recorded forwarding and drops independently of policy intent.
+type ObservedVerdicts struct {
+	Forwarded *ObservedInterval `json:"forwarded,omitempty"`
+	Dropped   *ObservedInterval `json:"dropped,omitempty"`
+}
+
+type ObservedInterval struct {
+	Records            int    `json:"records"`
+	TimestampedRecords int    `json:"timestamped_records"`
+	FirstObserved      string `json:"first_observed,omitempty"`
+	LastObserved       string `json:"last_observed,omitempty"`
+}
+
+func SummarizeObservedVerdicts(flows []Flow) *ObservedVerdicts {
+	var verdicts ObservedVerdicts
+	for _, flow := range flows {
+		var interval *ObservedInterval
+		switch flow.Verdict {
+		case "FORWARDED":
+			if verdicts.Forwarded == nil {
+				verdicts.Forwarded = &ObservedInterval{}
+			}
+			interval = verdicts.Forwarded
+		case "DROPPED":
+			if verdicts.Dropped == nil {
+				verdicts.Dropped = &ObservedInterval{}
+			}
+			interval = verdicts.Dropped
+		default:
+			continue
+		}
+		interval.Records += flow.Count
+		interval.TimestampedRecords += flow.TimestampedRecords
+		extendObservedInterval(&interval.FirstObserved, &interval.LastObserved, flow)
+	}
+	if verdicts.Forwarded == nil && verdicts.Dropped == nil {
+		return nil
+	}
+	return &verdicts
+}
+
+func extendObservedInterval(firstObserved, lastObserved *string, flow Flow) {
+	if first, err := time.Parse(time.RFC3339Nano, flow.First); err == nil {
+		if current, err := time.Parse(time.RFC3339Nano, *firstObserved); err != nil || first.Before(current) {
+			*firstObserved = flow.First
 		}
 	}
-	if last, err := time.Parse(time.RFC3339Nano, f.Last); err == nil {
-		if current, err := time.Parse(time.RFC3339Nano, scope.LastObserved); err != nil || last.After(current) {
-			scope.LastObserved = f.Last
+	if last, err := time.Parse(time.RFC3339Nano, flow.Last); err == nil {
+		if current, err := time.Parse(time.RFC3339Nano, *lastObserved); err != nil || last.After(current) {
+			*lastObserved = flow.Last
 		}
 	}
 }

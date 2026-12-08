@@ -105,7 +105,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		for i := range report.Dependencies {
 			dep := &report.Dependencies[i]
 			rows = append(rows, network.ComparedPath{Before: dep, Status: dep.Policy.Result, NextCheck: "review_policy_and_observation",
-				BeforeObservation: fmt.Sprintf("%d matching flow groups", len(dep.Observations))})
+				BeforeObservation: fmt.Sprintf("%d matching flow groups", len(dep.Observations)), BeforeObservedVerdicts: network.SummarizeObservedVerdicts(dep.Observations)})
 		}
 		view := networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows, Before: report.Scope, BeforeUnresolved: report.Unresolved}),
 			append(report.Scope.CoverageIssues, report.Unchecked...), report.Scope, network.InputScope{})

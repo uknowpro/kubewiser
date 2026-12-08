@@ -691,6 +691,74 @@ func TestReviewPilotSavedHubbleRecordEvidence(t *testing.T) {
 	}
 }
 
+func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
+	after, profile, args := pilotInputs(t)
+	const afterFields = "\"after\": {\"flows\": \"observed.jsonl\","
+	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte("\"after\": {"), []byte(afterFields), 1))
+	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
+		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	content := string(pilotRead(t, gate))
+	pilotWrite(t, gate, []byte(strings.Replace(content, "\"target_policy_block\", \"partial_backend_block\", \"target_evidence_missing\", \"cannot_compare\"",
+		"\"target_observed_drop\"", 1)))
+
+	const flow = "\"source\":{\"namespace\":\"demo\",\"pod_name\":\"demo-app\"},\"destination\":{\"namespace\":\"demo\",\"pod_name\":\"api-0\"},\"l4\":{\"TCP\":{\"destination_port\":8080}},"
+	lines := []string{
+		"{\"flow\":{" + flow + "\"time\":\"2026-11-25T09:00:00.005+09:00\",\"verdict\":\"FORWARDED\"}}",
+		"{\"flow\":{" + flow + "\"time\":\"2026-11-25T00:00:00Z\",\"verdict\":\"FORWARDED\"}}",
+		"{\"flow\":{" + flow + "\"verdict\":\"FORWARDED\"}}",
+		"{\"flow\":{" + flow + "\"time\":\"2026-11-25T00:00:07Z\",\"verdict\":\"DROPPED\"}}",
+		"{\"flow\":{" + flow + "\"is_reply\":true,\"time\":\"2026-11-25T00:00:10Z\",\"verdict\":\"DROPPED\"}}",
+	}
+	pilotWrite(t, filepath.Join(after, "observed.jsonl"), []byte(strings.Join(lines, "\n")))
+	out := filepath.Join(t.TempDir(), "review")
+	pilotCommand(t, 1, append(append([]string{"run"}, args...), "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", out)...)
+	pilotCommand(t, 0, "verify", "--bundle", out)
+	raw := pilotRead(t, filepath.Join(out, "candidate.json"))
+	var report network.Comparison
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Gate == nil || len(report.Gate.Decisions) != 1 || report.Gate.Decisions[0].Condition != "target_observed_drop" {
+		t.Fatalf("expected one stored drop gate decision: %+v", report.Gate)
+	}
+	index := report.Gate.Decisions[0].Row - 1
+	if index < 0 || index >= len(report.Rows) {
+		t.Fatalf("gate references invalid row %d", index+1)
+	}
+	row := report.Rows[index]
+	if row.After == nil || row.After.Policy.Result != network.PolicyAllowed || row.AfterObservation != "observed_mixed" ||
+		row.AfterObservedVerdicts == nil || row.AfterObservedVerdicts.Forwarded == nil || row.AfterObservedVerdicts.Dropped == nil {
+		t.Fatalf("policy and observations were not stored separately: %+v", row)
+	}
+	if want := (network.ObservedInterval{Records: 3, TimestampedRecords: 2,
+		FirstObserved: "2026-11-25T00:00:00Z", LastObserved: "2026-11-25T00:00:00.005Z"}); *row.AfterObservedVerdicts.Forwarded != want {
+		t.Fatalf("unexpected forwarding interval: %+v", row.AfterObservedVerdicts.Forwarded)
+	}
+	if want := (network.ObservedInterval{Records: 1, TimestampedRecords: 1, FirstObserved: "2026-11-25T00:00:07Z",
+		LastObserved: "2026-11-25T00:00:07Z"}); *row.AfterObservedVerdicts.Dropped != want {
+		t.Fatalf("unexpected drop interval: %+v", row.AfterObservedVerdicts.Dropped)
+	}
+	if report.After.FlowRecords == nil || report.After.FlowRecords.MissingTimestamp != 1 ||
+		report.After.FlowRecords.ReplyRecordsIgnored != 1 ||
+		bytes.Contains(raw, []byte("demo/api-0")) || bytes.Contains(raw, []byte("internal-api")) {
+		t.Fatalf("capture counts or redaction failed: %+v", report.After.FlowRecords)
+	}
+	for _, lang := range []string{"ko", "en"} {
+		html := pilotRead(t, filepath.Join(out, "review."+lang+".html"))
+		for _, want := range []string{"TO-BE stored Hubble FORWARDED", "TO-BE stored Hubble DROPPED",
+			"2026-11-25T00:00:00.005Z", "2026-11-25T00:00:07Z", "2/3 timestamped", "service_selector_and_target_port"} {
+			if !bytes.Contains(html, []byte(want)) {
+				t.Fatalf("%s report omitted %q", lang, want)
+			}
+		}
+	}
+	if summary := pilotRead(t, filepath.Join(out, "summary.md")); !bytes.Contains(summary, []byte("| Flow records without timestamps | 0 | 1 |")) {
+		t.Fatal("summary did not distinguish records without timestamps")
+	}
+}
+
 func TestReviewPilotHubbleExampleMatchesDirectComparison(t *testing.T) {
 	fixture := pilotExample
 	root := filepath.Join("..", "..")

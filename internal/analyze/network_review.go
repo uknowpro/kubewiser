@@ -31,6 +31,8 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 		e := ref.Destination
 		details := []string{networkDestinationLabel(e)}
 		details = append(details, gateEvidence[index+1]...)
+		details = appendStoredObservations(details, "AS-IS", row.BeforeObservedVerdicts)
+		details = appendStoredObservations(details, "TO-BE", row.AfterObservedVerdicts)
 		for i, side := range []*network.EvaluatedDependency{row.Before, row.After} {
 			if side != nil {
 				details = append(details, side.Policy.Issues...)
@@ -121,6 +123,28 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 	return rows
 }
 
+func appendStoredObservations(details []string, stage string, verdicts *network.ObservedVerdicts) []string {
+	if verdicts == nil {
+		return details
+	}
+	for _, observed := range []struct {
+		verdict  string
+		interval *network.ObservedInterval
+	}{{"FORWARDED", verdicts.Forwarded}, {"DROPPED", verdicts.Dropped}} {
+		interval := observed.interval
+		if interval == nil {
+			continue
+		}
+		when := "timestamps unavailable"
+		if interval.FirstObserved != "" && interval.LastObserved != "" {
+			when = interval.FirstObserved + " – " + interval.LastObserved
+		}
+		details = append(details, fmt.Sprintf("%s stored Hubble %s · %d records · %s · %d/%d timestamped",
+			stage, observed.verdict, interval.Records, when, interval.TimestampedRecords, interval.Records))
+	}
+	return details
+}
+
 func networkDestinationLabel(endpoint network.Endpoint) string {
 	name := endpoint.Name
 	if endpoint.Namespace != "" {
@@ -193,6 +217,9 @@ func flowCaptureSummary(scope network.InputScope) string {
 	if records := scope.FlowRecords; records != nil {
 		details = append(details, fmt.Sprintf("%d records · %d flow records in %d groups · %d replies ignored · %d coverage events",
 			records.Records, records.FlowRecords, records.FlowGroups, records.ReplyRecordsIgnored, records.CoverageEvents))
+		if records.MissingTimestamp > 0 {
+			details = append(details, fmt.Sprintf("%d retained flow records without timestamps", records.MissingTimestamp))
+		}
 	}
 	if scope.FirstObserved != "" {
 		details = append(details, "first observed "+scope.FirstObserved)

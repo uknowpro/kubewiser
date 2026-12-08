@@ -75,14 +75,16 @@ func missingMappingInputs(dependencies []EvaluatedDependency, workloads map[Work
 }
 
 type ComparedPath struct {
-	Before            *EvaluatedDependency `json:"before,omitempty"`
-	After             *EvaluatedDependency `json:"after,omitempty"`
-	BeforeObservation string               `json:"before_observation,omitempty"`
-	AfterObservation  string               `json:"after_observation,omitempty"`
-	Required          bool                 `json:"required"`
-	RequiredPaths     []DependencyRef      `json:"required_paths,omitempty"`
-	Status            string               `json:"status"`
-	NextCheck         string               `json:"next_check"`
+	Before                 *EvaluatedDependency `json:"before,omitempty"`
+	After                  *EvaluatedDependency `json:"after,omitempty"`
+	BeforeObservation      string               `json:"before_observation,omitempty"`
+	AfterObservation       string               `json:"after_observation,omitempty"`
+	BeforeObservedVerdicts *ObservedVerdicts    `json:"before_observed_verdicts,omitempty"`
+	AfterObservedVerdicts  *ObservedVerdicts    `json:"after_observed_verdicts,omitempty"`
+	Required               bool                 `json:"required"`
+	RequiredPaths          []DependencyRef      `json:"required_paths,omitempty"`
+	Status                 string               `json:"status"`
+	NextCheck              string               `json:"next_check"`
 }
 
 type Comparison struct {
@@ -297,8 +299,8 @@ func validEndpoint(e Endpoint) bool {
 }
 
 func addComparisonRow(result *Comparison, row ComparedPath, before, after InputScope) {
-	row.BeforeObservation = observationState(before, row.Before)
-	row.AfterObservation = observationState(after, row.After)
+	row.BeforeObservation, row.BeforeObservedVerdicts = observationState(before, row.Before)
+	row.AfterObservation, row.AfterObservedVerdicts = observationState(after, row.After)
 	if row.Status == "" {
 		row.Status, row.NextCheck = transition(row.Before, row.After)
 	}
@@ -332,30 +334,29 @@ func transition(before, after *EvaluatedDependency) (string, string) {
 	}
 }
 
-func observationState(scope InputScope, dep *EvaluatedDependency) string {
+func observationState(scope InputScope, dep *EvaluatedDependency) (string, *ObservedVerdicts) {
 	if dep == nil {
-		return ""
+		return "", nil
 	}
 	if !scope.FlowSupplied {
-		return "no_flow_input"
+		return "no_flow_input", nil
 	}
-	var forwarded, dropped bool
-	for _, f := range dep.Observations {
-		forwarded = forwarded || f.Verdict == "FORWARDED"
-		dropped = dropped || f.Verdict == "DROPPED"
+	verdicts := SummarizeObservedVerdicts(dep.Observations)
+	if verdicts != nil {
+		switch {
+		case verdicts.Forwarded != nil && verdicts.Dropped != nil:
+			return "observed_mixed", verdicts
+		case verdicts.Forwarded != nil:
+			return "observed_forwarded", verdicts
+		default:
+			return "observed_dropped", verdicts
+		}
 	}
-	switch {
-	case forwarded && dropped:
-		return "observed_mixed"
-	case forwarded:
-		return "observed_forwarded"
-	case dropped:
-		return "observed_dropped"
-	case len(dep.Observations) > 0:
-		return "observed_other"
-	case scope.FlowCoverage != nil:
-		return "flow_capture_incomplete"
-	default:
-		return "no_matching_flow"
+	if len(dep.Observations) > 0 {
+		return "observed_other", nil
 	}
+	if scope.FlowCoverage != nil {
+		return "flow_capture_incomplete", nil
+	}
+	return "no_matching_flow", nil
 }

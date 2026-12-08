@@ -77,7 +77,13 @@ mkdir -p reports
 
 게이트의 `fail_on`을 비우면 `target_policy_block`, `partial_backend_block`, `target_evidence_missing`, `cannot_compare`를 차단한다. 저장 관측의 드롭도 차단 대상으로 삼으려면 사용자 목록에 `target_observed_drop`을 포함한다. 각 정책은 프로필의 `gate`가 가리키는 파일에서 읽는다. 예외는 필수 경로, 조건, 담당자, 사유, UTC 만료일을 지정하며 필요하면 `starts_on`을 함께 지정한다. 시작일과 만료일을 모두 포함한 기간에 예외를 적용한다. 예외 시작 전에는 차단 판정과 예외 예정 상태가 함께 표시된다. 잘못된 규칙·경로·예외 값은 `fail_on[0]`이나 `exceptions[0].reason`처럼 JSON 위치를 통해 찾을 수 있다.
 
-저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
+저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 경로별 `before_observed_verdicts`와 `after_observed_verdicts`는 전달·드롭의 총 레코드 수, 시각을 가진 수, 최초·최종 UTC 시각을 보여 준다. 국문·영문 HTML의 경로 근거에도 같은 값이 표시된다. 시각이 없는 레코드는 관측 건수에 포함되며 Summary에서 별도로 집계한다. 정책 판정은 공급한 정책 인벤토리를 기준으로 하고, Hubble 시각은 저장 레코드가 관측된 시점이다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
+
+### Hubble 근거 재수집
+
+같은 경로를 다시 검토할 때는 양쪽에서 출발 워크로드의 네임스페이스와 식별자, 목적지 서비스 또는 Pod, 전송 프로토콜과 목적지 포트를 확인한다. 수집 요청에는 UTC 시작·종료 또는 요청 레코드 수, 출발 네임스페이스와 실제 사용한 필터를 기록한다. 손실이나 릴레이 누락 알림은 원본 JSONL에 함께 보관한다. 각 실행의 수집 요청, 기준·후보 SHA와 검토 ID를 연결하면 기간이 다른 관측을 구별할 수 있다.
+
+원본 JSONL과 수집 요청은 팀이 접근 범위와 보존 기간을 정한 위치에 둔다. 리뷰에 공유하는 번들은 `review verify`로 검사하고 실행·시도 번호와 함께 보관한다. 운영 인수에서는 승인된 환경에서 같은 범위로 재수집하고 최초·최종 관측 시각과 수집 누락을 대조한다.
 
 ## PR에 적용
 

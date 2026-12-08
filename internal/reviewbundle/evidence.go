@@ -28,6 +28,8 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 		fmt.Fprintf(w, "| Records / flow records / flow groups | %s | %s |\n", recordCounts(report.Before), recordCounts(report.After))
 		fmt.Fprintf(w, "| Reply records ignored | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.ReplyRecordsIgnored }),
 			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.ReplyRecordsIgnored }))
+		fmt.Fprintf(w, "| Flow records without timestamps | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.MissingTimestamp }),
+			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.MissingTimestamp }))
 		fmt.Fprintf(w, "| Coverage events | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.CoverageEvents }),
 			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.CoverageEvents }))
 		fmt.Fprintf(w, "| Flow records without a supported destination port | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.MissingTransport }),

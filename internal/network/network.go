@@ -21,16 +21,17 @@ type Isolation struct {
 	Egress   bool   `json:"egress_isolated_by_policy"`
 }
 type Flow struct {
-	Protocol        string `json:"protocol,omitempty"`
-	DestinationPort int    `json:"destination_port,omitempty"`
-	Direction       string `json:"direction,omitempty"`
-	Association     string `json:"association,omitempty"`
-	Source          string `json:"source"`
-	Destination     string `json:"destination"`
-	Verdict         string `json:"verdict"`
-	Count           int    `json:"count"`
-	First           string `json:"first_observed"`
-	Last            string `json:"last_observed"`
+	Protocol           string `json:"protocol,omitempty"`
+	DestinationPort    int    `json:"destination_port,omitempty"`
+	Direction          string `json:"direction,omitempty"`
+	Association        string `json:"association,omitempty"`
+	Source             string `json:"source"`
+	Destination        string `json:"destination"`
+	Verdict            string `json:"verdict"`
+	Count              int    `json:"count"`
+	TimestampedRecords int    `json:"timestamped_records,omitempty"`
+	First              string `json:"first_observed"`
+	Last               string `json:"last_observed"`
 }
 type Network struct {
 	FlowCoverage *FlowCoverage `json:"flow_coverage,omitempty"`
