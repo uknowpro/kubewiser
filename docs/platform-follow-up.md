@@ -60,7 +60,9 @@ Windows ZIP에서 꺼낸 CLI와 `build-info.txt`의 버전·커밋이 위 OCI �
 
 작업 211·213·214·217의 로컬 증거로, 격리 K3s `v1.35.0+k3s1`에서 실제 Operator의 `/metrics`를 수집했다. 차단 판정까지 끝난 검토 한 건, 대상 ConfigMap이 없는 검토 한 건, 잘못된 매니페스트로 실패한 검토 한 건을 만들었다. 시도 3건, 평가 완료 1건, 실행 실패 1건, 입력 누락 1건, 차단 판정 1건이 구별됐다. Prometheus 텍스트 파서로 평가 시간 표본 3개의 합계 `0.245543513`초를 읽었고 새 지표에 워크로드나 목적지 레이블이 없음을 확인했다.
 
-Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽었다. 합성 시계열에서 차단 경보와 실행 실패 경보의 발생 및 해결 시점을 각각 대조했고, 수집 실패 상태와 다른 네임스페이스의 시계열은 차단 경보를 발생시키지 않았다. [운영 문서의 평가 시간 질의](operator.md#operator-metrics-in-prometheus)는 표본 평균 `0.25`초를 반환했다. 실제 수신처의 전송, 중복 억제, 점검 중 보류와 담당자 인수는 환경이 정해진 뒤 확인한다. [Prometheus 규칙 테스트](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽었다. 합성 시계열에서 차단 경보와 실행 실패 경보의 발생 및 해결 시점을 각각 대조했고, 수집 실패 상태와 다른 네임스페이스의 시계열은 차단 경보를 발생시키지 않았다. [운영 문서의 평가 시간 질의](operator.md#operator-metrics-in-prometheus)는 표본 평균 `0.25`초를 반환했다. [Prometheus 규칙 테스트](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+
+작업 218·219의 로컬 검증에서는 같은 Helm 경보 식을 Prometheus `v3.5.1`과 Alertmanager `v0.35.1`에 적용했다. 루프백 시험에서는 `for`를 2초로 줄이고 합성 지표를 수집했다. 동일 경보의 발송 요청 5건이 수락되는 동안 웹훅 한 건만 도착했다. 차단이 해소되자 해결 알림을 받았다. 같은 네임스페이스·Service·경보에 silence를 적용한 동안 발송이 억제됐고, silence를 종료하자 아직 활성인 경보가 다시 전달됐다. 차단을 해제한 뒤 해결 알림을 한 번 받았다. 팀 수신처의 권한, 전달 경로와 담당자 인수는 승인된 환경에서 확인한다. [Alertmanager v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1)
 
 ## 검증 방법
 
