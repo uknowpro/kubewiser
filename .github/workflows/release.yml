@@ -119,53 +119,17 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: bash scripts/release.sh "$RELEASE_TAG"
-      - name: Verify and create draft
+      - name: Verify release archives
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/verify-release.sh "$RELEASE_TAG"
+      - name: Create draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           cd "dist/$RELEASE_TAG"
-          sha256sum -c checksums.txt
-          check_license() {
-            local archive="$1" member="$2"
-            if [[ "$archive" == *.zip ]]; then
-              unzip -p "$archive" "$member"
-            else
-              tar -xOzf "$archive" "$member"
-            fi | cmp -s "$GITHUB_WORKSPACE/LICENSE" - || {
-              printf 'License verification failed for %s (%s).\n' "$archive" "$member" >&2
-              return 1
-            }
-          }
-          for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
-            check_license "kubewiser_${RELEASE_TAG}_${platform}.tar.gz" LICENSE
-          done
-          for platform in windows_amd64 windows_386; do
-            check_license "kubewiser_${RELEASE_TAG}_${platform}.zip" LICENSE
-          done
-          check_license "kubewiser_chart_${RELEASE_TAG}.tar.gz" kubewiser/LICENSE
-          check_license "kubewiser_demo-app_${RELEASE_TAG}.zip" LICENSE
-          tar -xzf "kubewiser_${RELEASE_TAG}_linux_amd64.tar.gz" kubewiser kubewise kubewiser-operator
-          release_commit="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
-          grep -Fxq "version=$RELEASE_TAG" build-info.txt
-          grep -Fxq "commit=$release_commit" build-info.txt
-          test "$(./kubewiser --version)" = "kubewiser $RELEASE_TAG (commit $release_commit; linux/amd64)"
-          test "$(./kubewise --version)" = "kubewiser $RELEASE_TAG (commit $release_commit; linux/amd64)"
-          test "$(./kubewiser-operator --version)" = "kubewiser-operator $RELEASE_TAG (commit $release_commit; linux/amd64)"
-          cli="$PWD/kubewiser"
-          demo_dir="$RUNNER_TEMP/kubewiser-demo"
-          unzip -q "kubewiser_demo-app_${RELEASE_TAG}.zip" -d "$demo_dir"
-          (
-            cd "$demo_dir"
-            sha256sum -c SHA256SUMS.txt
-            grep -Fq '<html lang="en">' review.en.html
-            grep -Fq '<html lang="ko">' review.ko.html
-            gate_status=0
-            gate_result=$(bash docs/examples/network-migration/review-ci.sh "$cli" network-review) || gate_status=$?
-            printf '%s\n' "$gate_result"
-            [[ "$gate_status" -eq 1 && "$gate_result" == 'Network gate exits: baseline=0 candidate=1.'* ]]
-          )
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
           gh release create "$RELEASE_TAG" ./*.tar.gz ./*.zip checksums.txt build-info.txt \

@@ -20,10 +20,11 @@ Builds use `CGO_ENABLED=0`; Linux binaries do not require a system libc. OS comp
 ```sh
 go test -race ./...
 go vet ./...
-bash scripts/release.sh v0.2.0-alpha.1
+bash scripts/release.sh v0.0.0-local
+bash scripts/verify-release.sh v0.0.0-local
 ```
 
-Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. The chart includes `kubewiser/LICENSE`, and the demo includes `LICENSE` at the ZIP root. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected.
+Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. The chart includes `kubewiser/LICENSE`, and the demo includes `LICENSE` at the ZIP root. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected. Run the verifier from the commit that built the packages. It compares the expected archive list, recorded SHA-256 checksums, license copies and build metadata, and verifies the ZIP demo in both languages. On Linux amd64 it also runs the packaged executables and the demo gate.
 
 Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. Current release builds inject the same version and commit into the CLI and the Operator. See [operator setup](operator.md) for building and supplying a controller image.
 
@@ -44,19 +45,19 @@ The tag workflow runs all six test jobs, packages the binaries, verifies checksu
 
 ## Installation without Go
 
-Download the matching archive and `checksums.txt` from the same release. Verify the chosen archive against its entry. To verify every checksum, also download the other platform archives and the Helm chart archive.
+Download the matching archive and `checksums.txt` from the same release. Verify the chosen archive against its entry. To verify every checksum, also download the other platform archives, the Helm chart archive and the synthetic demo ZIP.
 
 ```sh
 # Linux: compare this output with the corresponding checksums.txt entry.
-sha256sum kubewiser_v0.2.0-alpha.1_linux_amd64.tar.gz
+sha256sum kubewiser_v0.3.0-alpha.3_linux_amd64.tar.gz
 # macOS equivalent:
-shasum -a 256 kubewiser_v0.2.0-alpha.1_darwin_arm64.tar.gz
+shasum -a 256 kubewiser_v0.3.0-alpha.3_darwin_arm64.tar.gz
 ```
 
 Extract the matching archive, then install the executable:
 
 ```sh
-tar -xzf kubewiser_v0.2.0-alpha.1_linux_amd64.tar.gz
+tar -xzf kubewiser_v0.3.0-alpha.3_linux_amd64.tar.gz
 mkdir -p "$HOME/.local/bin"
 install -m 0755 kubewiser "$HOME/.local/bin/kubewiser"
 export PATH="$HOME/.local/bin:$PATH"
@@ -74,9 +75,9 @@ Windows 10 64-bit (Intel/AMD) is the target. Go's documented minimum is Windows 
 Download the Windows ZIP and checksums.txt from the same release. In PowerShell:
 
 ```powershell
-Get-FileHash .\kubewiser_v0.2.0-alpha.1_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\kubewiser_v0.3.0-alpha.3_windows_amd64.zip -Algorithm SHA256
 # Compare with the matching entry in checksums.txt before extraction.
-Expand-Archive .\kubewiser_v0.2.0-alpha.1_windows_amd64.zip -DestinationPath .\kubewiser
+Expand-Archive .\kubewiser_v0.3.0-alpha.3_windows_amd64.zip -DestinationPath .\kubewiser
 cd .\kubewiser
 .\kubewiser.exe --version
 .\kubewiser.exe scan files --target-version 1.32 --format json "C:\deploy manifests"
@@ -87,20 +88,23 @@ Use an absolute executable path in your MCP client configuration; JSON Windows p
 
 ## Offline transfer and report retention / 폐쇄망 전달과 보고서 보관
 
-On a connected machine, obtain the platform archive, `checksums.txt`, `build-info.txt`, and `kubewiser_demo-app_v0.3.0-alpha.2.zip` from the same release. Transfer these files through your approved channel. For operational reviews, transfer your own authorized manifests and saved evidence in place of the synthetic demo. [v0.3.0-alpha.2 release](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.2)
+On a connected machine, obtain the platform archive, `checksums.txt`, `build-info.txt`, and `kubewiser_demo-app_v0.3.0-alpha.3.zip` from the same release. Transfer these files through your approved channel. For operational reviews, transfer your own authorized manifests and saved evidence in place of the synthetic demo. [v0.3.0-alpha.3 release](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.3)
 
 연결된 환경에서 실행 파일과 체크섬, 빌드 정보, 예제 입력 ZIP을 받은 뒤 승인된 경로로 반입합니다. 운영 검토에 사용할 매니페스트와 관측 기록은 별도로 준비합니다.
 
-On Windows, perform the following from a staging folder containing the transferred files. Use the matching ZIP filename for Windows x86. The example verifies the Windows archive against `checksums.txt` and checks the demo archive against the SHA-256 of the published asset. It uses a portable installation in `tool` with no PATH changes.
+On Windows, perform the following from a staging folder containing the transferred files. Use the matching ZIP filename for Windows x86. The example verifies both archives against the checksums from the same release. It uses a portable installation in `tool` with no PATH changes.
 
 ```powershell
-$tag = 'v0.3.0-alpha.2'
+$tag = 'v0.3.0-alpha.3'
 $zip = "kubewiser_${tag}_windows_amd64.zip"
 $demoZip = "kubewiser_demo-app_$tag.zip"
-$demoSha = 'a122106cf60cfafc83409d0c82535ac7ddeb321235a655d28a37424cc2d26324'
-$entry = @(Get-Content -LiteralPath checksums.txt | Where-Object { (($_ -split '\s+')[-1] -replace '^\*','') -eq "./$zip" })
-if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip).Hash -ne ($entry[0] -split '\s+')[0]) { throw 'Windows archive checksum mismatch' }
-if ((Get-FileHash -LiteralPath $demoZip).Hash -ne $demoSha) { throw 'Demo archive checksum mismatch' }
+$checksums = Get-Content -LiteralPath checksums.txt
+foreach ($archive in @($zip, $demoZip)) {
+    $entry = @($checksums | Where-Object { (($_ -split '\s+')[-1] -replace '^\*','') -eq "./$archive" })
+    if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $archive).Hash -ne ($entry[0] -split '\s+')[0]) {
+        throw "Archive checksum mismatch: $archive"
+    }
+}
 
 Expand-Archive -LiteralPath $zip -DestinationPath tool
 Expand-Archive -LiteralPath $demoZip -DestinationPath review-inputs
