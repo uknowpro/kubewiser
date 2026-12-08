@@ -95,6 +95,7 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 | PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Recheck pull request revisions before concluding**에서 기준·후보 변경 여부를 확인한다. 현재 PR의 실행과 대조한다. |
 | 입력, 타임아웃, 취소 | **Evaluate and verify the review**에서 역할별 입력 오류와 제한 시간 메시지를 확인한다. GitHub가 작업을 취소했으면 해당 시도의 완료 상태와 마지막 로그를 기록한다. |
 | 정책 차단 | **Conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 기준 행과 근거 위치를 대조한다. |
+| 로컬 번들 저장·ZIP 작성·가져오기 실패 | CLI의 종료 코드 2와 쓰기 오류가 발생한 파일을 확인한다. `no space left on device`면 출력 볼륨의 여유 공간을 확보하고, `permission denied`면 해당 출력 경로의 쓰기 권한을 복구한다. 같은 입력으로 재실행한 뒤 `review verify`로 무결성을 확인한다. |
 | 산출물 업로드 실패 | **Upload the verified bundle**의 전송 로그와 Artifacts를 확인한다. 보관 사본 또는 현재 PR 재실행에서 복구한다. |
 
 CI 매트릭스의 한 환경에서만 실패하면 그 작업의 OS·아키텍처, `.go-version`의 Go 버전, Git 버전, 테스트명과 실행 시도를 기록한다. 같은 환경에서 아래 회귀를 실행하면 원본 저장소 안에 남기지 않고 임시 Git 저장소를 생성한다. 한글과 공백이 있는 긴 경로, UTF-8 프로필, 실제 CRLF 체크아웃, 통과·차단·입력 오류의 종료 코드와 입력 해시를 대조한다.
@@ -105,6 +106,12 @@ go env GOOS GOARCH
 git --version
 go test -v -run '^TestReviewPilotGitCheckoutPortability$' -count=1 ./internal/cli
 ```
+
+### 저장 실패 재현
+
+격리 Linux VM에서 합성 입력과 전용 tmpfs를 사용한다. `review run`과 `review unpack`은 각각 8 KiB와 4 KiB 볼륨으로 출력한다. `review pack`은 4 KiB 볼륨에 작은 보존 확인 파일을 먼저 써서 여유 공간을 없앤 뒤 실행한다. 세 명령이 종료 코드 2와 공간 부족 오류를 반환하는지, 번들·ZIP·임시 파일이 남지 않는지, 먼저 둔 파일의 내용이 유지되는지 확인한다. 볼륨을 2 MiB로 늘려 같은 경로로 재실행하고 `review verify` 결과를 대조한다.
+
+권한 오류는 일반 사용자로 `review run`을 실행해 읽기·검색은 가능하고 쓰기 권한은 없는 출력 상위 디렉터리에서 재현한다. 종료 코드 2와 권한 오류를 확인한 뒤 사용자가 쓸 수 있게 권한을 복구한다. 같은 입력으로 재실행하고 생성된 번들을 검증한다.
 
 ## 로컬 회귀
 
