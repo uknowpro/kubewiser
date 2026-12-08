@@ -124,7 +124,7 @@ func TestReviewPilotObserve(t *testing.T) {
 
 	planHash := fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, plan)))
 	if report := read(); report.Pending != 6 || report.ExecutionErrors != 0 || report.Cases[0].Expectation != "pending" ||
-		report.PlanSHA256 != planHash || report.ResultsSHA256 != "" {
+		report.PlanSHA256 != planHash || report.ResultsSHA256 != "" || report.ResultTiming != nil || report.ArtifactSearchTiming != nil {
 		t.Fatalf("unexpected draft: %+v", report)
 	}
 	failure := map[string]any{"id": "error", "failure": map[string]any{"kind": "checkout", "at": now,
@@ -346,19 +346,23 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		"before_ref": base, "after_ref": head, "github": run,
 	})
 
-	plan := write("plan.json", map[string]any{"schema_version": "v1", "project": "demo-app", "repository": repository,
-		"starts_at": now.Add(-time.Hour), "ends_at": now.Add(time.Hour), "cases": []map[string]any{
-			{"id": "observe", "expected": "blocked", "pull_request": 17, "mode": "observe"},
-			{"id": "block", "expected": "blocked", "pull_request": 17, "mode": "block"},
-			{"id": "failed", "expected": "execution_error", "pull_request": 17},
-		}})
+	planCases := []map[string]any{
+		{"id": "observe", "expected": "blocked", "pull_request": 17, "mode": "observe"},
+		{"id": "block", "expected": "blocked", "pull_request": 17, "mode": "block"},
+		{"id": "failed", "expected": "execution_error", "pull_request": 17},
+	}
+	planData := map[string]any{"schema_version": "v1", "project": "demo-app", "repository": repository,
+		"starts_at": now.Add(-time.Hour), "ends_at": now.Add(time.Hour), "cases": planCases}
+	plan := write("plan.json", planData)
 	first := map[string]any{"id": "observe", "bundle": observeZIP, "archive_expectation": observeReceipt,
 		"check":        reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "success"},
 		"pr_opened_at": now.Add(-time.Minute), "result_available_at": now.Add(time.Minute)}
 	second := map[string]any{"id": "block", "bundle": blockZIP, "archive_expectation": blockReceipt,
-		"check":                      reviewbundle.ObservationCheck{Mode: "block", Conclusion: "failure"},
+		"check":        reviewbundle.ObservationCheck{Mode: "block", Conclusion: "failure"},
+		"pr_opened_at": now.Add(-2 * time.Minute), "result_available_at": now.Add(time.Minute),
 		"artifact_search_started_at": now.Add(time.Minute), "artifact_opened_at": now.Add(65 * time.Second)}
-	failure := map[string]any{"id": "failed", "check_run_id": 51003,
+	failure := map[string]any{"id": "failed", "check_run_id": 51003, "pr_opened_at": now, "result_available_at": now,
+		"check":   reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "failure"},
 		"failure": map[string]any{"kind": "upload", "at": now, "github": run}}
 	withResults := func(cases ...map[string]any) []string {
 		t.Helper()
@@ -368,7 +372,7 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 	raw := pilotCommand(t, 0, withResults(second, failure, first)...)
 	var report reviewbundle.ObservationReport
 	if err := json.Unmarshal(raw, &report); err != nil || report.Blocked != 2 || report.ExecutionErrors != 1 || report.Pending != 0 ||
-		report.CheckMismatches != 0 || len(report.Cases) != 3 {
+		report.CheckMismatches != 0 || report.CheckGateMismatches != 0 || len(report.Cases) != 3 {
 		t.Fatalf("same-attempt observation failed: %s (%v)", raw, err)
 	}
 	if report.Cases[0].CheckRunID != 51001 || report.Cases[1].CheckRunID != 51002 || report.Cases[2].CheckRunID != 51003 ||
@@ -376,6 +380,16 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		report.Cases[0].ResultSeconds == nil || *report.Cases[0].ResultSeconds != 120 ||
 		report.Cases[1].ArtifactSearchSeconds == nil || *report.Cases[1].ArtifactSearchSeconds != 5 {
 		t.Fatalf("checks or timings were conflated: %+v", report.Cases)
+	}
+	if report.Cases[0].ExpectedCheckConclusion != "success" || report.Cases[1].ExpectedCheckConclusion != "failure" ||
+		report.Cases[2].ExpectedCheckConclusion != "" {
+		t.Fatalf("incorrect conclusion expectations for the actual outcomes: %+v", report.Cases)
+	}
+	wantResults := reviewbundle.ObservationTiming{Samples: 3, MedianSeconds: 120, MaxSeconds: 180}
+	wantSearch := reviewbundle.ObservationTiming{Samples: 1, MedianSeconds: 5, MaxSeconds: 5}
+	if report.ResultTiming == nil || *report.ResultTiming != wantResults ||
+		report.ArtifactSearchTiming == nil || *report.ArtifactSearchTiming != wantSearch {
+		t.Fatalf("incorrect timing summary: %s", raw)
 	}
 
 	duplicateID := expect("duplicate-id.json", blockZIP, "v2", 51001)
@@ -399,6 +413,28 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		changed := maps.Clone(second)
 		maps.Copy(changed, tc.change)
 		pilotFailure(t, tc.message, withResults(first, changed)...)
+	}
+
+	// A plan mismatch and a check that disagrees with the gate are independent.
+	planCases[0]["mode"] = "block"
+	planCases[1]["expected"] = "passed"
+	write("plan.json", planData)
+	mismatched := maps.Clone(second)
+	mismatched["check"] = reviewbundle.ObservationCheck{Mode: "block", Conclusion: "success"}
+	raw = pilotCommand(t, 0, withResults(first, mismatched)...)
+	report = reviewbundle.ObservationReport{}
+	if err := json.Unmarshal(raw, &report); err != nil || report.CheckMismatches != 1 ||
+		report.CheckGateMismatches != 1 || report.ExpectationMismatches != 1 {
+		t.Fatalf("planned and observed gate mismatches were conflated: %s (%v)", raw, err)
+	}
+	if report.Cases[0].CheckExpectation != "mismatch" || report.Cases[0].CheckGateMismatch ||
+		report.Cases[1].CheckExpectation != "matched" || !report.Cases[1].CheckGateMismatch ||
+		report.Cases[1].ExpectedCheckConclusion != "failure" {
+		t.Fatalf("incorrect mismatch details: %+v", report.Cases)
+	}
+	wantResults = reviewbundle.ObservationTiming{Samples: 2, MedianSeconds: 150, MaxSeconds: 180}
+	if report.ResultTiming == nil || *report.ResultTiming != wantResults || report.Pending != 1 {
+		t.Fatalf("missing case affected the even-sample timings: %s", raw)
 	}
 }
 

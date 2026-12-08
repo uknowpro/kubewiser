@@ -97,13 +97,13 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 }
 ```
 
-계획 표본의 `mode`는 선택 항목이다. 지정하면 통과는 두 모드에서 검사 성공을 기대하고, 정책 차단은 관찰 모드에서 성공, 차단 모드에서 실패를 기대한다. 실행 오류 사례는 검사 실패를 기대한다. 결과에는 해당 실행 시도의 Kubewiser 작업에서 확인한 실제 `check.mode`와 최종 `check.conclusion`을 기록한다. 이 값은 작업 설정과 GitHub의 결론을 대조해 옮긴다. 집계에 `planned_check`, `observed_check`, `check_expectation`이 표시되며 검사 불일치는 `check_mismatches`로 확인한다. [GitHub 검사 결론](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
+계획 표본의 `mode`는 선택 항목이다. 지정하면 통과는 두 모드에서 검사 성공을 기대하고, 정책 차단은 관찰 모드에서 성공, 차단 모드에서 실패를 기대한다. 실행 오류 사례는 검사 실패를 기대한다. 결과에는 해당 실행 시도의 Kubewiser 작업에서 확인한 실제 `check.mode`와 최종 `check.conclusion`을 기록한다. 이 값은 작업 설정과 GitHub의 결론을 대조해 옮긴다. 집계에 `planned_check`, `observed_check`, `check_expectation`이 표시되며 계획과 다른 검사 수는 `check_mismatches`로 확인한다. 검증된 번들과 기록한 모드가 있으면 실제 게이트에서 기대되는 결론을 `expected_check_conclusion`에 표시한다. 그 값이 GitHub 검사 결론과 다르면 해당 표본의 `check_gate_mismatch`에 표시하고 `check_gate_mismatches`에 집계한다. [GitHub 검사 결론](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
 
 `bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남는다. 같은 GitHub 실행·시도의 여러 검사는 서로 다른 `check_run_id`로 등록한다. 같은 번들이나 검사 ID가 반복되면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다. 각 파일은 64 KiB까지 읽으며 한 JSON 객체의 필드를 반복하면 해당 위치를 오류로 표시한다.
 
 GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 실행 요약 JSON을 `archive_expectation`에 지정할 수 있다. 예를 들어 `{"id":"unchanged","bundle":"pr-17.zip","archive_expectation":"pr-17-expected.json","check":{"mode":"observe","conclusion":"success"}}` 형태로 등록한다. 두 경로는 결과 파일의 폴더를 기준으로 작성한다. 명령은 파일럿 계획과 함께 ZIP 해시와 GitHub 실행 정보를 대조한다. 일치하면 표본에 `archive_sha256`과 검증 JSON의 `check_run_id`를 기록하고, 다르면 해당 표본의 오류를 반환한다. 실행 실패나 기존 `v1` 검증 자료를 등록할 때는 GitHub 작업에서 확인한 `check_run_id`를 표본에 직접 넣을 수 있다. 검증 JSON과 표본 양쪽에 검사 ID가 있으면 두 값이 일치해야 한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 
-출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. PR을 연 시각은 평가 이전, 결과를 확인하고 번들을 찾기 시작한 시각은 평가 이후여야 한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
+출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. `pr_to_result_timing`과 `artifact_search_timing`에는 각각 측정한 표본 수, 중앙값, 최댓값이 표시된다. 시간이 기록된 실행 오류는 결과 시간 집계에 포함된다. PR을 연 시각은 평가 이전, 결과를 확인하고 번들을 찾기 시작한 시각은 평가 이후여야 한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
 
 팀이 원인을 확인한 뒤 선택 항목인 `assessment`에 원인 분류(`category`)와 추적 번호 또는 검토 기록(`reference`)을 넣는다. 분류는 `tool`(도구 결함), `configuration`(설정), `evidence`(근거 데이터), `operations`(운영 절차)다. 통과를 예상했으나 실제 차단된 표본을 팀이 오탐으로 판정했으면 같은 항목에 `confirmed_false_positive: true`를 기록한다. `confirmed_false_positives`는 팀이 확인한 오탐만 세며 자동 판정과 집계도 함께 유지한다. `assessment_counts`에서 원인별 표본 수를 확인한다.
 
@@ -139,7 +139,7 @@ kubewiser review verify --archive downloaded-review.zip --expect expected-review
 
 ## 관찰 모드에서 차단 모드로 전환
 
-리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 전환 전에는 집계에서 예상과 다른 판정과 근거가 부족한 사례를 검토하고, 기존 기준안 차단의 담당자와 조치 시점을 기록한다.
+리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 전환 전에는 집계에서 예상과 다른 판정과 근거가 부족한 사례를 검토한다. 실제 게이트와 검사 결론이 어긋났으면 해당 작업의 모드·결론·실패 단계를 확인한다. 두 시간 집계의 표본 수를 확인하고 기존 기준안 차단의 담당자와 조치 시점을 기록한다.
 
 운영 중 예상 밖 실패가 생기면 지정한 담당자가 대상 브랜치의 검사 규칙을 확인하고 호출 워크플로를 `observe`로 돌린다. 복귀 변경이 반영된 리비전으로 새 PR 실행을 시작한다. 이전 차단 실행의 재시도는 이전 리비전에 연결되므로 새 실행과 구별한다. 새 실행에서 검사 성공과 차단 내역 보존을 확인하고 이전·이후 실행 링크를 기록한다. [GitHub 워크플로 재실행 리비전](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 

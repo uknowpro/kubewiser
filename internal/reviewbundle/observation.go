@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -88,49 +89,60 @@ func (a ObservationAssessment) validate(expected, actual string) error {
 }
 
 type ObservedCase struct {
-	ID                     string                 `json:"id"`
-	Expected               string                 `json:"expected"`
-	Actual                 string                 `json:"actual"`
-	Expectation            string                 `json:"expectation"`
-	PlannedCheck           *ObservationCheck      `json:"planned_check,omitempty"`
-	ObservedCheck          *ObservationCheck      `json:"observed_check,omitempty"`
-	CheckExpectation       string                 `json:"check_expectation,omitempty"`
-	Review                 *ReviewSnapshot        `json:"review,omitempty"`
-	Failure                *ObservationFailure    `json:"failure,omitempty"`
-	Assessment             *ObservationAssessment `json:"assessment,omitempty"`
-	ReviewInputs           []InputDigest          `json:"review_inputs,omitempty"`
-	InputSetSHA256         string                 `json:"input_set_sha256,omitempty"`
-	ArchiveSHA256          string                 `json:"archive_sha256,omitempty"`
-	CheckRunID             uint64                 `json:"check_run_id,omitempty"`
-	PlannedPullRequest     uint64                 `json:"planned_pull_request,omitempty"`
-	BaselineBlocking       int                    `json:"baseline_blocking,omitempty"`
-	EvidenceGap            bool                   `json:"evidence_gap,omitempty"`
-	UnexpectedNetworkBlock bool                   `json:"unexpected_network_block,omitempty"`
-	AcceptedException      bool                   `json:"accepted_exception,omitempty"`
-	ResultSeconds          *float64               `json:"pr_to_result_seconds,omitempty"`
-	ArtifactSearchSeconds  *float64               `json:"artifact_search_seconds,omitempty"`
+	ID                      string                 `json:"id"`
+	Expected                string                 `json:"expected"`
+	Actual                  string                 `json:"actual"`
+	Expectation             string                 `json:"expectation"`
+	PlannedCheck            *ObservationCheck      `json:"planned_check,omitempty"`
+	ObservedCheck           *ObservationCheck      `json:"observed_check,omitempty"`
+	CheckExpectation        string                 `json:"check_expectation,omitempty"`
+	ExpectedCheckConclusion string                 `json:"expected_check_conclusion,omitempty"`
+	CheckGateMismatch       bool                   `json:"check_gate_mismatch,omitempty"`
+	Review                  *ReviewSnapshot        `json:"review,omitempty"`
+	Failure                 *ObservationFailure    `json:"failure,omitempty"`
+	Assessment              *ObservationAssessment `json:"assessment,omitempty"`
+	ReviewInputs            []InputDigest          `json:"review_inputs,omitempty"`
+	InputSetSHA256          string                 `json:"input_set_sha256,omitempty"`
+	ArchiveSHA256           string                 `json:"archive_sha256,omitempty"`
+	CheckRunID              uint64                 `json:"check_run_id,omitempty"`
+	PlannedPullRequest      uint64                 `json:"planned_pull_request,omitempty"`
+	BaselineBlocking        int                    `json:"baseline_blocking,omitempty"`
+	EvidenceGap             bool                   `json:"evidence_gap,omitempty"`
+	UnexpectedNetworkBlock  bool                   `json:"unexpected_network_block,omitempty"`
+	AcceptedException       bool                   `json:"accepted_exception,omitempty"`
+	ResultSeconds           *float64               `json:"pr_to_result_seconds,omitempty"`
+	ArtifactSearchSeconds   *float64               `json:"artifact_search_seconds,omitempty"`
+}
+
+type ObservationTiming struct {
+	Samples       int     `json:"samples"`
+	MedianSeconds float64 `json:"median_seconds"`
+	MaxSeconds    float64 `json:"max_seconds"`
 }
 
 type ObservationReport struct {
-	SchemaVersion           string         `json:"schema_version"`
-	Project                 string         `json:"project"`
-	Repository              string         `json:"repository,omitempty"`
-	PlanSHA256              string         `json:"plan_sha256"`
-	ResultsSHA256           string         `json:"results_sha256,omitempty"`
-	StartsAt                time.Time      `json:"starts_at"`
-	EndsAt                  time.Time      `json:"ends_at"`
-	Cases                   []ObservedCase `json:"cases"`
-	Pending                 int            `json:"pending"`
-	Passed                  int            `json:"passed"`
-	Blocked                 int            `json:"blocked"`
-	ExecutionErrors         int            `json:"execution_errors"`
-	ExpectationMismatches   int            `json:"expectation_mismatches"`
-	CheckMismatches         int            `json:"check_mismatches,omitempty"`
-	EvidenceGapCases        int            `json:"evidence_gap_cases"`
-	UnexpectedNetworkBlocks int            `json:"unexpected_network_blocks"`
-	AcceptedExceptionCases  int            `json:"accepted_exception_cases"`
-	AssessmentCounts        map[string]int `json:"assessment_counts,omitempty"`
-	ConfirmedFalsePositives int            `json:"confirmed_false_positives"`
+	SchemaVersion           string             `json:"schema_version"`
+	Project                 string             `json:"project"`
+	Repository              string             `json:"repository,omitempty"`
+	PlanSHA256              string             `json:"plan_sha256"`
+	ResultsSHA256           string             `json:"results_sha256,omitempty"`
+	StartsAt                time.Time          `json:"starts_at"`
+	EndsAt                  time.Time          `json:"ends_at"`
+	Cases                   []ObservedCase     `json:"cases"`
+	Pending                 int                `json:"pending"`
+	Passed                  int                `json:"passed"`
+	Blocked                 int                `json:"blocked"`
+	ExecutionErrors         int                `json:"execution_errors"`
+	ExpectationMismatches   int                `json:"expectation_mismatches"`
+	CheckMismatches         int                `json:"check_mismatches,omitempty"`
+	CheckGateMismatches     int                `json:"check_gate_mismatches,omitempty"`
+	ResultTiming            *ObservationTiming `json:"pr_to_result_timing,omitempty"`
+	ArtifactSearchTiming    *ObservationTiming `json:"artifact_search_timing,omitempty"`
+	EvidenceGapCases        int                `json:"evidence_gap_cases"`
+	UnexpectedNetworkBlocks int                `json:"unexpected_network_blocks"`
+	AcceptedExceptionCases  int                `json:"accepted_exception_cases"`
+	AssessmentCounts        map[string]int     `json:"assessment_counts,omitempty"`
+	ConfirmedFalsePositives int                `json:"confirmed_false_positives"`
 }
 
 func Observe(ctx context.Context, planFile, resultsFile string) (ObservationReport, error) {
@@ -168,11 +180,9 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 			if item.Mode != "observe" && item.Mode != "block" {
 				return ObservationReport{}, fmt.Errorf("invalid check mode for %q: use observe or block", item.ID)
 			}
-			conclusion := "failure"
-			if item.Expected == "passed" || item.Expected == "blocked" && item.Mode == "observe" {
-				conclusion = "success"
+			report.Cases[i].PlannedCheck = &ObservationCheck{
+				Mode: item.Mode, Conclusion: expectedCheckConclusion(item.Expected, item.Mode),
 			}
-			report.Cases[i].PlannedCheck = &ObservationCheck{Mode: item.Mode, Conclusion: conclusion}
 			report.Cases[i].CheckExpectation = "pending"
 		}
 	}
@@ -254,6 +264,7 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 	if err := CheckContext(ctx); err != nil {
 		return ObservationReport{}, err
 	}
+	report.summarizeTimings()
 	return report, nil
 }
 
@@ -357,6 +368,10 @@ func (item *ObservedCase) recordCheck(run *GitHubRun, check *ObservationCheck) e
 		return err
 	}
 	item.ObservedCheck = check
+	if item.Review != nil {
+		item.ExpectedCheckConclusion = expectedCheckConclusion(item.Actual, check.Mode)
+		item.CheckGateMismatch = check.Conclusion != item.ExpectedCheckConclusion
+	}
 	if item.PlannedCheck != nil {
 		item.CheckExpectation = "matched"
 		if *check != *item.PlannedCheck {
@@ -364,6 +379,13 @@ func (item *ObservedCase) recordCheck(run *GitHubRun, check *ObservationCheck) e
 		}
 	}
 	return nil
+}
+
+func expectedCheckConclusion(outcome, mode string) string {
+	if outcome == "passed" || outcome == "blocked" && mode == "observe" {
+		return "success"
+	}
+	return "failure"
 }
 
 func (item *ObservedCase) addReview(review verifiedReview) {
@@ -412,6 +434,9 @@ func (report *ObservationReport) count(item *ObservedCase) {
 	if item.CheckExpectation == "mismatch" {
 		report.CheckMismatches++
 	}
+	if item.CheckGateMismatch {
+		report.CheckGateMismatches++
+	}
 	if item.EvidenceGap {
 		report.EvidenceGapCases++
 	}
@@ -430,6 +455,33 @@ func (report *ObservationReport) count(item *ObservedCase) {
 			report.ConfirmedFalsePositives++
 		}
 	}
+}
+
+func (report *ObservationReport) summarizeTimings() {
+	var results, searches []float64
+	for _, item := range report.Cases {
+		if item.ResultSeconds != nil {
+			results = append(results, *item.ResultSeconds)
+		}
+		if item.ArtifactSearchSeconds != nil {
+			searches = append(searches, *item.ArtifactSearchSeconds)
+		}
+	}
+	report.ResultTiming = summarizeObservationSeconds(results)
+	report.ArtifactSearchTiming = summarizeObservationSeconds(searches)
+}
+
+func summarizeObservationSeconds(samples []float64) *ObservationTiming {
+	if len(samples) == 0 {
+		return nil
+	}
+	slices.Sort(samples)
+	middle := len(samples) / 2
+	median := samples[middle]
+	if len(samples)%2 == 0 {
+		median = (samples[middle-1] + median) / 2
+	}
+	return &ObservationTiming{Samples: len(samples), MedianSeconds: median, MaxSeconds: samples[len(samples)-1]}
 }
 
 func observationSeconds(start, end *time.Time) (*float64, error) {

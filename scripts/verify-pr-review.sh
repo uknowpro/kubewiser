@@ -175,6 +175,12 @@ grep -Fxq '  "blocked": 2,' "$scratch/paired-observation.json"
 grep -Fq '"check_run_id": 51001' "$scratch/paired-observation.json"
 grep -Fq '"check_run_id": 51002' "$scratch/paired-observation.json"
 test "$(grep -Fc '"check_expectation": "matched"' "$scratch/paired-observation.json")" -eq 2
+grep -Fq '"expected_check_conclusion": "success"' "$scratch/paired-observation.json"
+grep -Fq '"expected_check_conclusion": "failure"' "$scratch/paired-observation.json"
+if grep -Fq '"check_gate_mismatch": true' "$scratch/paired-observation.json"; then
+  echo 'A correct check conclusion disagreed with the recorded gate.' >&2
+  exit 1
+fi
 for pair in first second; do
   wrong_zip="$archive"
   wrong_expectation="$scratch/other-check.json"
