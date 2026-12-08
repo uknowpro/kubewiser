@@ -467,6 +467,22 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 		len(first.InputSetSHA256) != 64 || first.InputSetSHA256 != second.InputSetSHA256 {
 		t.Fatalf("CI rerun has inconsistent provenance: %+v / %+v", first, second)
 	}
+	// Pin distinct times for the ordering assertions. The separate tied-time
+	// test covers the review ID tie-breaker.
+	for secondOfMinute, recorded := range []struct {
+		dir  string
+		meta reviewbundle.Metadata
+	}{{"local", local}, {"attempt-1", first}, {"attempt-2", second}} {
+		recorded.meta.EvaluatedAt = time.Date(2026, 12, 8, 12, 0, secondOfMinute, 0, time.UTC)
+		if recorded.meta.GitHub != nil {
+			recorded.meta.ToolCommit = strings.Repeat("c", 40)
+		}
+		raw, err := json.Marshal(recorded.meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, filepath.Join(root, recorded.dir, "review.json"), raw)
+	}
 	for _, tc := range []struct {
 		flags []string
 		ids   []string
@@ -501,18 +517,6 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 	pilotCommand(t, 2, "list", "--root", root, "--since", "yesterday")
 	pilotCommand(t, 2, append(slices.Clone(runArgs), "--output", filepath.Join(root, "invalid"), "--github-pr", "17")...)
 
-	for _, recorded := range []struct {
-		dir  string
-		meta reviewbundle.Metadata
-	}{{"attempt-1", first}, {"attempt-2", second}} {
-		recorded.meta.ToolCommit = strings.Repeat("c", 40)
-		recorded.meta.EvaluatedAt = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-		raw, err := json.Marshal(recorded.meta)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pilotWrite(t, filepath.Join(root, recorded.dir, "review.json"), raw)
-	}
 	rawDiff := pilotCommand(t, 0, "diff", "--before", filepath.Join(root, "attempt-1"), "--after", filepath.Join(root, "attempt-2"))
 	var diff reviewbundle.BundleComparison
 	if err := json.Unmarshal(rawDiff, &diff); err != nil || diff.BaselineReuse.Status != "compatible" || len(diff.BaselineReuse.Reasons) != 0 {
