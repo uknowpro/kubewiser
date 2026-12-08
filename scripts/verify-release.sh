@@ -23,7 +23,9 @@ chart="./kubewiser_chart_${version}.tar.gz"
 demo="./kubewiser_demo-app_${version}.zip"
 archives+=("$chart" "$demo")
 
-if ! diff -u <(printf '%s\n' "${archives[@]}" | sort) <(printf '%s\n' ./*.tar.gz ./*.zip | sort); then
+expected_archives="$(printf '%s\n' "${archives[@]}" | sort)"
+actual_archives="$(printf '%s\n' ./*.tar.gz ./*.zip | sort)"
+if [[ "$actual_archives" != "$expected_archives" ]]; then
   printf 'Unexpected release archive inventory.\n' >&2
   exit 1
 fi
@@ -31,7 +33,7 @@ checksum=(sha256sum)
 if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
 declared_checksums="$(sort checksums.txt)"
 computed_checksums="$("${checksum[@]}" "${archives[@]}" | sort)"
-if ! diff -u <(printf '%s\n' "$declared_checksums") <(printf '%s\n' "$computed_checksums"); then
+if [[ "$computed_checksums" != "$declared_checksums" ]]; then
   printf 'Release archive checksums or checksum inventory differ.\n' >&2
   exit 1
 fi
