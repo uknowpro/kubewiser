@@ -66,6 +66,31 @@ func TestHubbleRecognizesLossAndRelayGaps(t *testing.T) {
 	}
 }
 
+func TestHubbleExporterEvents(t *testing.T) {
+	const flow = `{"flow":{"source":{"namespace":"demo","pod_name":"client"},"IP":{"destination":"192.0.2.2"},"verdict":"FORWARDED","l4":{"TCP":{"destination_port":80}}}}`
+	const agent = `{"agent_event":{"type":"POLICY_UPDATED","policy_update":{"labels":["private-agent-event"]}}}`
+	const debug = `{"debugEvent":{"type":"DBG_GENERIC","message":"private-debug-event"}}`
+	raw := strings.Join([]string{agent, flow, debug}, "\n")
+	capture, err := parseFlows(t.Context(), []byte(raw), true)
+	if err != nil || capture.counts != (FlowRecordCounts{Records: 3, FlowRecords: 1, FlowGroups: 1, MissingTimestamp: 1, ExporterEventsIgnored: 2}) ||
+		capture.coverage != nil || len(capture.flows) != 1 || capture.flows[0].DestinationPort != 80 {
+		t.Fatalf("unexpected exported capture: %+v (%v)", capture, err)
+	}
+	for _, bad := range []string{
+		`{"agentEvent":"private-invalid-event"}`,
+		`{"agent_event":{},"debug_event":{}}`,
+		`{"debugEvent":{},"flow":{}}`,
+		`{"debugEvent":{},"lost_events":{}}`,
+	} {
+		if _, err := parseFlows(t.Context(), []byte(raw+"\n"+bad), true); err == nil ||
+			!strings.Contains(err.Error(), "invalid Hubble exporter event at line 4") ||
+			!strings.Contains(err.Error(), "1 flow records processed, 0 reply records ignored, 2 exporter events ignored") ||
+			strings.Contains(err.Error(), "private-") {
+			t.Fatalf("incorrect malformed event diagnostic: %v", err)
+		}
+	}
+}
+
 func TestHubbleParsingErrorsAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

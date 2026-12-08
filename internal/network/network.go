@@ -34,11 +34,12 @@ type Flow struct {
 	Last               string `json:"last_observed"`
 }
 type Network struct {
-	FlowCoverage *FlowCoverage `json:"flow_coverage,omitempty"`
-	Exposures    []Exposure    `json:"exposures"`
-	Isolation    []Isolation   `json:"isolation"`
-	Flows        []Flow        `json:"observed_flows"`
-	Unchecked    []string      `json:"unchecked"`
+	FlowCoverage          *FlowCoverage `json:"flow_coverage,omitempty"`
+	ExporterEventsIgnored int           `json:"exporter_events_ignored,omitempty"`
+	Exposures             []Exposure    `json:"exposures"`
+	Isolation             []Isolation   `json:"isolation"`
+	Flows                 []Flow        `json:"observed_flows"`
+	Unchecked             []string      `json:"unchecked"`
 }
 
 func NetworkScan(ctx context.Context, set manifest.Set, flowFile, defaultNS string) (Network, error) {
@@ -141,6 +142,7 @@ func NetworkScan(ctx context.Context, set manifest.Set, flowFile, defaultNS stri
 			return n, err
 		}
 		n.Flows, n.FlowCoverage = capture.flows, capture.coverage
+		n.ExporterEventsIgnored = capture.counts.ExporterEventsIgnored
 		if capture.coverage != nil {
 			n.Unchecked = append(n.Unchecked, capture.coverage.notice())
 		}

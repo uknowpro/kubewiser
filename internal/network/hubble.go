@@ -29,15 +29,16 @@ type FlowCoverage struct {
 }
 
 type FlowRecordCounts struct {
-	Records             int `json:"records"`
-	FlowRecords         int `json:"flow_records"`
-	FlowGroups          int `json:"flow_groups"`
-	ReplyRecordsIgnored int `json:"reply_records_ignored"`
-	CoverageEvents      int `json:"coverage_events"`
-	MissingTransport    int `json:"missing_transport"`
-	MissingTimestamp    int `json:"missing_timestamp"`
-	RecordsWithUUID     int `json:"flow_records_with_uuid,omitempty"`
-	RepeatedUUIDRecords int `json:"repeated_flow_uuid_records,omitempty"`
+	Records               int `json:"records"`
+	FlowRecords           int `json:"flow_records"`
+	FlowGroups            int `json:"flow_groups"`
+	ReplyRecordsIgnored   int `json:"reply_records_ignored"`
+	ExporterEventsIgnored int `json:"exporter_events_ignored,omitempty"`
+	CoverageEvents        int `json:"coverage_events"`
+	MissingTransport      int `json:"missing_transport"`
+	MissingTimestamp      int `json:"missing_timestamp"`
+	RecordsWithUUID       int `json:"flow_records_with_uuid,omitempty"`
+	RepeatedUUIDRecords   int `json:"repeated_flow_uuid_records,omitempty"`
 }
 
 // FlowInputError reports the location and accepted record counts without including input text.
@@ -53,8 +54,12 @@ func (e *FlowInputError) Error() string {
 	if e.detail != nil {
 		message += ": " + e.detail.Error()
 	}
-	return fmt.Sprintf("%s (%d flow records processed, %d reply records ignored)",
-		message, e.counts.FlowRecords, e.counts.ReplyRecordsIgnored)
+	counts := fmt.Sprintf("%d flow records processed, %d reply records ignored",
+		e.counts.FlowRecords, e.counts.ReplyRecordsIgnored)
+	if e.counts.ExporterEventsIgnored > 0 {
+		counts += fmt.Sprintf(", %d exporter events ignored", e.counts.ExporterEventsIgnored)
+	}
+	return fmt.Sprintf("%s (%s)", message, counts)
 }
 
 type flowCapture struct {
@@ -117,6 +122,14 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 		}
 		if decoder.Decode(new(any)) != io.EOF {
 			return fail("invalid flow JSON", nil)
+		}
+		ignored, err := ignoredHubbleExportEvent(obj)
+		if err != nil {
+			return fail("invalid Hubble exporter event", err)
+		}
+		if ignored {
+			result.counts.ExporterEventsIgnored++
+			continue
 		}
 		if event, err := readHubbleCoverage(obj, &coverage); event {
 			if err != nil {
@@ -224,6 +237,28 @@ func parseFlows(ctx context.Context, b []byte, excludeReplies bool) (flowCapture
 		result.coverage = &coverage
 	}
 	return result, nil
+}
+
+// An exporter stream may interleave agent and debug events with network flows.
+func ignoredHubbleExportEvent(obj map[string]any) (bool, error) {
+	agent := firstHubbleField(obj, "agent_event", "agentEvent")
+	debug := firstHubbleField(obj, "debug_event", "debugEvent")
+	if agent == nil && debug == nil {
+		return false, nil
+	}
+	if agent != nil && debug != nil || obj["flow"] != nil || obj["verdict"] != nil ||
+		firstHubbleField(obj, "lost_events", "lostEvents") != nil ||
+		firstHubbleField(obj, "node_status", "nodeStatus") != nil {
+		return false, fmt.Errorf("expected one event type per record")
+	}
+	event := agent
+	if event == nil {
+		event = debug
+	}
+	if _, ok := event.(map[string]any); !ok {
+		return false, fmt.Errorf("agent and debug events must be JSON objects")
+	}
+	return true, nil
 }
 
 func readHubbleCoverage(obj map[string]any, coverage *FlowCoverage) (bool, error) {

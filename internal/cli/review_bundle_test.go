@@ -1380,6 +1380,87 @@ func TestReviewPilotHubbleRepeatedUUIDs(t *testing.T) {
 	}
 }
 
+func TestReviewPilotHubbleExporterEvents(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	const afterFields = `"after": {"flows": "events.jsonl",`
+	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte(`"after": {`), []byte(afterFields), 1))
+	const path = `"source":{"namespace":"demo","pod_name":"demo-app"},"destination":{"namespace":"demo","pod_name":"api-0"},"l4":{"TCP":{"destination_port":8080}}`
+	data := strings.Join([]string{
+		`{"agentEvent":{"type":"POLICY_UPDATED","policyUpdate":{"labels":["private-agent-label"]}}}`,
+		`{"flow":{` + path + `,"verdict":"DROPPED","time":"2026-11-25T00:00:00Z"}}`,
+		`{"debug_event":{"type":"DBG_GENERIC","message":"private-debug-message"}}`,
+		`{"flow":{` + path + `,"verdict":"FORWARDED","is_reply":true}}`,
+		`{"lost_events":{"num_events_lost":"3"}}`,
+	}, "\n")
+	flows := filepath.Join(after, "events.jsonl")
+	pilotWrite(t, flows, []byte(data))
+	root := t.TempDir()
+	bundle := filepath.Join(root, "saved")
+	args := append([]string{"run"}, inputs...)
+	args = append(args, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40))
+	pilotCommand(t, 1, append(slices.Clone(args), "--output", bundle)...)
+	pilotCommand(t, 0, "verify", "--bundle", bundle)
+	var saved network.Comparison
+	if err := json.Unmarshal(pilotRead(t, filepath.Join(bundle, "candidate.json")), &saved); err != nil {
+		t.Fatal(err)
+	}
+	counts := saved.After.FlowRecords
+	if counts == nil || counts.Records != 5 || counts.FlowRecords != 1 || counts.FlowGroups != 1 ||
+		counts.ReplyRecordsIgnored != 1 || counts.ExporterEventsIgnored != 2 || counts.CoverageEvents != 1 ||
+		saved.Gate.Blocking != 1 || saved.Gate.Decisions[0].Condition != "target_policy_block" ||
+		saved.After.FlowCoverage == nil || saved.After.FlowCoverage.ReportedLostEvents != 3 {
+		t.Fatalf("exporter metadata contaminated the review: %+v / %+v", saved.After, saved.Gate)
+	}
+	if summary := pilotRead(t, filepath.Join(bundle, "summary.md")); !bytes.Contains(summary, []byte("| Exporter events ignored | 0 | 2 |")) {
+		t.Fatalf("run summary did not count the exporter events: %s", summary)
+	}
+	for _, lang := range []string{"en", "ko"} {
+		if html := pilotRead(t, filepath.Join(bundle, "review."+lang+".html")); !bytes.Contains(html, []byte("2 exporter events ignored")) {
+			t.Fatalf("%s HTML omitted the exporter event count", lang)
+		}
+	}
+	for _, name := range []string{"baseline.json", "candidate.json", "review.json", "summary.md", "review.en.html", "review.ko.html"} {
+		if content := pilotRead(t, filepath.Join(bundle, name)); bytes.Contains(content, []byte("private-agent-label")) ||
+			bytes.Contains(content, []byte("private-debug-message")) {
+			t.Fatalf("%s disclosed original exporter metadata", name)
+		}
+	}
+
+	directArgs := []string{"compare", "network", "--before-source", filepath.Join(pilotExample, "before.yaml"),
+		"--after-source", filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
+		"--before-flows", filepath.Join(pilotExample, "before.jsonl"), "--after-flows", flows,
+		"--before-namespace", "demo", "--after-namespace", "demo", "--before-policy-inventory", "--after-policy-inventory",
+		"--gate", filepath.Join(filepath.Dir(profile), "ci-gate.json")}
+	var directJSON, stderr bytes.Buffer
+	if code := Run(directArgs, &directJSON, &stderr); code != 1 {
+		t.Fatalf("direct comparison returned %d: %s", code, &stderr)
+	}
+	var direct network.Comparison
+	if err := json.Unmarshal(directJSON.Bytes(), &direct); err != nil || !reflect.DeepEqual(direct.Gate, saved.Gate) ||
+		!reflect.DeepEqual(direct.After.FlowRecords, counts) {
+		t.Fatalf("direct mixed export review differs from the saved review: %s (%v)", &directJSON, err)
+	}
+
+	var scanJSON bytes.Buffer
+	scanArgs := []string{"scan", "network", "--namespace", "demo", "--flows", flows, "--format", "json",
+		filepath.Join(after, "docs", "examples", "network-migration", "after.yaml")}
+	if code := Run(scanArgs, &scanJSON, &stderr); code != 0 {
+		t.Fatalf("network scan returned %d: %s", code, &stderr)
+	}
+	var scan network.Network
+	if err := json.Unmarshal(scanJSON.Bytes(), &scan); err != nil || scan.ExporterEventsIgnored != 2 || len(scan.Flows) != 2 {
+		t.Fatalf("network scan exporter or flow counts differ: %s (%v)", &scanJSON, err)
+	}
+
+	pilotWrite(t, flows, []byte(data+"\n"+`{"flow":`))
+	invalid := filepath.Join(root, "truncated")
+	pilotFailure(t, "truncated final Hubble record at line 6 (1 flow records processed, 1 reply records ignored, 2 exporter events ignored)",
+		append(slices.Clone(args), "--output", invalid)...)
+	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
+		t.Fatalf("truncated capture published a bundle: %v", err)
+	}
+}
+
 func TestReviewPilotHubbleExampleMatchesDirectComparison(t *testing.T) {
 	fixture := pilotExample
 	root := filepath.Join("..", "..")

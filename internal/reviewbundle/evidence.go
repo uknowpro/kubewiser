@@ -34,6 +34,11 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 		fmt.Fprintf(w, "| Flow records without a supported destination port | %s | %s |\n", countEvidence(report.Before, func(c network.FlowRecordCounts) int { return c.MissingTransport }),
 			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.MissingTransport }))
 	}
+	if (report.Before.FlowRecords != nil && report.Before.FlowRecords.ExporterEventsIgnored > 0) ||
+		(report.After.FlowRecords != nil && report.After.FlowRecords.ExporterEventsIgnored > 0) {
+		ignored := func(c network.FlowRecordCounts) int { return c.ExporterEventsIgnored }
+		fmt.Fprintf(w, "| Exporter events ignored | %s | %s |\n", countEvidence(report.Before, ignored), countEvidence(report.After, ignored))
+	}
 	repeatedUUIDs := writeUUIDCounts(w, report.Before, report.After)
 	fmt.Fprintf(w, "| Unassigned groups | %d | %d |\n", report.BeforeUnassignedFlows, report.AfterUnassignedFlows)
 	if repeatedUUIDs {
