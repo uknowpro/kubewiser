@@ -29,10 +29,7 @@ func BenchmarkReviewPipeline(b *testing.B) {
 				b.Fatalf("invalid benchmark review (%v)", err)
 			}
 			render := func(ko, en io.Writer) error {
-				if err := writeHTML(ko, comparisonReviewView(result.CandidateReport, "ko"), "ko"); err != nil {
-					return err
-				}
-				return writeHTML(en, comparisonReviewView(result.CandidateReport, "en"), "en")
+				return writeBilingualComparisonHTML(ko, en, result.CandidateReport)
 			}
 			var ko, en bytes.Buffer
 			if err := render(&ko, &en); err != nil {
@@ -139,10 +136,7 @@ func BenchmarkReviewHistory(b *testing.B) {
 				b.Fatal(err)
 			}
 			var ko, en bytes.Buffer
-			if err := writeHTML(&ko, comparisonReviewView(result.CandidateReport, "ko"), "ko"); err != nil {
-				b.Fatal(err)
-			}
-			if err := writeHTML(&en, comparisonReviewView(result.CandidateReport, "en"), "en"); err != nil {
+			if err := writeBilingualComparisonHTML(&ko, &en, result.CandidateReport); err != nil {
 				b.Fatal(err)
 			}
 			archive := b.TempDir()

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"fmt"
 	"net/url"
 	"sort"
@@ -9,7 +10,7 @@ import (
 	"github.com/uknowpro/kubewiser/internal/scan"
 )
 
-func referenceHTML(b *strings.Builder, source, lang string) {
+func referenceHTML(b *bufio.Writer, source, lang string) {
 	if source == "" {
 		return
 	}
@@ -20,14 +21,14 @@ func referenceHTML(b *strings.Builder, source, lang string) {
 		fmt.Fprintf(b, `<span class="source-link">%s</span>`, htmlCell(source))
 	}
 }
-func tableHead(b *strings.Builder, id string, labels []string) {
+func tableHead(b *bufio.Writer, id string, labels []string) {
 	fmt.Fprintf(b, `<div class="table-wrap"><table class="compact-table" id="%s"><thead><tr>`, id)
 	for _, label := range labels {
 		fmt.Fprintf(b, `<th scope="col">%s</th>`, htmlCell(label))
 	}
 	b.WriteString(`</tr></thead><tbody>`)
 }
-func compactFindingsHTML(b *strings.Builder, r review, lang string) {
+func compactFindingsHTML(b *bufio.Writer, r review, lang string) {
 	fmt.Fprintf(b, `<section><h2>%s (%d)</h2>`, tr(lang, "Inspection results", "검사 결과 요약"), len(r.Items))
 	tableHead(b, "findings-table", []string{"#", tr(lang, "Priority", "구분"), tr(lang, "Finding / resource", "검토 항목 / 리소스"), tr(lang, "Current state", "현재 상태"), tr(lang, "Recommended state", "권장 상태"), tr(lang, "Action / evidence", "조치 / 상세 근거")})
 	for n, i := range r.Items {
@@ -59,7 +60,7 @@ type versionRow struct {
 
 // This is a bounded catalog comparison, not an exhaustive release-note diff or
 // an assertion that a catalog entry is present in the supplied cluster.
-func versionComparisonHTML(b *strings.Builder, root map[string]any, lang string) {
+func versionComparisonHTML(b *bufio.Writer, root map[string]any, lang string) {
 	from, to := str(root, "from"), str(root, "to")
 	lo, e1 := scan.Target(from)
 	hi, e2 := scan.Target(to)
@@ -134,7 +135,7 @@ func versionComparisonHTML(b *strings.Builder, root map[string]any, lang string)
 	b.WriteString(`</tbody></table></div></section>`)
 }
 
-func lifecycleHTML(b *strings.Builder, root map[string]any, lang string) {
+func lifecycleHTML(b *bufio.Writer, root map[string]any, lang string) {
 	life := obj(root["lifecycle"])
 	if life == nil {
 		return
@@ -164,7 +165,7 @@ func lifecycleHTML(b *strings.Builder, root map[string]any, lang string) {
 	b.WriteString(`</tbody></table></div></section>`)
 }
 
-func cgroupHTML(b *strings.Builder, root map[string]any, lang string) {
+func cgroupHTML(b *bufio.Writer, root map[string]any, lang string) {
 	report := obj(root["cgroup"])
 	if report == nil {
 		return

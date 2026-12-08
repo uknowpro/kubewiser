@@ -146,10 +146,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return fail(err)
 		}
 		var korean, english bytes.Buffer
-		if err := writeHTML(&korean, comparisonReviewView(result.CandidateReport, "ko"), "ko"); err != nil {
-			return fail(err)
-		}
-		if err := writeHTML(&english, comparisonReviewView(result.CandidateReport, "en"), "en"); err != nil {
+		if err := writeBilingualComparisonHTML(&korean, &english, result.CandidateReport); err != nil {
 			return fail(err)
 		}
 		if err := reviewbundle.CheckContext(ctx); err != nil {

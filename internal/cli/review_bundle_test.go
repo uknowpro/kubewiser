@@ -27,6 +27,45 @@ import (
 
 const pilotExample = "../../docs/examples/network-migration"
 
+func TestReviewPilotBilingualHTML(t *testing.T) {
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := prepared.Compare(strings.Repeat("a", 40), strings.Repeat("b", 40), reviewbundle.GitHubRun{},
+		time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := result.CandidateReport
+	report.CaptureWindows = network.CaptureWindowsDisjoint
+	report.BeforeUnchecked = append(report.BeforeUnchecked, "Literal note <from input>")
+	var ko, en bytes.Buffer
+	if err := writeBilingualComparisonHTML(&ko, &en, report); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		lang string
+		html *bytes.Buffer
+	}{
+		{"ko", &ko}, {"en", &en},
+	} {
+		var standalone bytes.Buffer
+		if err := writeHTML(&standalone, comparisonReviewView(report, tc.lang), tc.lang); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(tc.html.Bytes(), standalone.Bytes()) ||
+			!bytes.Contains(tc.html.Bytes(), []byte("Literal note &lt;from input&gt;")) {
+			t.Fatalf("%s paired report differs from standalone output or lost escaping", tc.lang)
+		}
+	}
+	if err := writeBilingualComparisonHTML(&ko, brokenWriter{}, report); err == nil {
+		t.Fatal("paired rendering ignored the second writer error")
+	}
+}
+
 func TestReviewPilotBundles(t *testing.T) {
 	output := t.TempDir()
 	after, profile, inputArgs := pilotInputs(t)

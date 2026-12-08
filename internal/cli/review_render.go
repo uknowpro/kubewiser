@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,7 +48,7 @@ func reviewMarkdown(b *strings.Builder, value any, lang string) bool {
 	fmt.Fprintf(b, "\n<details>\n<summary>%s</summary>\n\n```json\n%s\n```\n\n</details>\n", tr(lang, "Original evidence and metadata", "원본 근거와 메타데이터"), strings.ReplaceAll(string(data), "`", `\u0060`))
 	return true
 }
-func reviewHTML(b *strings.Builder, value any, lang string) bool {
+func reviewHTML(b *bufio.Writer, value any, lang string) bool {
 	r, ok := buildReview(value, lang)
 	if !ok {
 		return false
@@ -82,7 +83,9 @@ func reviewHTML(b *strings.Builder, value any, lang string) bool {
 	}
 	b.WriteString("</ul></section>")
 	data, _ := json.MarshalIndent(value, "", "  ")
-	fmt.Fprintf(b, "<details><summary>%s</summary><pre>%s</pre></details>", tr(lang, "Original evidence, source hashes and metadata", "원본 근거·출처 해시·메타데이터"), htmlCell(string(data)))
+	fmt.Fprintf(b, "<details><summary>%s</summary><pre>", tr(lang, "Original evidence, source hashes and metadata", "원본 근거·출처 해시·메타데이터"))
+	b.WriteString(htmlCell(string(data)))
+	b.WriteString("</pre></details>")
 	return true
 }
 func writeTextReview(w io.Writer, value any, lang string) (bool, error) {

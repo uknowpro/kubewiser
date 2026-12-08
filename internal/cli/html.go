@@ -1,27 +1,40 @@
 package cli
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
-	"strings"
 )
 
 // A standalone report: no scripts, remote assets or input-controlled markup.
 func writeHTML(w io.Writer, report any, langs ...string) error {
-	data, err := json.Marshal(report)
+	value, err := decodeHTMLReport(report)
 	if err != nil {
 		return err
 	}
-	var value any
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.UseNumber()
-	if err = decoder.Decode(&value); err != nil {
-		return err
+	return writeHTMLDocument(w, value, language(langs))
+}
+
+func decodeHTMLReport(report any) (any, error) {
+	data, err := json.Marshal(report)
+	if err != nil {
+		return nil, err
 	}
-	var b strings.Builder
-	lang := language(langs)
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func writeHTMLDocument(w io.Writer, value any, lang string) error {
+	var b bufio.Writer
+	b.Reset(w)
 	b.WriteString(`<!doctype html>
 <html lang="` + lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -35,8 +48,7 @@ func writeHTML(w io.Writer, report any, langs ...string) error {
 	}
 
 	b.WriteString("</main></body></html>\n")
-	_, err = io.WriteString(w, b.String())
-	return err
+	return b.Flush()
 }
 func htmlCell(v any) string {
 	if v == nil {
@@ -48,7 +60,7 @@ func htmlCell(v any) string {
 	data, _ := json.Marshal(v)
 	return html.EscapeString(string(data))
 }
-func htmlValue(b *strings.Builder, v any, depth int) {
+func htmlValue(b *bufio.Writer, v any, depth int) {
 	start := func() { b.WriteString(`<div class="table-wrap"><table>`) }
 	end := func() { b.WriteString("</tbody></table></div>\n") }
 	switch x := v.(type) {

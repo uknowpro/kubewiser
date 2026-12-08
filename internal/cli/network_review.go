@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/uknowpro/kubewiser/internal/analyze"
@@ -108,7 +107,9 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 				BeforeObservation: fmt.Sprintf("%d matching flow groups", len(dep.Observations)), BeforeObservedVerdicts: network.SummarizeObservedVerdicts(dep.Observations)})
 		}
 		view := networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows, Before: report.Scope, BeforeUnresolved: report.Unresolved}),
-			append(report.Scope.CoverageIssues, report.Unchecked...), report.Scope, network.InputScope{})
+			report.Scope, network.InputScope{})
+		unchecked := append([]string{networkCoverageNote}, report.Scope.CoverageIssues...)
+		view["unchecked"] = append(unchecked, report.Unchecked...)
 		return emit(out, errOut, view, *format, 0, *lang)
 	}
 	target.Project = *project
@@ -155,8 +156,23 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	return emit(out, errOut, comparisonReviewView(report, *lang), *format, code, *lang)
 }
 
-func comparisonReviewView(report network.Comparison, lang string) map[string]any {
-	var unchecked []string
+const networkCoverageNote = "Policy intent and saved observations are evaluated separately. DNS, routing and end-to-end connectivity require target environment evidence."
+
+func writeBilingualComparisonHTML(ko, en io.Writer, report network.Comparison) error {
+	value, err := decodeHTMLReport(comparisonReviewView(report, "ko"))
+	if err != nil {
+		return err
+	}
+	if err := writeHTMLDocument(ko, value, "ko"); err != nil {
+		return err
+	}
+	// The matrix and blocking rows are identical in both reports.
+	obj(value)["unchecked"] = comparisonReviewCoverage(report, "en")
+	return writeHTMLDocument(en, value, "en")
+}
+
+func comparisonReviewCoverage(report network.Comparison, lang string) []any {
+	unchecked := []any{networkCoverageNote}
 	if report.Gate != nil {
 		unchecked = append(unchecked, fmt.Sprintf(tr(lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
 			report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
@@ -180,12 +196,20 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 	for _, side := range []struct {
 		name  string
 		items []string
-	}{{"AS-IS", append(report.Before.CoverageIssues, report.BeforeUnchecked...)}, {"TO-BE", append(report.After.CoverageIssues, report.AfterUnchecked...)}} {
+	}{
+		{"AS-IS", report.Before.CoverageIssues}, {"AS-IS", report.BeforeUnchecked},
+		{"TO-BE", report.After.CoverageIssues}, {"TO-BE", report.AfterUnchecked},
+	} {
 		for _, item := range side.items {
 			unchecked = append(unchecked, side.name+" · "+item)
 		}
 	}
-	view := networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After)
+	return unchecked
+}
+
+func comparisonReviewView(report network.Comparison, lang string) map[string]any {
+	view := networkReviewView(analyze.NetworkMatrix(report), report.Before, report.After)
+	view["unchecked"] = comparisonReviewCoverage(report, lang)
 	if report.Gate != nil && report.Gate.Blocking > 0 {
 		type gateRow struct {
 			Row       int    `json:"row"`
@@ -202,14 +226,8 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 	return view
 }
 
-func networkReviewView(rows []analyze.MatrixRow, unchecked []string, before, after network.InputScope) map[string]any {
-	view := map[string]any{
-		"kind": "network_review", "actions": []any{}, "matrix": rows,
-		"unchecked": append([]string{strings.Join([]string{
-			"Policy intent and saved observations are evaluated separately.",
-			"DNS, routing and end-to-end connectivity require target environment evidence.",
-		}, " ")}, unchecked...),
-	}
+func networkReviewView(rows []analyze.MatrixRow, before, after network.InputScope) map[string]any {
+	view := map[string]any{"kind": "network_review", "actions": []any{}, "matrix": rows}
 	if before.Project != "" || before.Environment != "current" || after.Environment != "" && after.Environment != "target" {
 		view["project"], view["from"], view["to"] = before.Project, before.Environment, after.Environment
 	}

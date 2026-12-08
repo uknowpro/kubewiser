@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,11 @@ func TestMatrixMergedGroupsAndPools(t *testing.T) {
 	rows = append(rows, map[string]any{"topic": "api", "resource": "<script>alert(1)</script>", "current": "<img src=x>", "target": "1.36", "status": "action_required"})
 	root := map[string]any{"matrix": rows}
 	var b strings.Builder
-	matrixHTML(&b, root, "ko")
+	w := bufio.NewWriter(&b)
+	matrixHTML(w, root, "ko")
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	s := b.String()
 	if strings.Count(s, `rowspan="4"`) != 2 || !strings.Contains(s, `class="matrix-group" rowspan="8"`) {
 		t.Fatal("incorrect spans", s)

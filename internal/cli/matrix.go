@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -137,7 +138,7 @@ func networkRowNumber(value any) int64 {
 	return row
 }
 
-func networkGateHTML(b *strings.Builder, root map[string]any, lang string) {
+func networkGateHTML(b *bufio.Writer, root map[string]any, lang string) {
 	rows := list(root["gate_blocking_rows"])
 	if len(rows) == 0 {
 		return
@@ -154,7 +155,7 @@ func networkGateHTML(b *strings.Builder, root map[string]any, lang string) {
 	b.WriteString("</ul></section>")
 }
 
-func matrixHTML(b *strings.Builder, root map[string]any, lang string) {
+func matrixHTML(b *bufio.Writer, root map[string]any, lang string) {
 	rows := groupedMatrix(root)
 	if len(rows) == 0 {
 		return
