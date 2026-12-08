@@ -6,7 +6,7 @@
 
 manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 → 권장 상태 → 다음 조치**를 비교하는 CLI입니다. 목표 버전의 공식 스키마와 근거 문서를 사용하며, 로컬 분석과 MCP 연결을 지원합니다.
 
-[다운로드](https://github.com/uknowpro/kubewiser/releases) · [빠른 시작](#빠른-시작) · [보고서 미리보기](#보고서-미리보기) · [명령어 안내](#명령어-안내) · [로드맵](docs/roadmap.md)
+[v0.3.0-alpha.3 다운로드](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.3) · [빠른 시작](#빠른-시작) · [PR 검토 파일럿](#pr-review-pilot) · [보고서 미리보기](#보고서-미리보기) · [명령어 안내](#명령어-안내)
 
 > 알파 버전입니다. 기본 검사는 오프라인이며 텔레메트리가 없습니다. 명시적인 수집은 선택한 API 서버에 접근하며, 외부 인증 옵션을 켜면 인증 서버 통신도 발생할 수 있습니다. 결과는 부분 검사이며 변경을 자동 적용하지 않습니다.
 
@@ -16,6 +16,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 - [📊 보고서 미리보기](#보고서-미리보기)
 - [🧮 전후 비교 매트릭스](#comparison-matrix)
 - [🚀 빠른 시작](#빠른-시작)
+- [PR 검토 파일럿](#pr-review-pilot)
 - [📦 설치](#설치)
 - [🛠️ 명령어 한눈에 보기](#명령어-한눈에-보기)
 - [📖 명령어 안내](#명령어-안내)
@@ -25,7 +26,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 - [💬 개발과 피드백](#개발과-피드백)
 - [🗺️ 로드맵](docs/roadmap.md)
 - [📝 릴리스 노트](https://github.com/uknowpro/kubewiser/releases)
-- [📄 라이선스](LICENSE)
+- [📄 라이선스](#라이선스)
 
 <a id="주요-기능"></a>
 
@@ -33,7 +34,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 **워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
-**PR 검토 파일럿**은 기준과 후보 커밋의 네트워크 게이트를 평가하고, 검증 가능한 보고서 번들과 정적 이력으로 결과를 남깁니다. `review run`, `review pack`, `review verify`를 사용하려면 이 체크아웃에서 빌드합니다. 공개된 `v0.3.0-alpha.3`에서는 `plan upgrade --network-review`로 독립 네트워크 검토를 실행할 수 있습니다. [PR 적용과 로컬 데모](docs/platform-pilot.md)
+**공개 릴리스와 소스 빌드.** 공개된 `v0.3.0-alpha.3`에서는 `plan upgrade --network-review`로 독립 네트워크 검토를 실행합니다. 소스에서 빌드하면 [PR 검토 파일럿](#pr-review-pilot)의 기준·후보 게이트 비교, ZIP 검증, 관찰 집계와 로컬 이력 조회를 사용할 수 있습니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
@@ -144,6 +145,33 @@ $ kubewiser scan files --target-version 1.37 --format text --lang ko docs/exampl
 
 발견 사항이 있으면 종료 코드는 `1`이며 보고서는 정상 생성됩니다. 미검사 항목도 반드시 확인하세요.
 
+<a id="pr-review-pilot"></a>
+
+## PR 검토 파일럿
+
+`.go-version`에 지정한 Go 버전으로 이 소스를 빌드합니다. 아래 Bash 예제는 같은 체크아웃에 있는 합성 매니페스트 두 개를 비교합니다. PowerShell에서는 `kubewiser.exe`로 빌드하고 `./kubewiser.exe`로 실행합니다.
+
+```sh
+go build -o kubewiser ./cmd/kubewiser
+ref=$(git rev-parse HEAD)
+mkdir -p reports
+./kubewiser review run --profile docs/examples/network-migration/review-profile.json \
+  --before-root . --after-root . --before-ref "$ref" --after-ref "$ref" \
+  --output reports/demo-blocked
+```
+
+`review run`은 두 게이트가 통과하면 `0`, 하나라도 차단되어 번들이 저장되면 `1`, 입력 또는 실행 오류에는 `2`를 반환합니다. 이 예제는 `1`을 반환합니다. `reports/demo-blocked`에 저장된 `review.ko.html` 또는 `review.en.html`을 여세요. 다시 실행할 때는 새 출력 폴더를 지정합니다.
+
+```sh
+./kubewiser review pack --bundle reports/demo-blocked --output demo-blocked.zip
+./kubewiser review verify --archive demo-blocked.zip
+./kubewiser review list --root reports --format html > reports/index.html
+```
+
+재사용 GitHub Actions 워크플로는 PR 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하면서 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON을 확보한 뒤 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`로 표본을 집계할 때도 같은 JSON을 사용할 수 있습니다.
+
+[프로필과 CI 적용](docs/platform-pilot.md) · [다운로드와 리뷰어 인수](docs/platform-pilot-acceptance.md) · [24단계 진행 기록](docs/platform-follow-up.md)
+
 <a id="설치"></a>
 
 ## 📦 설치
@@ -183,6 +211,9 @@ Start-Process .\report.html
 | `scan path` | 두 Pod의 ingress·egress 정책 의도 분석 |
 | `scan network` | 설정과 기존 네트워크 기록 분석 |
 | `plan migrate` | 클라우드 이전 의존성 검토 |
+| [`review run` / `preview-gate`](#pr-review-pilot) | 기준·후보 커밋 비교 및 게이트 정책 변경 미리보기 |
+| [`review verify` / `pack` / `unpack`](#pr-review-pilot) | 검토 번들 검증·이동 |
+| [`review list` / `diff` / `observe`](#pr-review-pilot) | 로컬 이력 조회, 번들 비교, 파일럿 표본 집계 |
 | `mcp` | 로컬 MCP 검사 도구 서버 |
 | `versions` / `--version` / `--help` | 스키마 목록 / 실행 파일 정보 / 도움말 |
 
@@ -688,7 +719,7 @@ go test -race ./...
 go vet ./...
 ```
 
-의존성과 내장 공식 스키마의 라이선스는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)를 확인하세요. 보고서 형식은 v2이며 이전 알파 보고서를 처리하던 프로그램은 파서를 업데이트해야 합니다.
+검사 보고서 형식은 v2입니다. 별도의 PR 검토 번들 형식은 v1과 v2를 지원합니다. [번들 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
 
 <a id="검증-범위와-근거"></a>
 
@@ -704,4 +735,8 @@ go vet ./...
 
 재현 가능한 문제는 [GitHub Issues](https://github.com/uknowpro/kubewiser/issues)에 명령어·목표 버전·비식별화한 최소 입력과 함께 남겨주세요. kubeconfig 인증정보, Secret, 검토하지 않은 운영 스냅샷은 첨부하지 마세요.
 
-[로드맵](docs/roadmap.md) · [릴리스 노트](https://github.com/uknowpro/kubewiser/releases) · [라이선스](LICENSE) · [외부 라이선스 고지](THIRD_PARTY_NOTICES.txt)
+[로드맵](docs/roadmap.md) · [릴리스 노트](https://github.com/uknowpro/kubewiser/releases)
+
+## 라이선스
+
+프로젝트 이용 조건은 [Kubewiser 라이선스](LICENSE), 의존성과 내장 Kubernetes 스키마의 조건은 [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)를 확인하세요.

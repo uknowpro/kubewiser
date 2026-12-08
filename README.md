@@ -6,7 +6,7 @@
 
 Inspect manifests, Helm charts and read-only snapshots with a CLI that compares **current state → recommended state → next action**. Use official target-version schemas, traceable evidence, offline analysis and local MCP tools.
 
-[Download](https://github.com/uknowpro/kubewiser/releases) · [Quick start](#quick-start) · [Report preview](#report-preview) · [Command reference](#command-reference) · [Roadmap](docs/roadmap.md)
+[Download v0.3.0-alpha.3](https://github.com/uknowpro/kubewiser/releases/tag/v0.3.0-alpha.3) · [Quick start](#quick-start) · [PR review pilot](#pr-review-pilot) · [Report preview](#report-preview) · [Command reference](#command-reference)
 
 > Alpha software. Analysis is offline by default, with no telemetry. Explicit collection contacts your selected API server; opt-in external authentication may also contact identity services. Reports show partial coverage and never apply changes automatically.
 
@@ -16,6 +16,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 - [📊 Report preview](#report-preview)
 - [🧮 Before/after matrix](#comparison-matrix)
 - [🚀 Quick start](#quick-start)
+- [PR review pilot](#pr-review-pilot)
 - [📦 Installation](#installation)
 - [🛠️ Commands at a glance](#commands-at-a-glance)
 - [📖 Command reference](#command-reference)
@@ -25,7 +26,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 - [💬 Development and feedback](#development-and-feedback)
 - [🗺️ Roadmap](docs/roadmap.md)
 - [📝 Release notes](https://github.com/uknowpro/kubewiser/releases)
-- [📄 License](LICENSE)
+- [📄 License](#license)
 
 <a id="features"></a>
 
@@ -33,7 +34,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 **Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. See the [network review and demo](docs/network-review.md), [optional operator](docs/operator.md), and [14-stage implementation scope](docs/workload-assurance-roadmap.md).
 
-**PR review pilot** runs the existing network gate on baseline and candidate commits and saves verifiable report bundles for ZIP transfer and static review history. Build from this checkout for `review run`, `review pack`, and `review verify`. The published `v0.3.0-alpha.3` supports standalone network reviews through `plan upgrade --network-review`. [PR setup and local demo (Korean)](docs/platform-pilot.md) · [Observation and rollout guide (Korean)](docs/platform-pilot-acceptance.md#관찰-표본-등록과-집계)
+**Release and source builds.** The published `v0.3.0-alpha.3` includes standalone network review through `plan upgrade --network-review`. The [PR review pilot](#pr-review-pilot) is available from a source build and adds base/candidate gate comparisons, ZIP verification, observation reports and searchable local history. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility)
 
 | Feature | What you can do |
 | --- | --- |
@@ -144,6 +145,33 @@ Required: 1 | Conditional: 0 | Optional: 0
 
 Findings return exit code `1` while still producing a report. Always review unchecked areas too. Add `--lang ko` for Korean review explanations; original evidence can remain English.
 
+<a id="pr-review-pilot"></a>
+
+## PR review pilot
+
+Build from this checkout with the Go version in `.go-version`. The Bash example compares two synthetic manifests from the same checkout. In PowerShell, build to `kubewiser.exe` and use `./kubewiser.exe`.
+
+```sh
+go build -o kubewiser ./cmd/kubewiser
+ref=$(git rev-parse HEAD)
+mkdir -p reports
+./kubewiser review run --profile docs/examples/network-migration/review-profile.json \
+  --before-root . --after-root . --before-ref "$ref" --after-ref "$ref" \
+  --output reports/demo-blocked
+```
+
+`review run` returns `0` when both gates pass, `1` when either gate blocks and a bundle was saved, and `2` on an input or execution error. This demo returns `1`. Open `review.en.html` or `review.ko.html` in `reports/demo-blocked`. Choose a fresh output directory for each run.
+
+```sh
+./kubewiser review pack --bundle reports/demo-blocked --output demo-blocked.zip
+./kubewiser review verify --archive demo-blocked.zip
+./kubewiser review list --root reports --format html > reports/index.html
+```
+
+The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. Use `observe` to record gate blocks without failing the check. Use `block` to make the gate result part of the check. For a GitHub download, use `review verify --archive ZIP --expect FILE` with the execution data from the original run summary. `review observe` can use the same JSON when aggregating review cases.
+
+[Profile and CI setup (Korean)](docs/platform-pilot.md) · [Download and reviewer acceptance (Korean)](docs/platform-pilot-acceptance.md) · [24-stage progress (Korean)](docs/platform-follow-up.md)
+
 <a id="installation"></a>
 
 ## 📦 Installation
@@ -183,6 +211,9 @@ See [installation details](docs/releases.md) for checksums, OS validation bounda
 | `scan path` | Evaluate supplied ingress and egress policy intent for two Pods |
 | `scan network` | Inspect configuration and existing flows |
 | `plan migrate` | Review cloud migration dependencies |
+| [`review run` / `preview-gate`](#pr-review-pilot) | Compare baseline and candidate commits or preview proposed gate rules |
+| [`review verify` / `pack` / `unpack`](#pr-review-pilot) | Verify and transfer review bundles |
+| [`review list` / `diff` / `observe`](#pr-review-pilot) | Query local history, compare bundles and aggregate pilot cases |
 | `mcp` | Serve scoped local inspection tools |
 | `versions` / `--version` / `--help` | Schema inventory / binary information / help |
 
@@ -644,7 +675,7 @@ go test -race ./...
 go vet ./...
 ```
 
-Third-party dependencies and embedded official schemas are covered by [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Reports use format v2; consumers of earlier alpha reports must update their parsers.
+Inspection reports use format v2. The separate PR review bundle format supports v1 and v2. [Bundle compatibility](docs/releases.md#pr-review-pilot-compatibility)
 
 <a id="scope-and-evidence"></a>
 
@@ -660,4 +691,8 @@ Selected exact patch schemas and separate CRD CEL inspection are available; the 
 
 Report reproducible problems through [GitHub Issues](https://github.com/uknowpro/kubewiser/issues). Include the command, target version and a small sanitized example. Do not attach kubeconfig credentials, Secrets or unreviewed production snapshots.
 
-[Roadmap](docs/roadmap.md) · [Release notes](https://github.com/uknowpro/kubewiser/releases) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+[Roadmap](docs/roadmap.md) · [Release notes](https://github.com/uknowpro/kubewiser/releases)
+
+## License
+
+See the [Kubewiser license](LICENSE) for project terms and [third-party notices](THIRD_PARTY_NOTICES.txt) for dependencies and embedded Kubernetes schemas.
