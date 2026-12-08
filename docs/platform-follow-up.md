@@ -39,8 +39,20 @@
 | 234 | Linux, macOS, Windows용 아카이브 6개와 차트·데모 아카이브의 SHA-256을 대조했다. 데모의 국문·영문 HTML과 내부 입력 체크섬을 확인했다. Windows amd64·386에서 보고서와 게이트 결과를 재현했다. |
 | 234·238 | 공개 `v0.3.0-alpha.3`의 Helm 차트를 실제로 내려받아 체크섬을 검증했고 `kubewiser/LICENSE`가 빠져 있음을 확인했다. Windows의 임시 체크아웃에서 다시 만든 플랫폼 6개·차트 1개·데모 1개의 체크섬과 라이선스 바이트가 일치했다. Helm 로더로 차트와 원문을 읽었다. 검사 함수가 누락되거나 내용이 바뀐 라이선스를 거부했고, 릴리스 워크플로는 초안 생성 전에 이 검사를 실행한다. [릴리스 계약](releases.md#github-release) |
 | 235·236 | Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 실행 파일로 검토와 ZIP 공유를 재현했다. 실행 파일의 버전·빌드 커밋이 `review.json` 및 `build-info.txt`와 일치했고, ZIP으로 옮긴 번들의 전체 파일 바이트가 같았다. macOS는 아키텍처와 패키지 출처를 확인했다. |
-| 208·210·235 | Linux amd64·arm64 릴리스 아카이브의 Operator와 CLI에서 버전·커밋을 확인했다. `build-info.txt` 및 검토 ZIP의 `review.json`과 일치했으며, 두 CLI 이름의 실행 파일 바이트도 같았다. 격리 K3s에서는 Dockerfile과 같은 빌드 인자로 만든 시험 OCI 이미지의 레이블·컨테이너 버전·실제 `NetworkReview`·오프라인 요약을 대조했다. 이미지의 라이선스·제3자 고지도 원문과 일치했다. 로컬에서 Docker 빌드 엔진을 사용할 수 없어 시험 OCI 이미지를 별도로 구성했다. 출시 이미지 확인은 최종 후보 인수에 남아 있다. [Operator 빌드 출처](operator.md) |
+| 208·210·235 | Linux amd64·arm64 릴리스 아카이브의 Operator와 CLI에서 버전·커밋을 확인했다. `build-info.txt` 및 검토 ZIP의 `review.json`과 일치했으며, 두 CLI 이름의 실행 파일 바이트도 같았다. 격리 K3s에서는 Dockerfile과 같은 빌드 인자로 만든 시험 OCI 이미지의 레이블·컨테이너 버전·실제 `NetworkReview`·오프라인 요약을 대조했다. 이미지의 라이선스·제3자 고지도 원문과 일치했다. 현재 Dockerfile의 BuildKit 출력과 같은 커밋의 Windows 릴리스 ZIP을 별도로 대조했다. [Operator 이미지 재현](#operator-이미지-재현) · [Operator 빌드 출처](operator.md) |
 | 233·238·239 | 호스팅 CI, 최종 후보의 네이티브 macOS 확인, 승인된 태그로 공개한 뒤 실제 다운로드 검증이 남아 있다. |
+
+### Operator 이미지 재현
+
+커밋 `11b6c40780226521ab8d43a6b921684418058332`의 `Dockerfile.operator`를 Linux amd64 VM에서 BuildKit `v0.35.0`으로 빌드했다. 빌드 버전은 `v0.0.0-dockerfile-rehearsal`이다. `golang:1.27.4`는 `sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5`로 해석됐다. OCI 레이블의 버전·커밋, 이미지의 실행 사용자 `65532:65532`, 내장 `LICENSE`와 `THIRD_PARTY_NOTICES.txt`를 확인했다. BuildKit이 내보낸 이미지의 파일로 격리 `runc` 컨테이너를 실행했으며, `kubewiser-operator --version`의 버전과 커밋이 레이블과 일치했다. [BuildKit v0.35.0](https://github.com/moby/buildkit/releases/tag/v0.35.0)
+
+| 검증 대상 | SHA-256 |
+| --- | --- |
+| Linux amd64 OCI 이미지 매니페스트 | `5f01fcf1c1c27542f3d84a8176b8812b30420ecd019a03374390688d81aea7aa` |
+| VM에서 옮긴 OCI 아카이브 | `b75f369ef500051850c3fc7829f366697ee00eb0a186f39d27d8bcdec69ba52f` |
+| 동일 커밋·버전의 Windows amd64 릴리스 ZIP | `951ddfae3f37cd9c9d5d4600547ef56395d7036da8bf4a4fb74e1e2aa13ddf75` |
+
+Windows ZIP에서 꺼낸 CLI와 `build-info.txt`의 버전·커밋이 위 OCI 레이블과 일치했다. 그 CLI가 생성한 검토에서 후보 차단 한 건을 확인했고, ZIP을 만든 뒤 다시 검증해 `review.json`이 같은지 대조했다. GitHub와 레지스트리 게시 후의 다운로드 검증은 최종 인수에 남아 있다.
 
 ## 검증 방법
 
