@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
@@ -13,15 +14,20 @@ import (
 var objectNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
 type OperatorStatus struct {
-	Namespace          string `json:"namespace"`
-	Name               string `json:"name"`
-	Generation         int64  `json:"generation"`
-	ObservedGeneration int64  `json:"observed_generation"`
-	ToolVersion        string `json:"tool_version,omitempty"`
-	ToolCommit         string `json:"tool_commit,omitempty"`
-	State              string `json:"state"`
-	Reason             string `json:"reason,omitempty"`
-	GateBlocking       *int   `json:"gate_blocking,omitempty"`
+	Namespace              string     `json:"namespace"`
+	Name                   string     `json:"name"`
+	Generation             int64      `json:"generation"`
+	ObservedGeneration     int64      `json:"observed_generation"`
+	LastAttempt            *time.Time `json:"last_attempt,omitempty"`
+	LastSuccess            *time.Time `json:"last_success,omitempty"`
+	CurrentResourceVersion string     `json:"current_resource_version,omitempty"`
+	TargetResourceVersion  string     `json:"target_resource_version,omitempty"`
+	GateResourceVersion    string     `json:"gate_resource_version,omitempty"`
+	ToolVersion            string     `json:"tool_version,omitempty"`
+	ToolCommit             string     `json:"tool_commit,omitempty"`
+	State                  string     `json:"state"`
+	Reason                 string     `json:"reason,omitempty"`
+	GateBlocking           *int       `json:"gate_blocking,omitempty"`
 }
 
 func ReadOperatorStatus(filename string) (OperatorStatus, error) {
@@ -44,12 +50,16 @@ func ReadOperatorStatus(filename string) (OperatorStatus, error) {
 			Generation int64  `json:"generation"`
 		} `json:"metadata"`
 		Status struct {
-			ObservedGeneration  int64  `json:"observedGeneration"`
-			ToolVersion         string `json:"toolVersion"`
-			ToolCommit          string `json:"toolCommit"`
-			GateResourceVersion string `json:"gateResourceVersion"`
-			GateBlocking        int    `json:"gateBlocking"`
-			Conditions          []struct {
+			ObservedGeneration     int64      `json:"observedGeneration"`
+			LastAttempt            *time.Time `json:"lastAttempt"`
+			LastSuccess            *time.Time `json:"lastSuccess"`
+			CurrentResourceVersion string     `json:"currentResourceVersion"`
+			TargetResourceVersion  string     `json:"targetResourceVersion"`
+			ToolVersion            string     `json:"toolVersion"`
+			ToolCommit             string     `json:"toolCommit"`
+			GateResourceVersion    string     `json:"gateResourceVersion"`
+			GateBlocking           int        `json:"gateBlocking"`
+			Conditions             []struct {
 				Type               string `json:"type"`
 				Status             string `json:"status"`
 				Reason             string `json:"reason"`
@@ -70,6 +80,10 @@ func ReadOperatorStatus(filename string) (OperatorStatus, error) {
 		return result, nil
 	}
 	result.ToolVersion, result.ToolCommit = object.Status.ToolVersion, object.Status.ToolCommit
+	result.LastAttempt, result.LastSuccess = object.Status.LastAttempt, object.Status.LastSuccess
+	result.CurrentResourceVersion = object.Status.CurrentResourceVersion
+	result.TargetResourceVersion = object.Status.TargetResourceVersion
+	result.GateResourceVersion = object.Status.GateResourceVersion
 	if result.ObservedGeneration != result.Generation {
 		result.State = "stale"
 		return result, nil

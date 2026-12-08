@@ -4,6 +4,10 @@
   "metadata": {"name": "demo-app", "namespace": "demo", "generation": 1},
   "status": {
     "observedGeneration": 1,
+    "lastAttempt": "2026-11-24T00:00:00Z",
+    "lastSuccess": "2026-11-24T00:00:00Z",
+    "currentResourceVersion": "12",
+    "targetResourceVersion": "23",
     "gateResourceVersion": "34",
     "gateBlocking": 1,
     "conditions": [

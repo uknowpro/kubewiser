@@ -1447,6 +1447,91 @@ func TestReviewPilotOperatorStatus(t *testing.T) {
 	}
 }
 
+func TestReviewPilotOperatorEvidence(t *testing.T) {
+	initial := pilotRead(t, filepath.Join(pilotExample, "operator-status.json"))
+	var saved map[string]any
+	if err := json.Unmarshal(initial, &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved["spec"] = map[string]any{"currentConfigMap": "operator-private-source"}
+	status := saved["status"].(map[string]any)
+	metadata := saved["metadata"].(map[string]any)
+	ready := status["conditions"].([]any)[0].(map[string]any)
+	input := filepath.Join(t.TempDir(), "status.json")
+	read := func() reviewbundle.OperatorStatus {
+		t.Helper()
+		raw, err := json.Marshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, input, raw)
+		out := pilotCommand(t, 0, "operator", "--input", input)
+		var summary reviewbundle.OperatorStatus
+		if err := json.Unmarshal(out, &summary); err != nil || bytes.Contains(out, []byte("operator-private-source")) {
+			t.Fatalf("invalid or overbroad Operator summary: %s (%v)", out, err)
+		}
+		return summary
+	}
+
+	first := read()
+	success := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+	if first.State != "ready" || first.LastAttempt == nil || !first.LastAttempt.Equal(success) ||
+		first.LastSuccess == nil || !first.LastSuccess.Equal(success) ||
+		first.CurrentResourceVersion != "12" || first.TargetResourceVersion != "23" || first.GateResourceVersion != "34" {
+		t.Fatalf("lost saved review evidence: %+v", first)
+	}
+
+	attempt := success.Add(time.Minute)
+	status["lastAttempt"] = attempt
+	delete(status, "currentResourceVersion")
+	delete(status, "targetResourceVersion")
+	delete(status, "gateResourceVersion")
+	delete(status, "gateBlocking")
+	ready["status"], ready["reason"] = "False", "EvidenceMissing"
+	missing := read()
+	if missing.State != "missing_evidence" || missing.LastAttempt == nil || !missing.LastAttempt.Equal(attempt) ||
+		missing.LastSuccess == nil || !missing.LastSuccess.Equal(success) ||
+		missing.CurrentResourceVersion != "" || missing.TargetResourceVersion != "" || missing.GateResourceVersion != "" ||
+		missing.GateBlocking != nil || missing.ObservedGeneration != first.ObservedGeneration {
+		t.Fatalf("missing inputs lost the previous success or exposed a gate result: %+v", missing)
+	}
+
+	recoveredAt := attempt.Add(time.Minute)
+	status["lastAttempt"], status["lastSuccess"] = recoveredAt, recoveredAt
+	status["currentResourceVersion"], status["targetResourceVersion"], status["gateResourceVersion"] = "12", "51", "34"
+	ready["status"], ready["reason"] = "True", "ReviewComplete"
+	recovered := read()
+	if recovered.State != "ready" || recovered.LastAttempt == nil || !recovered.LastAttempt.Equal(recoveredAt) ||
+		recovered.LastSuccess == nil || !recovered.LastSuccess.Equal(recoveredAt) || recovered.TargetResourceVersion != "51" ||
+		recovered.ObservedGeneration != first.ObservedGeneration || recovered.GateBlocking == nil || *recovered.GateBlocking != 0 {
+		t.Fatalf("same-generation recovery lost the new attempt or input version: %+v", recovered)
+	}
+
+	metadata["generation"] = 2
+	stale := read()
+	if stale.State != "stale" || stale.ObservedGeneration != 1 || stale.Generation != 2 || stale.TargetResourceVersion != "51" ||
+		stale.LastAttempt == nil || !stale.LastAttempt.Equal(recoveredAt) || stale.GateBlocking != nil {
+		t.Fatalf("stale summary lost its observed generation or exposed a current gate: %+v", stale)
+	}
+
+	metadata["generation"] = 1
+	for _, name := range []string{"lastAttempt", "lastSuccess", "currentResourceVersion", "targetResourceVersion"} {
+		delete(status, name)
+	}
+	legacy := read()
+	if legacy.State != "ready" || legacy.LastAttempt != nil || legacy.LastSuccess != nil ||
+		legacy.CurrentResourceVersion != "" || legacy.TargetResourceVersion != "" || legacy.GateBlocking == nil {
+		t.Fatalf("legacy NetworkReview changed behavior: %+v", legacy)
+	}
+
+	saved["status"] = map[string]any{}
+	pending := read()
+	if pending.State != "pending" || pending.ObservedGeneration != 0 || pending.LastAttempt != nil || pending.LastSuccess != nil ||
+		pending.TargetResourceVersion != "" || pending.GateBlocking != nil {
+		t.Fatalf("pending review acquired evidence prematurely: %+v", pending)
+	}
+}
+
 func pilotInputs(t *testing.T) (after, profile string, args []string) {
 	t.Helper()
 	root := t.TempDir()

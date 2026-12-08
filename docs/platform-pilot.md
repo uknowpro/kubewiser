@@ -232,4 +232,6 @@ HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 
 ./kubewiser review operator --input docs/examples/network-migration/operator-status.json
 ```
 
+저장 상태 요약에서 `last_attempt`, `last_success`와 사용 가능한 입력의 `*_resource_version`을 읽을 수 있다. 같은 세대에서 ConfigMap을 교체한 사례는 새 시도 시각과 리소스 버전으로 구별한다. PR과 클러스터에서 같은 변경을 검토한 경우 PR의 검토 ID·커밋·입력 해시를 이 요약과 함께 기록한다. [Operator 운영과 저장 상태](operator.md)
+
 [12단계 120개 작업과 인수 기준](platform-pilot-plan.md)
