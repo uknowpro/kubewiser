@@ -99,6 +99,8 @@ type ReviewSnapshot struct {
 	AfterRef      string     `json:"after_ref"`
 	GateSHA256    string     `json:"gate_sha256"`
 	ProfileSHA256 string     `json:"profile_sha256"`
+	ToolVersion   string     `json:"tool_version"`
+	ToolCommit    string     `json:"tool_commit"`
 	Candidate     Outcome    `json:"candidate"`
 	GitHub        *GitHubRun `json:"github,omitempty"`
 }
@@ -115,6 +117,7 @@ type BundleComparison struct {
 	Before         ReviewSnapshot `json:"before"`
 	After          ReviewSnapshot `json:"after"`
 	PathComparison string         `json:"path_comparison"`
+	BaselineReuse  BaselineReuse  `json:"baseline_reuse"`
 	Limitations    []string       `json:"limitations"`
 	Changes        []PathChange   `json:"changes"`
 	New            int            `json:"new"`
@@ -133,7 +136,8 @@ func DiffBundles(before, after string) (BundleComparison, error) {
 	}
 	result := BundleComparison{
 		SchemaVersion: SchemaVersion, Before: a.reviewSnapshot(), After: b.reviewSnapshot(),
-		PathComparison: "aggregate_only", Limitations: []string{}, Changes: []PathChange{},
+		PathComparison: "aggregate_only", BaselineReuse: assessBaselineReuse(a.Metadata, b.Metadata),
+		Limitations: []string{}, Changes: []PathChange{},
 	}
 	switch {
 	case a.Project != b.Project || a.Namespace != b.Namespace:
@@ -181,7 +185,8 @@ func DiffBundles(before, after string) (BundleComparison, error) {
 
 func (r verifiedReview) reviewSnapshot() ReviewSnapshot {
 	result := ReviewSnapshot{ID: r.ID, Project: r.Project, Namespace: r.Namespace,
-		EvaluatedAt: r.EvaluatedAt, BeforeRef: r.BeforeRef, AfterRef: r.AfterRef, Candidate: r.Candidate, GitHub: r.GitHub}
+		EvaluatedAt: r.EvaluatedAt, BeforeRef: r.BeforeRef, AfterRef: r.AfterRef, ToolVersion: r.ToolVersion,
+		ToolCommit: r.ToolCommit, Candidate: r.Candidate, GitHub: r.GitHub}
 	for _, input := range r.Inputs {
 		switch input.Role {
 		case "profile":

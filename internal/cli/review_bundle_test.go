@@ -344,6 +344,24 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 	pilotCommand(t, 2, "list", "--root", root, "--since", "yesterday")
 	pilotCommand(t, 2, append(slices.Clone(runArgs), "--output", filepath.Join(root, "invalid"), "--github-pr", "17")...)
 
+	for _, recorded := range []struct {
+		dir  string
+		meta reviewbundle.Metadata
+	}{{"attempt-1", first}, {"attempt-2", second}} {
+		recorded.meta.ToolCommit = strings.Repeat("c", 40)
+		recorded.meta.EvaluatedAt = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		raw, err := json.Marshal(recorded.meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, filepath.Join(root, recorded.dir, "review.json"), raw)
+	}
+	rawDiff := pilotCommand(t, 0, "diff", "--before", filepath.Join(root, "attempt-1"), "--after", filepath.Join(root, "attempt-2"))
+	var diff reviewbundle.BundleComparison
+	if err := json.Unmarshal(rawDiff, &diff); err != nil || diff.BaselineReuse.Status != "compatible" || len(diff.BaselineReuse.Reasons) != 0 {
+		t.Fatalf("matching CI baseline could not be compared: %s (%v)", rawDiff, err)
+	}
+
 	bundle := filepath.Join(root, "attempt-2")
 	file := filepath.Join(bundle, "review.json")
 	raw := pilotRead(t, file)
@@ -381,8 +399,12 @@ func TestReviewPilotIncompatibleHistory(t *testing.T) {
 		raw := pilotCommand(t, 0, "diff", "--before", base, "--after", tc.path)
 		var diff reviewbundle.BundleComparison
 		if err := json.Unmarshal(raw, &diff); err != nil || diff.PathComparison != "aggregate_only" ||
-			len(diff.Changes) != 0 || !slices.Contains(diff.Limitations, tc.reason) || diff.After.Candidate.Blocking != 1 {
+			len(diff.Changes) != 0 || !slices.Contains(diff.Limitations, tc.reason) || diff.After.Candidate.Blocking != 1 ||
+			diff.BaselineReuse.Status != "recheck" || !slices.Contains(diff.BaselineReuse.Reasons, "checkout_source_unverified") {
 			t.Fatalf("unexpected incompatible review comparison: %s (%v)", raw, err)
+		}
+		if tc.reason == "gate_changed" && !slices.Equal(diff.BaselineReuse.ChangedInputs, []string{"gate"}) {
+			t.Fatalf("gate digest change was not recorded: %s", raw)
 		}
 	}
 	rawFields["review_required_path_rows"] = json.RawMessage(`[999999]`)
