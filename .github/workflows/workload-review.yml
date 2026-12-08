@@ -28,6 +28,8 @@ jobs:
     env:
       KW_GITHUB_REPOSITORY: ${{ github.repository }}
       KW_GITHUB_PR: ${{ github.event.pull_request.number }}
+      KW_GITHUB_RUN_ID: ${{ github.run_id }}
+      KW_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
       KW_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
       KW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       KW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -102,17 +104,20 @@ jobs:
           KW_BASE_ROOT: ${{ github.workspace }}/review-base
           KW_HEAD_ROOT: ${{ github.workspace }}/review-head
           KW_PROFILE: ${{ inputs.profile }}
-          KW_GITHUB_RUN_ID: ${{ github.run_id }}
-          KW_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
       - name: Upload the verified bundle
         id: bundle
         uses: actions/upload-artifact@v7
         with:
-          name: kubewiser-network-review
+          name: kubewiser-network-review-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kubewiser-review-bundle/
           if-no-files-found: error
           retention-days: 14
+      - name: Report a bundle upload failure
+        if: ${{ failure() && steps.review.outcome == 'success' && steps.bundle.outcome == 'failure' }}
+        env:
+          KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-failure
       - name: Link the verified bundle from the summary
         env:
           KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}

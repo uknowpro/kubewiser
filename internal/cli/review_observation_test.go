@@ -153,6 +153,16 @@ func TestReviewPilotObserve(t *testing.T) {
 	} {
 		pilotFailure(t, tc.message, "observe", "--plan", plan, "--results", writeResults(append(slices.Clone(items), tc.record)))
 	}
+	for _, kind := range []string{"input", "timeout", "canceled", "upload"} {
+		failed := map[string]any{"id": "error", "failure": map[string]any{"kind": kind, "at": now,
+			"github": reviewbundle.GitHubRun{Repository: "example/kubewiser", PullRequest: 18, RunID: 104, RunAttempt: 2}}}
+		result := read("--results", writeResults([]map[string]any{failed}))
+		item := result.Cases[3]
+		if result.ExecutionErrors != 1 || result.Blocked != 0 || item.Actual != "execution_error" || item.Expectation != "matched" ||
+			item.Review != nil || item.Failure == nil || item.Failure.Kind != kind || item.Failure.GitHub.RunAttempt != 2 {
+			t.Fatalf("observation lost %q failure or attempt identity: %+v", kind, item)
+		}
+	}
 	otherPR := map[string]any{"id": "error", "failure": map[string]any{"kind": "checkout", "at": now,
 		"github": reviewbundle.GitHubRun{Repository: "example/kubewiser", PullRequest: 17, RunID: 104, RunAttempt: 1}}}
 	pilotFailure(t, "different pull request", "observe", "--plan", plan, "--results", writeResults([]map[string]any{otherPR}))

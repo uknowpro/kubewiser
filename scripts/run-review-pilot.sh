@@ -49,8 +49,9 @@ checkout_failure() {
 }
 
 artifact_link() {
-  local url="${KW_ARTIFACT_URL:-}"
-  if [[ ! "$url" =~ ^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/actions/runs/[1-9][0-9]*/artifacts/[1-9][0-9]*$ ]]; then
+  local url="${KW_ARTIFACT_URL:-}" repository="${KW_GITHUB_REPOSITORY:-}"
+  if [[ ! "$url" =~ ^https://github\.com/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/actions/runs/([1-9][0-9]*)/artifacts/[1-9][0-9]*$ ||
+        "${BASH_REMATCH[1],,}" != "${repository,,}" || "${BASH_REMATCH[2]}" != "${KW_GITHUB_RUN_ID:-}" ]]; then
     echo '::warning::Could not add the download link. Open the Artifacts section of this run.'
     return
   fi
@@ -61,6 +62,21 @@ artifact_link() {
     if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
     fi
+  } >> "$GITHUB_STEP_SUMMARY"
+}
+
+artifact_failure() {
+  local verdict
+  case "${KW_REVIEW_CODE:-}" in
+    0) verdict=passed ;;
+    1) verdict=blocked ;;
+    *) echo 'Missing or invalid review result for the failed upload.' >&2; return 2 ;;
+  esac
+  echo '::error::The verified bundle upload failed. See the artifact upload step.'
+  {
+    printf '## Kubewiser bundle upload failed\n\n'
+    printf 'The review completed with gate status **%s**. GitHub did not confirm the bundle upload. This check failed during artifact transfer.\n\n' "$verdict"
+    printf '%s\n' 'Check the Upload the verified bundle step and the Artifacts section for this attempt. Use a verified team archive if available. Rerun eligible jobs if the base and candidate revisions still match. Use a new review if either revision changed.'
   } >> "$GITHUB_STEP_SUMMARY"
 }
 
@@ -119,6 +135,7 @@ case "${1:-}" in
   checkout-failure) checkout_failure "${2:-}" "${3:-}" ;;
   evaluate) evaluate ;;
   artifact-link) artifact_link ;;
+  artifact-failure) artifact_failure ;;
   conclude) conclude ;;
-  *) echo 'Expected freshness, checkout-failure, evaluate, artifact-link or conclude.' >&2; exit 2 ;;
+  *) echo 'Expected freshness, checkout-failure, evaluate, artifact-link, artifact-failure or conclude.' >&2; exit 2 ;;
 esac

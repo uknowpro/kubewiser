@@ -104,8 +104,38 @@ KW_ARTIFACT_URL=https://github.com/example/kubewiser-fixture/actions/runs/442/ar
   KW_ARTIFACT_DIGEST="sha256:$artifact_digest" bash "$runner" artifact-link
 grep -Fq "GitHub artifact SHA-256 \`$artifact_digest\`" "$GITHUB_STEP_SUMMARY"
 grep -Fq '[kubewiser-network-review](https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22)' "$GITHUB_STEP_SUMMARY"
-GITHUB_STEP_SUMMARY="$scratch/no-link.md" KW_ARTIFACT_URL=invalid bash "$runner" artifact-link
-test ! -e "$scratch/no-link.md"
+first_meta_hash="$("${checksum[@]}" -- "$KW_OUTPUT/review.json")"
+for code in 0 1; do
+  summary="$scratch/upload-failure-$code.md"
+  verdict=passed
+  if [[ "$code" == 1 ]]; then verdict=blocked; fi
+  KW_REVIEW_CODE="$code" GITHUB_STEP_SUMMARY="$summary" bash "$runner" artifact-failure >/dev/null
+  grep -Fq "The review completed with gate status **$verdict**." "$summary"
+  grep -Fq 'This check failed during artifact transfer.' "$summary"
+  grep -Fq 'Rerun eligible jobs if the base and candidate revisions still match.' "$summary"
+  if grep -Fq '/artifacts/' "$summary"; then
+    echo "An upload failure advertised an artifact download." >&2
+    exit 1
+  fi
+done
+KW_REVIEW_CODE=2 GITHUB_STEP_SUMMARY="$scratch/no-upload-failure.md" expect_exit 2 bash "$runner" artifact-failure
+test ! -e "$scratch/no-upload-failure.md"
+
+# Retry the same PR inputs in a new attempt without touching the first bundle.
+KW_GITHUB_RUN_ATTEMPT=2 GITHUB_STEP_SUMMARY="$scratch/retry.md" GITHUB_OUTPUT="$scratch/retry-outputs" \
+  KW_OUTPUT="$scratch/retry" bash "$runner" evaluate >/dev/null
+grep -qx 'review_code=1' "$scratch/retry-outputs"
+grep -Fq '/actions/runs/442/attempts/2' "$scratch/retry.md"
+input_hash_line="$(grep '^Input set SHA-256:' "$GITHUB_STEP_SUMMARY")"
+grep -Fxq "$input_hash_line" "$scratch/retry.md"
+test "$("${checksum[@]}" -- "$KW_OUTPUT/review.json")" = "$first_meta_hash"
+"$KW_BINARY" review verify --bundle "$scratch/retry" >/dev/null
+for invalid_link in invalid \
+  https://github.com/example/kubewiser-fixture/actions/runs/441/artifacts/22 \
+  https://github.com/example/other/actions/runs/442/artifacts/22; do
+  GITHUB_STEP_SUMMARY="$scratch/no-link.md" KW_ARTIFACT_URL="$invalid_link" bash "$runner" artifact-link
+  test ! -e "$scratch/no-link.md"
+done
 for side in base candidate; do
   sha="$KW_HEAD_SHA"
   if [[ "$side" == base ]]; then

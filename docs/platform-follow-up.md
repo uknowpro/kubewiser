@@ -35,7 +35,7 @@
 
 `go test -count=1 ./...`과 `go vet ./...`로 기존 CLI와 비교 엔진을 함께 확인한다. `scripts/verify-pr-review.sh`는 Git 체크아웃을 고정해 정상·차단·오류와 기준 정책 선택을 재현한다. `TestReviewPilot` 계열은 ZIP과 디렉터리의 검증 일치, 누락과 변조, 경로 경계, v1 및 v2 형식, 재실행 출처, 파일 목록과 게이트 미리보기를 대조한다.
 
-이번 변경은 Windows amd64 전체 Go 테스트와 vet, Windows 386의 CLI·번들 테스트, 네트워크를 분리한 Linux amd64의 파일럿 테스트를 통과했다. 임시 Git 저장소에서 실제 실행 셸을 재현했고 GitHub Actions YAML의 정적 검사도 통과했다. 호스팅된 첫 PR과 실제 사용자의 보고서 접근은 [파일럿 인수 절차](platform-pilot-acceptance.md)에서 확인한다.
+이번 변경은 Windows amd64 전체 Go 테스트와 vet, Windows 386의 CLI·번들 테스트, 네트워크를 분리한 Linux amd64의 파일럿 테스트를 통과했다. 임시 Git 저장소에서 실제 실행 셸을 재현했고 GitHub Actions YAML의 정적 검사도 통과했다. 호스팅된 첫 PR과 실제 사용자의 보고서 접근은 [파일럿 인수 절차](platform-pilot-acceptance.md)에서 확인한다. 워크플로 검사에 사용한 actionlint 1.7.12는 `job.workflow_repository`와 `job.workflow_sha`를 인식하지 않아 이 두 속성 진단만 제외했다. [GitHub 워크플로 출처 예제](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#example-usage-of-job-context-workflow-identity)
 
 | 작업 | 회귀에서 확인한 증거 |
 | --- | --- |
@@ -74,6 +74,7 @@
 | 111 | 같은 Hubble 샘플을 직접 비교와 번들 명령으로 실행해 게이트와 흐름 집계가 일치하는지 확인했다. |
 | 113·114 | Windows amd64·386과 격리 Linux amd64·arm64에서 같은 Git 체크아웃 회귀를 실행했다. 네 환경 모두 260자를 넘는 한글·공백 경로에서 실제 CRLF 바이트, 종료 코드 0·1·2, 검증된 입력 해시가 일치했다. macOS amd64·arm64는 테스트 바이너리를 교차 컴파일했다. [체크아웃 회귀](../internal/cli/review_checkout_test.go) |
 | 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
+| 116 | 검토를 완료한 뒤 아티팩트 전송이 실패하면 분석 판정과 전송 실패를 Summary에서 구별한다. 같은 PR의 두 번째 시도에서 입력 해시·시도 링크·기존 번들 보존을 대조했다. 관찰 집계가 입력 오류, 제한 시간, 취소, 업로드 실패를 각 시도에서 구별함을 확인했다. 다른 실행이나 저장소의 다운로드 URL은 연결하지 않는다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 Actions 전송 실패와 취소는 호스팅 인수에서 확인한다. [CI 실패 분류](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 | 119·120 | 체크아웃·PR 변경·입력·정책·업로드 실패별 로그 위치와 매트릭스 한 환경의 실패를 재현하는 Git·Go 명령을 정리했다. [CI 인수 절차](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 
 ## 합성 입력 성능 기준

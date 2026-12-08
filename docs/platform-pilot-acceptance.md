@@ -97,7 +97,7 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 | 입력, 타임아웃, 취소 | **Evaluate and verify the review**에서 역할별 입력 오류와 제한 시간 메시지를 확인한다. GitHub가 작업을 취소했으면 해당 시도의 완료 상태와 마지막 로그를 기록한다. |
 | 정책 차단 | **Conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 기준 행과 근거 위치를 대조한다. |
 | 로컬 번들 저장·ZIP 작성·가져오기 실패 | CLI의 종료 코드 2와 쓰기 오류가 발생한 파일을 확인한다. `no space left on device`면 출력 볼륨의 여유 공간을 확보하고, `permission denied`면 해당 출력 경로의 쓰기 권한을 복구한다. 같은 입력으로 재실행한 뒤 `review verify`로 무결성을 확인한다. |
-| 산출물 업로드 실패 | **Upload the verified bundle**의 전송 로그와 Artifacts를 확인한다. 보관 사본 또는 현재 PR 재실행에서 복구한다. |
+| 산출물 업로드 실패 | **Report a bundle upload failure**에서 분석 판정과 전송 실패를 구별한다. **Upload the verified bundle**의 로그와 해당 시도의 Artifacts를 확인한다. 보관 사본을 검증하거나 두 SHA가 같을 때 기존 실행을 재시도한다. 관찰 집계에는 해당 실행·시도의 실패 유형을 `upload`로 기록한다. |
 
 CI 매트릭스의 한 환경에서만 실패하면 그 작업의 OS·아키텍처, `.go-version`의 Go 버전, Git 버전, 테스트명과 실행 시도를 기록한다. 같은 환경에서 아래 회귀를 실행하면 원본 저장소 안에 남기지 않고 임시 Git 저장소를 생성한다. 한글과 공백이 있는 긴 경로, UTF-8 프로필, 실제 CRLF 체크아웃, 통과·차단·입력 오류의 종료 코드와 입력 해시를 대조한다.
 
@@ -116,7 +116,7 @@ go test -v -run '^TestReviewPilotGitCheckoutPortability$' -count=1 ./internal/cl
 
 ## 로컬 회귀
 
-새 바이너리를 사용해 실제 워크플로 셸의 평가와 결론 처리를 임시 Git 저장소에서 실행한다. PR 조회 결과를 합성해 기준·후보 변경 및 닫힌 PR 처리도 재현한다. GitHub가 부여한 토큰, 워크플로 등록, 실제 아티팩트 접근 권한은 위 실행별 증거에 해당한다.
+새 바이너리를 사용해 실제 워크플로 셸의 평가와 결론 처리를 임시 Git 저장소에서 실행한다. PR 조회 결과를 합성해 기준·후보 변경 및 닫힌 PR 처리도 재현한다. 업로드 실패의 Summary에서는 완료된 분석과 실패한 전송을 구별한다. 같은 PR 입력을 두 번째 시도로 재실행해 입력 집합 해시, 새 시도 링크, 최초 번들 보존을 확인한다. 실제 전송 실패·취소 및 아티팩트 접근은 호스팅된 실행에서 확인한다.
 
 ```sh
 go build -o kubewiser ./cmd/kubewiser
