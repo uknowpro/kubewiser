@@ -34,7 +34,9 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 **Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
 
-**Release and source builds.** The published `v0.3.0-alpha.3` includes standalone network review through `plan upgrade --network-review`. The [PR review pilot](#pr-review-pilot) is available from a source build and adds base/candidate gate comparisons, ZIP verification, observation reports and searchable local history. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility) · [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
+**Available in `v0.3.0-alpha.3`.** The published CLI runs standalone network comparisons with `plan upgrade --network-review`. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility)
+
+**Available from the current source.** The [PR review pilot](#pr-review-pilot) compares a PR with its base, produces bilingual HTML reports and verifiable ZIP archives, and summarizes local review history. The pilot is scoped to one repository. Acceptance on a live GitHub PR with team reviewers is pending. Shared storage, team access controls and a hosted dashboard are later roadmap stages. [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
 
 | Feature | What you can do |
 | --- | --- |
@@ -155,7 +157,9 @@ Build from this checkout with the Go version in `.go-version`. The Bash example 
 go build -o kubewiser ./cmd/kubewiser
 ref=$(git rev-parse HEAD)
 mkdir -p reports
-./kubewiser review run --profile docs/examples/network-migration/review-profile.json \
+profile=docs/examples/network-migration/review-profile.json
+./kubewiser review validate --profile "$profile" --before-root . --after-root .
+./kubewiser review run --profile "$profile" \
   --before-root . --after-root . --before-ref "$ref" --after-ref "$ref" \
   --output reports/demo-blocked
 ```
@@ -168,7 +172,9 @@ mkdir -p reports
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. Use `observe` to record gate blocks without failing the check. Use `block` to make the gate result part of the check. For a GitHub download, use `review verify --archive ZIP --expect FILE` with the execution data from the original run summary. `review observe` can use the same JSON when aggregating review cases.
+Use a v2 profile for multiple manifest files, local Helm charts or provenance declared for externally rendered manifests. Run `review preview-gate` to see how a proposed policy changes required paths, blocking rules and exceptions on the same inputs.
+
+The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. In `observe` mode a gate block is recorded and the check passes. In `block` mode the gate determines the check result. Input and execution errors fail the check in both modes. For a GitHub download, use `review verify --archive ZIP --expect FILE` with data from the original run summary. `review observe` accepts the same JSON when aggregating review cases.
 
 [Profile and CI setup (Korean)](docs/platform-pilot.md) · [Download and reviewer acceptance (Korean)](docs/platform-pilot-acceptance.md) · [24-stage progress (Korean)](docs/platform-follow-up.md)
 
@@ -211,7 +217,8 @@ See [installation details](docs/releases.md) for checksums, OS validation bounda
 | `scan path` | Evaluate supplied ingress and egress policy intent for two Pods |
 | `scan network` | Inspect configuration and existing flows |
 | `plan migrate` | Review cloud migration dependencies |
-| [`review run` / `preview-gate`](#pr-review-pilot) | Compare baseline and candidate commits or preview proposed gate rules |
+| [`review validate` / `review run`](#pr-review-pilot) | Validate the profile and inputs, or compare baseline and candidate checkouts |
+| [`review preview-gate`](#pr-review-pilot) | Compare current and proposed rules and exceptions using the same inputs |
 | [`review verify` / `pack` / `unpack`](#pr-review-pilot) | Verify and transfer review bundles |
 | [`review list` / `diff` / `observe`](#pr-review-pilot) | Query local history, compare bundles and aggregate pilot cases |
 | `mcp` | Serve scoped local inspection tools |
@@ -695,4 +702,6 @@ Report reproducible problems through [GitHub Issues](https://github.com/uknowpro
 
 ## License
 
-Kubewiser is licensed under the MIT License. The third-party notices list the terms for dependencies and embedded Kubernetes schemas. [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+Current source is licensed under the PolyForm Internal Use License 1.0.0. It permits use and modification for internal business operations. External distribution requires separate permission from the licensor. [Current license](LICENSE)
+
+Earlier MIT grants, including those for the published `v0.3.0-alpha.3`, and third-party licenses continue to apply to the materials they cover. [Previous MIT notice](LICENSE-MIT) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

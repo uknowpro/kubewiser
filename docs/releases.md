@@ -24,7 +24,7 @@ bash scripts/release.sh v0.0.0-local
 bash scripts/verify-release.sh v0.0.0-local
 ```
 
-Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. The chart includes `kubewiser/LICENSE`, and the demo includes `LICENSE` at the ZIP root. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected. Run the verifier from the commit that built the packages. It compares the expected archive list, recorded SHA-256 checksums, license copies and build metadata, and verifies the ZIP demo in both languages. On Linux amd64 and arm64 it also runs the packaged executables and the demo gate.
+Outputs are under `dist/<tag>/`. The platform archives include the executable, license, previous MIT notice, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. All archives include `LICENSE` and `LICENSE-MIT`. These are at the root of platform and demo archives and under `kubewiser/` in the Helm chart. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected. Run the verifier from the commit that built the packages. It compares the expected archive list, recorded SHA-256 checksums, license copies and build metadata, and verifies the ZIP demo in both languages. On Linux amd64 and arm64 it also runs the packaged executables and the demo gate.
 
 Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. Current release builds inject the same version and commit into the CLI and the Operator. See [operator setup](operator.md) for building and supplying a controller image.
 
@@ -41,7 +41,7 @@ git tag -a v0.2.0-alpha.1 -m "kubewiser initial alpha"
 git push origin v0.2.0-alpha.1
 ```
 
-The tag workflow runs all six test jobs, packages the binaries, verifies checksums and compares the license in each archive with the checkout’s `LICENSE` before creating a **draft** GitHub Release. Review assets, limitations and native test results before publishing the draft in GitHub. A prerelease tag also marks the release as a prerelease. Existing releases are not overwritten automatically. The current feature set is an initial alpha; see README for inspection coverage.
+The tag workflow runs all six test jobs, packages the binaries, verifies checksums and compares both license files in each archive with the checkout before creating a **draft** GitHub Release. Review assets, limitations and native test results before publishing the draft in GitHub. A prerelease tag also marks the release as a prerelease. Existing releases are not overwritten automatically. The current feature set is an initial alpha; see README for inspection coverage.
 
 ## Installation without Go
 

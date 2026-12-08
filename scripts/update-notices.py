@@ -15,7 +15,7 @@ while data.strip():
     if module.get("Dir") and not module.get("Main"):
         modules[module["Path"]] = module
 
-parts = ["kubewiser third-party notices\n\nThe project is MIT licensed. Embedded schemas are derived from the official Kubernetes repository (Apache-2.0); versions and source hashes are recorded in internal/schema/bundles/sources.json. Description prose is removed while property names and schema constraints are preserved.\n"]
+parts = ["kubewiser third-party notices\n\nThis file records the terms for bundled third-party components. Embedded schemas are derived from the official Kubernetes repository (Apache-2.0); versions and source hashes are recorded in internal/schema/bundles/sources.json. Description prose is removed while property names and schema constraints are preserved.\n"]
 for name, module in sorted(modules.items()):
     directory = Path(module["Dir"])
     files = sorted(p for p in directory.iterdir() if p.is_file() and p.name.upper().split(".")[0] in {"LICENSE", "COPYING", "NOTICE", "COPYRIGHT"})

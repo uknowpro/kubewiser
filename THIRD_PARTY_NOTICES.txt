@@ -1,6 +1,6 @@
 kubewiser third-party notices
 
-The project is MIT licensed. Embedded schemas are derived from the official Kubernetes repository (Apache-2.0); versions and source hashes are recorded in internal/schema/bundles/sources.json. Description prose is removed while property names and schema constraints are preserved.
+This file records the terms for bundled third-party components. Embedded schemas are derived from the official Kubernetes repository (Apache-2.0); versions and source hashes are recorded in internal/schema/bundles/sources.json. Description prose is removed while property names and schema constraints are preserved.
 
 ========================================================================
 cel.dev/expr v0.25.1

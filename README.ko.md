@@ -34,7 +34,9 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 **워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
-**공개 릴리스와 소스 빌드.** 공개된 `v0.3.0-alpha.3`에서는 `plan upgrade --network-review`로 독립 네트워크 검토를 실행합니다. 소스에서 빌드하면 [PR 검토 파일럿](#pr-review-pilot)의 기준·후보 게이트 비교, ZIP 검증, 관찰 집계와 로컬 이력 조회를 사용할 수 있습니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility) · [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
+**공개 `v0.3.0-alpha.3`.** `plan upgrade --network-review`로 두 환경의 네트워크를 비교합니다. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility)
+
+**현재 소스 빌드.** [PR 검토 파일럿](#pr-review-pilot)은 기준 커밋과 PR 후보를 비교하고 국문·영문 HTML 보고서, 검증 가능한 ZIP과 로컬 검토 이력을 제공합니다. 파일럿 범위는 저장소 한 곳입니다. 실제 GitHub PR에서 팀 리뷰어의 인수가 남아 있습니다. 공유 저장소, 팀별 권한, 서버형 대시보드는 후속 단계입니다. [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
@@ -155,7 +157,9 @@ $ kubewiser scan files --target-version 1.37 --format text --lang ko docs/exampl
 go build -o kubewiser ./cmd/kubewiser
 ref=$(git rev-parse HEAD)
 mkdir -p reports
-./kubewiser review run --profile docs/examples/network-migration/review-profile.json \
+profile=docs/examples/network-migration/review-profile.json
+./kubewiser review validate --profile "$profile" --before-root . --after-root .
+./kubewiser review run --profile "$profile" \
   --before-root . --after-root . --before-ref "$ref" --after-ref "$ref" \
   --output reports/demo-blocked
 ```
@@ -168,7 +172,9 @@ mkdir -p reports
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-재사용 GitHub Actions 워크플로는 PR 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하면서 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON을 확보한 뒤 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`로 표본을 집계할 때도 같은 JSON을 사용할 수 있습니다.
+v2 프로필은 여러 매니페스트 파일, 로컬 Helm 차트와 외부 렌더링 도구의 출처 기록을 지원합니다. `review preview-gate`로 같은 입력을 평가해 제안 정책에서 달라지는 필수 경로, 차단 규칙, 예외를 확인할 수 있습니다.
+
+재사용 GitHub Actions 워크플로는 PR 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하고 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. 입력 오류와 실행 오류는 두 모드 모두에서 검사를 실패시킵니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON과 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`로 표본을 집계할 때도 같은 JSON을 사용할 수 있습니다.
 
 [프로필과 CI 적용](docs/platform-pilot.md) · [다운로드와 리뷰어 인수](docs/platform-pilot-acceptance.md) · [24단계 진행 기록](docs/platform-follow-up.md)
 
@@ -211,7 +217,8 @@ Start-Process .\report.html
 | `scan path` | 두 Pod의 ingress·egress 정책 의도 분석 |
 | `scan network` | 설정과 기존 네트워크 기록 분석 |
 | `plan migrate` | 클라우드 이전 의존성 검토 |
-| [`review run` / `preview-gate`](#pr-review-pilot) | 기준·후보 커밋 비교 및 게이트 정책 변경 미리보기 |
+| [`review validate` / `review run`](#pr-review-pilot) | 프로필과 입력 검증, 기준·후보 체크아웃 비교 |
+| [`review preview-gate`](#pr-review-pilot) | 동일한 입력으로 현행·제안 정책의 규칙과 예외 비교 |
 | [`review verify` / `pack` / `unpack`](#pr-review-pilot) | 검토 번들 검증·이동 |
 | [`review list` / `diff` / `observe`](#pr-review-pilot) | 로컬 이력 조회, 번들 비교, 파일럿 표본 집계 |
 | `mcp` | 로컬 MCP 검사 도구 서버 |
@@ -739,4 +746,6 @@ go vet ./...
 
 ## 라이선스
 
-Kubewiser에는 MIT 라이선스가 적용됩니다. 의존성과 내장 Kubernetes 스키마의 조건은 제3자 고지에서 확인할 수 있습니다. [MIT 라이선스](LICENSE) · [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)
+현재 소스에는 PolyForm Internal Use License 1.0.0이 적용됩니다. 내부 업무용으로 사용하고 수정할 수 있으며, 외부 배포에는 권리자의 별도 허락이 필요합니다. [현행 라이선스](LICENSE)
+
+이미 공개된 `v0.3.0-alpha.3` 등 이전에 부여된 MIT 라이선스와 제3자 라이선스는 각 적용 대상에 계속 유효합니다. [이전 MIT 고지](LICENSE-MIT) · [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)

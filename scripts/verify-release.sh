@@ -43,20 +43,22 @@ if [[ "$computed_checksums" != "$declared_checksums" ]]; then
 fi
 
 check_license() {
-  local archive="$1" member="$2"
+  local archive="$1" member="$2" expected="$3"
   if [[ "$archive" == *.zip ]]; then
     unzip -p "$archive" "$member"
   else
     tar -xOzf "$archive" "$member"
-  fi | cmp -s "$root/LICENSE" - || {
+  fi | cmp -s "$expected" - || {
     printf 'License verification failed for %s (%s).\n' "$archive" "$member" >&2
     return 1
   }
 }
 for archive in "${archives[@]}"; do
-  member=LICENSE
-  if [[ "$archive" == "$chart" ]]; then member=kubewiser/LICENSE; fi
-  check_license "$archive" "$member"
+  prefix=
+  if [[ "$archive" == "$chart" ]]; then prefix=kubewiser/; fi
+  for license in LICENSE LICENSE-MIT; do
+    check_license "$archive" "$prefix$license" "$root/$license"
+  done
 done
 
 pinned_go="$(tr -d '\r\n' < "$root/.go-version")"

@@ -1,4 +1,5 @@
 /LICENSE text eol=lf
+/LICENSE-MIT text eol=lf
 /docs/examples/network-migration/review-ci.sh text eol=lf
 /scripts/release.sh text eol=lf
 /scripts/run-review-pilot.sh text eol=lf
