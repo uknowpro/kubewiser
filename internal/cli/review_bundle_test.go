@@ -558,6 +558,126 @@ func TestReviewPilotHistoryPagesWithTiedTimes(t *testing.T) {
 	}
 }
 
+func TestReviewPilotMixedRequiredPathTransitions(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	const demo = "docs/examples/network-migration"
+	const cacheEnv = "        - {name: CACHE_ADDR, value: 'internal-cache:6379'}"
+	base := string(pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	if !strings.Contains(base, cacheEnv) {
+		t.Fatal("the demo workload is missing the cache dependency")
+	}
+	base = strings.Replace(base, cacheEnv, cacheEnv+
+		"\n        - {name: ROLLOUT_URL, value: 'https://internal-rollout:8443'}", 1)
+	base += `
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: rollout-0, namespace: demo, labels: {app: rollout}}
+spec:
+  containers:
+    - name: rollout
+      image: example.invalid/rollout:1
+      ports: [{containerPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: internal-rollout, namespace: demo}
+spec: {selector: {app: rollout}, ports: [{port: 8443}]}
+`
+	blockIngress := func(label string) string {
+		return fmt.Sprintf(`
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: isolate-%s, namespace: demo}
+spec:
+  podSelector: {matchLabels: {app: %s}}
+  policyTypes: [Ingress]
+`, label, label)
+	}
+	pilotWrite(t, filepath.Join(before, demo, "before.yaml"), []byte(base+blockIngress("api")+blockIngress("cache")))
+	pilotWrite(t, filepath.Join(after, demo, "after.yaml"), []byte(base+blockIngress("api")+blockIngress("rollout")))
+
+	gateFile := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	var policy network.GatePolicy
+	if err := json.Unmarshal(pilotRead(t, gateFile), &policy); err != nil || len(policy.Required) != 1 {
+		t.Fatalf("invalid pilot gate fixture: %v", err)
+	}
+	api := policy.Required[0]
+	cache, rollout := api, api
+	cache.Destination.Name, cache.Destination.Port = "internal-cache", 6379
+	rollout.Destination.Name, rollout.Destination.Port = "internal-rollout", 8443
+	policy.Required = []network.DependencyRef{cache, api, rollout}
+	gate, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, gateFile, gate)
+
+	output := filepath.Join(t.TempDir(), "mixed")
+	command := append(append([]string{"run"}, inputs...), "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", output)
+	raw := pilotCommand(t, 1, command...)
+	var meta reviewbundle.Metadata
+	if err := json.Unmarshal(raw, &meta); err != nil || meta.Baseline.Blocking != 2 || meta.Candidate.Blocking != 2 ||
+		meta.Baseline.Required != 3 || meta.Candidate.Required != 3 {
+		t.Fatalf("gate counts do not match the mixed fixture: %s (%v)", raw, err)
+	}
+	pilotCommand(t, 0, "verify", "--bundle", output)
+
+	read := func(filename string) network.Comparison {
+		t.Helper()
+		var comparison network.Comparison
+		if err := json.Unmarshal(pilotRead(t, filepath.Join(output, filename)), &comparison); err != nil {
+			t.Fatal(err)
+		}
+		return comparison
+	}
+	baseline, candidate := read("baseline.json"), read("candidate.json")
+	rowFor := func(report network.Comparison, port int, blocked bool) int {
+		t.Helper()
+		for i, row := range report.Rows {
+			if !row.Required || row.After == nil || row.After.Destination.Port != port {
+				continue
+			}
+			isBlocked := slices.ContainsFunc(report.Gate.Decisions, func(decision network.GateDecision) bool {
+				return decision.Row == i+1 && decision.Condition == "target_policy_block" && decision.Decision == "blocking"
+			})
+			if isBlocked != blocked {
+				t.Fatalf("required row for port %d has blocking state %t, want %t", port, isBlocked, blocked)
+			}
+			return i + 1
+		}
+		t.Fatalf("missing required row for port %d", port)
+		return 0
+	}
+
+	summary := string(pilotRead(t, filepath.Join(output, "summary.md")))
+	if !strings.Contains(summary, "1 new, 1 still blocking, 1 resolved") {
+		t.Fatalf("unexpected required path counts in summary: %s", summary)
+	}
+	var last int
+	for i, entry := range []struct {
+		port                    int
+		state                   string
+		beforeBlock, afterBlock bool
+	}{{6379, "resolved", true, false}, {80, "remaining", true, true}, {8443, "new", false, true}} {
+		line := fmt.Sprintf("| %d | `%s` | %d | %d |", i+1, entry.state,
+			rowFor(baseline, entry.port, entry.beforeBlock), rowFor(candidate, entry.port, entry.afterBlock))
+		pos := strings.Index(summary, line)
+		if pos <= last {
+			t.Fatalf("summary did not preserve row numbers in gate order for %q: %s", line, summary)
+		}
+		last = pos
+	}
+	for _, privateName := range []string{"internal-api", "internal-cache", "internal-rollout"} {
+		if strings.Contains(summary, privateName) {
+			t.Fatalf("summary exposed the private path name %q", privateName)
+		}
+	}
+}
+
 func TestReviewPilotHistoryBaselineOnlyBlock(t *testing.T) {
 	after, _, args := pilotInputs(t)
 	before := filepath.Join(filepath.Dir(after), "기준 입력")

@@ -9,8 +9,10 @@ type blockingPathChanges struct {
 }
 
 func compareBlockingPaths(baseline, candidate network.Comparison) blockingPathChanges {
-	before := blockingPaths(baseline)
-	after := blockingPaths(candidate)
+	return countBlockingPathChanges(blockingPaths(baseline), blockingPaths(candidate))
+}
+
+func countBlockingPathChanges(before, after map[network.DependencyRef]bool) blockingPathChanges {
 	var remaining int
 	for path := range before {
 		if after[path] {
@@ -19,6 +21,37 @@ func compareBlockingPaths(baseline, candidate network.Comparison) blockingPathCh
 	}
 	return blockingPathChanges{
 		new: len(after) - remaining, remaining: remaining, resolved: len(before) - remaining,
+	}
+}
+
+// reviewPathChanges returns a bounded sample in the input gate's required order.
+func reviewPathChanges(required []network.DependencyRef, beforeRows, afterRows []int,
+	before, after map[network.DependencyRef]bool, limit int) []PathChange {
+	if limit < 1 || len(beforeRows) != len(required) || len(afterRows) != len(required) {
+		return nil
+	}
+	var changes []PathChange
+	for i, path := range required {
+		if state := blockingPathState(before[path], after[path]); state != "" {
+			changes = append(changes, PathChange{PolicyPath: i + 1, BeforeRow: beforeRows[i], AfterRow: afterRows[i], State: state})
+			if len(changes) == limit {
+				break
+			}
+		}
+	}
+	return changes
+}
+
+func blockingPathState(before, after bool) string {
+	switch {
+	case before && after:
+		return "remaining"
+	case after:
+		return "new"
+	case before:
+		return "resolved"
+	default:
+		return ""
 	}
 }
 

@@ -155,21 +155,20 @@ func DiffBundles(before, after string) (BundleComparison, error) {
 		result.PathComparison = "same_gate"
 		for i, path := range a.paths {
 			other := b.paths[i]
-			change := PathChange{PolicyPath: i + 1, BeforeRow: path.row, AfterRow: other.row}
-			switch {
-			case path.blocked && other.blocked:
-				change.State = "remaining"
+			state := blockingPathState(path.blocked, other.blocked)
+			switch state {
+			case "remaining":
 				result.Remaining++
-			case other.blocked:
-				change.State = "new"
+			case "new":
 				result.New++
-			case path.blocked:
-				change.State = "resolved"
+			case "resolved":
 				result.Resolved++
 			default:
 				continue
 			}
-			result.Changes = append(result.Changes, change)
+			result.Changes = append(result.Changes, PathChange{
+				PolicyPath: i + 1, BeforeRow: path.row, AfterRow: other.row, State: state,
+			})
 		}
 	}
 	if result.Before.ProfileSHA256 != result.After.ProfileSHA256 {

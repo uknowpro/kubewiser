@@ -69,12 +69,19 @@ type Result struct {
 	BaselineReport    network.Comparison
 	CandidateReport   network.Comparison
 	pathChanges       blockingPathChanges
+	blockingRows      []PathChange
 	candidatePathRows []int
 }
 
 func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline, candidate network.Comparison) Result {
-	changes := compareBlockingPaths(baseline, candidate)
+	beforeBlocked, afterBlocked := blockingPaths(baseline), blockingPaths(candidate)
+	changes := countBlockingPathChanges(beforeBlocked, afterBlocked)
 	rows := policyPathRows(run.gate.Required, candidate.Rows)
+	var blockingRows []PathChange
+	if changes.new+changes.remaining+changes.resolved > 0 {
+		beforeRows := policyPathRows(run.gate.Required, baseline.Rows)
+		blockingRows = reviewPathChanges(run.gate.Required, beforeRows, rows, beforeBlocked, afterBlocked, 8)
+	}
 	network.RedactComparisonAddresses(&baseline)
 	network.RedactComparisonAddresses(&candidate)
 	return Result{
@@ -86,7 +93,8 @@ func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline
 			ExitCode: exitCode(baseline.Gate.Blocking, candidate.Gate.Blocking),
 			Inputs:   slices.Clone(run.inputs), Helm: slices.Clone(run.helm), ExternalRenders: slices.Clone(run.external),
 		},
-		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes, candidatePathRows: rows,
+		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes,
+		blockingRows: blockingRows, candidatePathRows: rows,
 	}
 }
 
@@ -250,10 +258,26 @@ func (r Result) summary() []byte {
 			fmt.Fprintf(&summary, "\n%d more blocking decisions in the candidate report.\n", remaining)
 		}
 	}
+	r.writeBlockingPathSummary(&summary)
 	writeEvidenceSummary(&summary, r.CandidateReport)
 	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Row numbers above are one-based in `candidate.json`. Review `baseline.json` for existing baseline findings.\n")
 	r.writeProvenanceSummary(&summary)
 	return summary.Bytes()
+}
+
+func (r Result) writeBlockingPathSummary(out io.Writer) {
+	if len(r.blockingRows) == 0 {
+		return
+	}
+	fmt.Fprint(out, "\n### Required path changes\n\n",
+		"| Required path | Change | Baseline row | Candidate row |\n| ---: | --- | ---: | ---: |\n")
+	for _, entry := range r.blockingRows {
+		fmt.Fprintf(out, "| %d | `%s` | %d | %d |\n", entry.PolicyPath, entry.State, entry.BeforeRow, entry.AfterRow)
+	}
+	fmt.Fprint(out, "\nPath numbers follow the gate's `required` list. Baseline rows refer to `baseline.json` and candidate rows to `candidate.json`.\n")
+	if hidden := r.pathChanges.new + r.pathChanges.remaining + r.pathChanges.resolved - len(r.blockingRows); hidden > 0 {
+		fmt.Fprintf(out, "\n%d more required paths changed status. See the full gate decisions in the reports.\n", hidden)
+	}
 }
 
 func Verify(dirname string) (Metadata, error) {
