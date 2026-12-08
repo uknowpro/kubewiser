@@ -125,6 +125,7 @@ jobs:
           KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
           KW_ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
           KW_TOOL_COMMIT: ${{ job.workflow_sha }}
+          KW_CHECK_RUN_ID: ${{ job.check_run_id }}
           KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
           KW_MODE: ${{ inputs.mode }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh finalize

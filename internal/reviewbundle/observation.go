@@ -30,6 +30,7 @@ type observationRecord struct {
 	ID                 string                 `json:"id"`
 	Bundle             string                 `json:"bundle,omitempty"`
 	ArchiveExpectation *string                `json:"archive_expectation,omitempty"`
+	CheckRunID         uint64                 `json:"check_run_id,omitempty"`
 	Failure            *ObservationFailure    `json:"failure,omitempty"`
 	Assessment         *ObservationAssessment `json:"assessment,omitempty"`
 	Check              *ObservationCheck      `json:"check,omitempty"`
@@ -100,6 +101,7 @@ type ObservedCase struct {
 	ReviewInputs           []InputDigest          `json:"review_inputs,omitempty"`
 	InputSetSHA256         string                 `json:"input_set_sha256,omitempty"`
 	ArchiveSHA256          string                 `json:"archive_sha256,omitempty"`
+	CheckRunID             uint64                 `json:"check_run_id,omitempty"`
 	PlannedPullRequest     uint64                 `json:"planned_pull_request,omitempty"`
 	BaselineBlocking       int                    `json:"baseline_blocking,omitempty"`
 	EvidenceGap            bool                   `json:"evidence_gap,omitempty"`
@@ -202,7 +204,12 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 		repository  string
 		run, number uint64
 	}
+	type checkRun struct {
+		repository string
+		number     uint64
+	}
 	runIDs := make(map[attempt]bool)
+	checkIDs := make(map[checkRun]bool)
 	reviewIDs := make(map[string]bool)
 	for _, record := range results.Cases {
 		if err := CheckContext(ctx); err != nil {
@@ -221,11 +228,20 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 			return ObservationReport{}, fmt.Errorf("observation case %q belongs to a different pull request", item.ID)
 		}
 		if run != nil {
-			key := attempt{repository: strings.ToLower(run.Repository), run: run.RunID, number: run.RunAttempt}
-			if runIDs[key] {
-				return ObservationReport{}, fmt.Errorf("observation case %q repeats a GitHub attempt", item.ID)
+			repository := strings.ToLower(run.Repository)
+			key := attempt{repository: repository, run: run.RunID, number: run.RunAttempt}
+			hasCheckID := item.CheckRunID != 0
+			if prevHasCheckID, seen := runIDs[key]; seen && (!prevHasCheckID || !hasCheckID) {
+				return ObservationReport{}, fmt.Errorf("observation case %q repeats a GitHub attempt without distinct check run IDs", item.ID)
 			}
-			runIDs[key] = true
+			if hasCheckID {
+				check := checkRun{repository: repository, number: item.CheckRunID}
+				if checkIDs[check] {
+					return ObservationReport{}, fmt.Errorf("observation case %q repeats a GitHub check run", item.ID)
+				}
+				checkIDs[check] = true
+			}
+			runIDs[key] = hasCheckID
 		}
 		if item.Review != nil {
 			if reviewIDs[item.Review.ID] {
@@ -248,6 +264,7 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	if record.ArchiveExpectation != nil && record.Failure != nil {
 		return nil, fmt.Errorf("archive_expectation requires a ZIP bundle")
 	}
+	item.CheckRunID = record.CheckRunID
 	var run *GitHubRun
 	var at time.Time
 	if record.Failure != nil {
@@ -264,7 +281,7 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 		item.Actual, item.Failure = "execution_error", &failure
 		run, at = &failure.GitHub, failure.At
 	} else {
-		review, archiveDigest, err := openObservationBundle(ctx, root, record.Bundle, record.ArchiveExpectation)
+		review, expectation, err := openObservationBundle(ctx, root, record.Bundle, record.ArchiveExpectation)
 		if err != nil {
 			return nil, fmt.Errorf("verify bundle: %w", err)
 		}
@@ -272,8 +289,19 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 			return nil, fmt.Errorf("bundle project differs from the plan")
 		}
 		item.addReview(review)
-		item.ArchiveSHA256 = archiveDigest
+		if expectation != nil {
+			item.ArchiveSHA256 = expectation.ArchiveSHA256
+			if id := expectation.CheckRunID; id != 0 {
+				if item.CheckRunID != 0 && item.CheckRunID != id {
+					return nil, fmt.Errorf("check_run_id differs from the verified ZIP expectation")
+				}
+				item.CheckRunID = id
+			}
+		}
 		run, at = review.GitHub, review.EvaluatedAt
+	}
+	if item.CheckRunID != 0 && run == nil {
+		return nil, fmt.Errorf("check_run_id requires a GitHub run and attempt")
 	}
 	if plan.Repository != "" && (run == nil || !strings.EqualFold(run.Repository, plan.Repository)) {
 		return nil, fmt.Errorf("GitHub repository differs from the plan")
@@ -287,8 +315,10 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	if item.Review == nil && (record.SearchAt != nil || record.AccessAt != nil) {
 		return nil, fmt.Errorf("artifact search timing requires a review bundle")
 	}
-	if record.AvailableAt != nil && record.AvailableAt.Before(at) ||
-		record.SearchAt != nil && record.AvailableAt != nil && record.SearchAt.Before(*record.AvailableAt) {
+	if record.OpenedAt != nil && record.OpenedAt.After(at) ||
+		record.AvailableAt != nil && record.AvailableAt.Before(at) ||
+		record.SearchAt != nil && (record.SearchAt.Before(at) ||
+			record.AvailableAt != nil && record.SearchAt.Before(*record.AvailableAt)) {
 		return nil, fmt.Errorf("result or artifact timing precedes the relevant event")
 	}
 	var err error
@@ -430,46 +460,46 @@ func readObservationPlan(filename string) (observationPlan, string, error) {
 	return plan, digest(raw), nil
 }
 
-func openObservationBundle(ctx context.Context, root *os.Root, name string, expectationFile *string) (verifiedReview, string, error) {
+func openObservationBundle(ctx context.Context, root *os.Root, name string, expectationFile *string) (verifiedReview, *archiveExpectation, error) {
 	if !relativePath(name) {
-		return verifiedReview{}, "", fmt.Errorf("use a relative bundle path inside the results directory")
+		return verifiedReview{}, nil, fmt.Errorf("use a relative bundle path inside the results directory")
 	}
 	name = filepath.FromSlash(name)
 	info, err := root.Stat(name)
 	if err != nil {
-		return verifiedReview{}, "", err
+		return verifiedReview{}, nil, err
 	}
 	if info.IsDir() {
 		if expectationFile != nil {
-			return verifiedReview{}, "", fmt.Errorf("archive_expectation requires a ZIP bundle")
+			return verifiedReview{}, nil, fmt.Errorf("archive_expectation requires a ZIP bundle")
 		}
 		bundle, err := root.OpenRoot(name)
 		if err != nil {
-			return verifiedReview{}, "", err
+			return verifiedReview{}, nil, err
 		}
 		defer bundle.Close()
 		review, err := verifyDirectoryFiles(ctx, bundle, nil)
-		return review, "", err
+		return review, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return verifiedReview{}, "", fmt.Errorf("bundle must be a directory or a regular ZIP file")
+		return verifiedReview{}, nil, fmt.Errorf("bundle must be a directory or a regular ZIP file")
 	}
 	file, err := root.Open(name)
 	if err != nil {
-		return verifiedReview{}, "", err
+		return verifiedReview{}, nil, err
 	}
 	defer file.Close()
 	if expectationFile == nil {
 		review, err := verifyArchiveFile(ctx, file, nil)
-		return review, "", err
+		return review, nil, err
 	}
 	if !relativePath(*expectationFile) {
-		return verifiedReview{}, "", fmt.Errorf("use a relative archive_expectation path inside the results directory")
+		return verifiedReview{}, nil, fmt.Errorf("use a relative archive_expectation path inside the results directory")
 	}
 	expected, err := readArchiveExpectation(root, filepath.FromSlash(*expectationFile))
 	if err != nil {
-		return verifiedReview{}, "", err
+		return verifiedReview{}, nil, err
 	}
 	review, err := verifyExpectedArchive(ctx, file, expected)
-	return review, expected.ArchiveSHA256, err
+	return review, &expected, err
 }

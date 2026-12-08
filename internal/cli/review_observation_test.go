@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -296,6 +297,109 @@ func TestReviewPilotObserve(t *testing.T) {
 	data[0] ^= 1
 	pilotWrite(t, summary, data)
 	pilotFailure(t, "checksum mismatch in review file summary.md", "observe", "--plan", plan, "--results", writeResults(items))
+}
+
+func TestReviewPilotObservePairedChecks(t *testing.T) {
+	root := t.TempDir()
+	_, _, inputs := pilotInputs(t)
+	const repository = "example/kubewiser"
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	now := time.Now().UTC()
+	write := func(name string, value any) string {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, name)
+		pilotWrite(t, path, raw)
+		return path
+	}
+	makeZIP := func(name string) string {
+		t.Helper()
+		bundle := filepath.Join(root, name)
+		args := append([]string{"run"}, inputs...)
+		pilotCommand(t, 1, append(args, "--before-ref", base, "--after-ref", head,
+			"--github-repository", repository, "--github-pr", "17", "--github-run-id", "103", "--github-run-attempt", "1",
+			"--output", bundle)...)
+		zipName := name + ".zip"
+		pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", filepath.Join(root, zipName))
+		return zipName
+	}
+	observeZIP, blockZIP := makeZIP("observe"), makeZIP("block")
+	run := reviewbundle.GitHubRun{Repository: repository, PullRequest: 17, RunID: 103, RunAttempt: 1}
+	expect := func(name, bundle, version string, checkID uint64) string {
+		t.Helper()
+		result := map[string]any{"schema_version": version,
+			"archive_sha256": fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, filepath.Join(root, bundle)))),
+			"before_ref":     base, "after_ref": head, "github": run}
+		if checkID != 0 {
+			result["check_run_id"] = checkID
+		}
+		write(name, result)
+		return name
+	}
+	observeReceipt := expect("observe-check.json", observeZIP, "v2", 51001)
+	blockReceipt := expect("block-check.json", blockZIP, "v2", 51002)
+	write("legacy.json", map[string]any{
+		"schema_version": "v1", "archive_sha256": fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, filepath.Join(root, blockZIP)))),
+		"before_ref": base, "after_ref": head, "github": run,
+	})
+
+	plan := write("plan.json", map[string]any{"schema_version": "v1", "project": "demo-app", "repository": repository,
+		"starts_at": now.Add(-time.Hour), "ends_at": now.Add(time.Hour), "cases": []map[string]any{
+			{"id": "observe", "expected": "blocked", "pull_request": 17, "mode": "observe"},
+			{"id": "block", "expected": "blocked", "pull_request": 17, "mode": "block"},
+			{"id": "failed", "expected": "execution_error", "pull_request": 17},
+		}})
+	first := map[string]any{"id": "observe", "bundle": observeZIP, "archive_expectation": observeReceipt,
+		"check":        reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "success"},
+		"pr_opened_at": now.Add(-time.Minute), "result_available_at": now.Add(time.Minute)}
+	second := map[string]any{"id": "block", "bundle": blockZIP, "archive_expectation": blockReceipt,
+		"check":                      reviewbundle.ObservationCheck{Mode: "block", Conclusion: "failure"},
+		"artifact_search_started_at": now.Add(time.Minute), "artifact_opened_at": now.Add(65 * time.Second)}
+	failure := map[string]any{"id": "failed", "check_run_id": 51003,
+		"failure": map[string]any{"kind": "upload", "at": now, "github": run}}
+	withResults := func(cases ...map[string]any) []string {
+		t.Helper()
+		results := write("results.json", map[string]any{"schema_version": "v1", "cases": cases})
+		return []string{"observe", "--plan", plan, "--results", results}
+	}
+	raw := pilotCommand(t, 0, withResults(second, failure, first)...)
+	var report reviewbundle.ObservationReport
+	if err := json.Unmarshal(raw, &report); err != nil || report.Blocked != 2 || report.ExecutionErrors != 1 || report.Pending != 0 ||
+		report.CheckMismatches != 0 || len(report.Cases) != 3 {
+		t.Fatalf("same-attempt observation failed: %s (%v)", raw, err)
+	}
+	if report.Cases[0].CheckRunID != 51001 || report.Cases[1].CheckRunID != 51002 || report.Cases[2].CheckRunID != 51003 ||
+		report.Cases[0].ArchiveSHA256 == report.Cases[1].ArchiveSHA256 ||
+		report.Cases[0].ResultSeconds == nil || *report.Cases[0].ResultSeconds != 120 ||
+		report.Cases[1].ArtifactSearchSeconds == nil || *report.Cases[1].ArtifactSearchSeconds != 5 {
+		t.Fatalf("checks or timings were conflated: %+v", report.Cases)
+	}
+
+	duplicateID := expect("duplicate-id.json", blockZIP, "v2", 51001)
+	duplicateZIP := expect("duplicate-zip.json", observeZIP, "v2", 51002)
+	missingID := expect("missing-id.json", blockZIP, "v2", 0)
+	v1WithID := expect("unexpected-id.json", blockZIP, "v1", 51002)
+	for _, tc := range []struct {
+		change  map[string]any
+		message string
+	}{
+		{map[string]any{"archive_expectation": observeReceipt}, "ZIP SHA-256 differs"},
+		{map[string]any{"check_run_id": 51099}, "check_run_id differs from the verified ZIP expectation"},
+		{map[string]any{"archive_expectation": duplicateID}, "repeats a GitHub check run"},
+		{map[string]any{"bundle": observeZIP, "archive_expectation": duplicateZIP}, "repeats a review bundle"},
+		{map[string]any{"archive_expectation": "legacy.json"}, "repeats a GitHub attempt"},
+		{map[string]any{"archive_expectation": missingID}, "v2 review expectation requires a positive check_run_id"},
+		{map[string]any{"archive_expectation": v1WithID}, "check_run_id requires review expectation schema_version v2"},
+		{map[string]any{"artifact_search_started_at": now.Add(-time.Minute)}, "timing precedes the relevant event"},
+		{map[string]any{"pr_opened_at": now.Add(time.Minute), "result_available_at": now.Add(2 * time.Minute)}, "timing precedes the relevant event"},
+	} {
+		changed := maps.Clone(second)
+		maps.Copy(changed, tc.change)
+		pilotFailure(t, tc.message, withResults(first, changed)...)
+	}
 }
 
 // Exercise both JSON examples with actual bundles at the dates shown in the guide.

@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const archiveCheckExpectationVersion = "v2"
+
 type archiveExpectation struct {
 	SchemaVersion string    `json:"schema_version"`
 	ArchiveSHA256 string    `json:"archive_sha256"`
@@ -17,6 +19,7 @@ type archiveExpectation struct {
 	AfterRef      string    `json:"after_ref"`
 	ToolCommit    string    `json:"tool_commit,omitempty"`
 	GitHub        GitHubRun `json:"github"`
+	CheckRunID    uint64    `json:"check_run_id,omitempty"`
 }
 
 // VerifyExpectedArchive checks the downloaded bytes and the recorded run
@@ -88,8 +91,17 @@ func readArchiveExpectation(root *os.Root, name string) (archiveExpectation, err
 	if err := strictJSON(raw, &expected); err != nil {
 		return expected, fmt.Errorf("invalid review expectation JSON: %w", err)
 	}
-	if expected.SchemaVersion != SchemaVersion {
-		return expected, fmt.Errorf("review expectation schema_version must be v1")
+	switch expected.SchemaVersion {
+	case SchemaVersion:
+		if expected.CheckRunID != 0 {
+			return expected, fmt.Errorf("check_run_id requires review expectation schema_version v2")
+		}
+	case archiveCheckExpectationVersion:
+		if expected.CheckRunID == 0 {
+			return expected, fmt.Errorf("v2 review expectation requires a positive check_run_id")
+		}
+	default:
+		return expected, fmt.Errorf("review expectation schema_version must be v1 or v2")
 	}
 	expected.ArchiveSHA256 = strings.TrimPrefix(strings.ToLower(expected.ArchiveSHA256), "sha256:")
 	if !validDigest(expected.ArchiveSHA256) {

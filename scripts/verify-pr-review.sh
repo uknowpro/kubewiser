@@ -115,11 +115,13 @@ artifact_digest="$("${checksum[@]}" -- "$archive")"
 artifact_digest="${artifact_digest%% *}"
 engine_commit="$(sed -nE 's/^  "tool_commit": "([0-9a-f]{40})",$/\1/p' "$KW_OUTPUT/review.json")"
 artifact_url=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22
-KW_ARTIFACT_URL="$artifact_url" KW_TOOL_COMMIT="$engine_commit" \
+KW_ARTIFACT_URL="$artifact_url" KW_TOOL_COMMIT="$engine_commit" KW_CHECK_RUN_ID=51001 \
   KW_ARTIFACT_DIGEST="sha256:$artifact_digest" bash "$runner" artifact-link
 grep -Fq "GitHub artifact SHA-256 \`$artifact_digest\`" "$GITHUB_STEP_SUMMARY"
 grep -Fq "[kubewiser-network-review]($artifact_url)" "$GITHUB_STEP_SUMMARY"
 sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$GITHUB_STEP_SUMMARY" >"$scratch/expected-review.json"
+grep -Fq '"schema_version": "v2"' "$scratch/expected-review.json"
+grep -Fq '"check_run_id": 51001' "$scratch/expected-review.json"
 "$KW_BINARY" review verify --archive "$archive" --expect "$scratch/expected-review.json" >/dev/null
 if [[ -n "$engine_commit" ]]; then
   grep -Fq "\"tool_commit\": \"$engine_commit\"" "$scratch/expected-review.json"
@@ -141,10 +143,38 @@ other_digest="${other_digest%% *}"
 test "$other_digest" != "$artifact_digest"
 other_url=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/23
 GITHUB_STEP_SUMMARY="$other_summary" KW_ARTIFACT_URL="$other_url" KW_ARTIFACT_DIGEST="$other_digest" \
-  KW_TOOL_COMMIT="$engine_commit" bash "$runner" artifact-link
+  KW_TOOL_COMMIT="$engine_commit" KW_CHECK_RUN_ID=51002 bash "$runner" artifact-link
 grep -Fq "[kubewiser-network-review]($other_url)" "$other_summary"
 sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$other_summary" >"$scratch/other-check.json"
+grep -Fq '"check_run_id": 51002' "$scratch/other-check.json"
 "$KW_BINARY" review verify --archive "$other_archive" --expect "$scratch/other-check.json" >/dev/null
+cat >"$scratch/paired-observation-plan.json" <<'JSON'
+{
+  "schema_version": "v1", "project": "demo-app", "repository": "example/kubewiser-fixture",
+  "starts_at": "2000-01-01T00:00:00Z", "ends_at": "2200-01-01T00:00:00Z",
+  "cases": [
+    {"id": "observe", "expected": "blocked", "pull_request": 17, "mode": "observe"},
+    {"id": "block", "expected": "blocked", "pull_request": 17, "mode": "block"}
+  ]
+}
+JSON
+cat >"$scratch/paired-observation-results.json" <<'JSON'
+{
+  "schema_version": "v1",
+  "cases": [
+    {"id": "observe", "bundle": "downloaded-review.zip", "archive_expectation": "expected-review.json",
+     "check": {"mode": "observe", "conclusion": "success"}},
+    {"id": "block", "bundle": "other-check.zip", "archive_expectation": "other-check.json",
+     "check": {"mode": "block", "conclusion": "failure"}}
+  ]
+}
+JSON
+"$KW_BINARY" review observe --plan "$scratch/paired-observation-plan.json" \
+  --results "$scratch/paired-observation-results.json" >"$scratch/paired-observation.json"
+grep -Fxq '  "blocked": 2,' "$scratch/paired-observation.json"
+grep -Fq '"check_run_id": 51001' "$scratch/paired-observation.json"
+grep -Fq '"check_run_id": 51002' "$scratch/paired-observation.json"
+test "$(grep -Fc '"check_expectation": "matched"' "$scratch/paired-observation.json")" -eq 2
 for pair in first second; do
   wrong_zip="$archive"
   wrong_expectation="$scratch/other-check.json"
@@ -269,18 +299,21 @@ for mode in observe block; do
   expected=0
   url="$artifact_url"
   digest="$artifact_digest"
+  check_run=51001
   if [[ "$mode" == block ]]; then
     expected=1
     url="$other_url"
     digest="$other_digest"
+    check_run=51002
   fi
   summary="$scratch/final-$mode.md"
   GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" KW_REVIEW_CODE=1 \
     KW_ARTIFACT_URL="$url" KW_ARTIFACT_DIGEST="$digest" KW_TOOL_COMMIT="$engine_commit" \
-    expect_exit "$expected" bash "$runner" finalize
+    KW_CHECK_RUN_ID="$check_run" expect_exit "$expected" bash "$runner" finalize
   grep -Fq "### Download the verified bundle" "$summary"
   grep -Fq "$url" "$summary"
   grep -Fq "$digest" "$summary"
+  grep -Fq "\"check_run_id\": $check_run" "$summary"
 done
 
 stale_summary="$scratch/final-stale.md"

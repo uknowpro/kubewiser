@@ -68,6 +68,7 @@ artifact_link() {
   fi
   local digest="${KW_ARTIFACT_DIGEST:-}" run="${KW_GITHUB_RUN_ID:-}"
   local pr="${KW_GITHUB_PR:-}" attempt="${KW_GITHUB_RUN_ATTEMPT:-}"
+  local check_run="${KW_CHECK_RUN_ID:-}" schema=v1
   local base="${KW_BASE_SHA:-}" head="${KW_HEAD_SHA:-}" engine="${KW_TOOL_COMMIT:-}"
   digest="${digest#sha256:}"
   {
@@ -76,10 +77,15 @@ artifact_link() {
       printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
       if [[ "$pr" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ &&
             "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ &&
-            ( -z "$engine" || "$engine" =~ ^[0-9a-f]{40}$ ) ]]; then
+            ( -z "$engine" || "$engine" =~ ^[0-9a-f]{40}$ ) &&
+            ( ! -v KW_CHECK_RUN_ID || "$check_run" =~ ^[1-9][0-9]*$ ) ]]; then
+        if [[ -n "$check_run" ]]; then schema=v2; fi
         printf '\nCopy this JSON from the original run summary to expected-review.json.\n\n'
         printf '```json\n{\n'
-        printf '  "schema_version": "v1",\n  "archive_sha256": "%s",\n' "$digest"
+        printf '  "schema_version": "%s",\n  "archive_sha256": "%s",\n' "$schema" "$digest"
+        if [[ -n "$check_run" ]]; then
+          printf '  "check_run_id": %s,\n' "$check_run"
+        fi
         printf '  "before_ref": "%s",\n  "after_ref": "%s",\n' "$base" "$head"
         if [[ -n "$engine" ]]; then
           printf '  "tool_commit": "%s",\n' "$engine"

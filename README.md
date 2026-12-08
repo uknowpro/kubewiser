@@ -178,7 +178,7 @@ Use a v2 profile for explicit manifest lists, manifest directories, local Helm c
 
 Use `review list --current-head` with the repository, PR number and its current candidate SHA to distinguish saved reviews of that revision from other revisions and reruns. [Review history](docs/platform-pilot.md#번들-및-이력)
 
-The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. In `observe` mode a gate block is recorded and the check passes. In `block` mode the gate determines the check result. Input and execution errors fail the check in both modes. Each check publishes its own archive, including when both modes run together. For a GitHub download, use `review verify --archive ZIP --expect FILE` with data from the original run summary. `review observe` accepts the same JSON when aggregating review cases.
+The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. In `observe` mode a gate block is recorded and the check passes. In `block` mode the gate determines the check result. Input and execution errors fail the check in both modes. Each check publishes its own archive, including when both modes run together. For a GitHub download, use `review verify --archive ZIP --expect FILE` with data from the original run summary. `review observe` reads the same JSON and uses its check ID to distinguish checks within one run attempt.
 
 [Profile and CI setup (Korean)](docs/platform-pilot.md) · [Download and reviewer acceptance (Korean)](docs/platform-pilot-acceptance.md) · [24-stage progress (Korean)](docs/platform-follow-up.md)
 
