@@ -55,12 +55,28 @@ artifact_link() {
     echo '::warning::Could not add the download link. Open the Artifacts section of this run.'
     return
   fi
-  local digest="${KW_ARTIFACT_DIGEST:-}"
+  local digest="${KW_ARTIFACT_DIGEST:-}" run="${KW_GITHUB_RUN_ID:-}"
+  local pr="${KW_GITHUB_PR:-}" attempt="${KW_GITHUB_RUN_ATTEMPT:-}"
+  local base="${KW_BASE_SHA:-}" head="${KW_HEAD_SHA:-}" engine="${KW_TOOL_COMMIT:-}"
   digest="${digest#sha256:}"
   {
     printf '### Download the verified bundle\n\n[kubewiser-network-review](%s)\n' "$url"
     if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
+      if [[ "$pr" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ &&
+            "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ &&
+            ( -z "$engine" || "$engine" =~ ^[0-9a-f]{40}$ ) ]]; then
+        printf '\nCopy this JSON from the original run summary to expected-review.json.\n\n'
+        printf '```json\n{\n'
+        printf '  "schema_version": "v1",\n  "archive_sha256": "%s",\n' "$digest"
+        printf '  "before_ref": "%s",\n  "after_ref": "%s",\n' "$base" "$head"
+        if [[ -n "$engine" ]]; then
+          printf '  "tool_commit": "%s",\n' "$engine"
+        fi
+        printf '  "github": {"repository": "%s", "pull_request": %s, "run_id": %s, "run_attempt": %s}\n' \
+          "$repository" "$pr" "$run" "$attempt"
+        printf '}\n```\n'
+      fi
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 }

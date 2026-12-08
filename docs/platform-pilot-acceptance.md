@@ -93,7 +93,7 @@ go test -count=1 ./internal/cli -run '^TestReviewPilotObservationDocumentation$'
 
 ## 다운로드와 실행 정보 대조
 
-GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 그 시도의 업로드 단계나 Summary에서 ZIP SHA-256을 확보하고, 기준·후보 SHA와 저장소·PR 번호·실행 번호·시도 번호를 대조한다. 재사용 워크플로의 고정 커밋도 확인하려면 `tool_commit`을 기록한다. 아래 값은 실행 기록의 실제 값으로 바꿔 `expected-review.json`에 저장한다. [GitHub 아티팩트 해시](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
+GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 해당 실행의 **Download the verified bundle** 섹션에서 JSON을 복사해 `expected-review.json`에 저장한다. 파일의 기준·후보 SHA와 저장소·PR 번호·실행 번호·시도 번호를 열린 PR 및 실행과 대조한다. JSON이 없는 기존 실행은 업로드 단계나 Summary의 ZIP SHA-256과 해당 실행 정보로 아래 형식을 채운다. 재사용 워크플로의 고정 커밋도 확인하려면 `tool_commit`을 기록한다. [GitHub 아티팩트 해시](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
 
 ```json
 {

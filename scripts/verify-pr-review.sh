@@ -99,11 +99,41 @@ for lang in en ko; do
   grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
 done
 grep -Fq 'The workflow requests 14 days of artifact retention' "$GITHUB_STEP_SUMMARY"
-artifact_digest="$(printf '%064d' 17)"
-KW_ARTIFACT_URL=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22 \
+archive="$scratch/downloaded-review.zip"
+"$KW_BINARY" review pack --bundle "$KW_OUTPUT" --output "$archive" >/dev/null
+artifact_digest="$("${checksum[@]}" -- "$archive")"
+artifact_digest="${artifact_digest%% *}"
+engine_commit="$(sed -nE 's/^  "tool_commit": "([0-9a-f]{40})",$/\1/p' "$KW_OUTPUT/review.json")"
+artifact_url=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22
+KW_ARTIFACT_URL="$artifact_url" KW_TOOL_COMMIT="$engine_commit" \
   KW_ARTIFACT_DIGEST="sha256:$artifact_digest" bash "$runner" artifact-link
 grep -Fq "GitHub artifact SHA-256 \`$artifact_digest\`" "$GITHUB_STEP_SUMMARY"
-grep -Fq '[kubewiser-network-review](https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22)' "$GITHUB_STEP_SUMMARY"
+grep -Fq "[kubewiser-network-review]($artifact_url)" "$GITHUB_STEP_SUMMARY"
+sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$GITHUB_STEP_SUMMARY" >"$scratch/expected-review.json"
+"$KW_BINARY" review verify --archive "$archive" --expect "$scratch/expected-review.json" >/dev/null
+if [[ -n "$engine_commit" ]]; then
+  grep -Fq "\"tool_commit\": \"$engine_commit\"" "$scratch/expected-review.json"
+fi
+
+KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" KW_GITHUB_RUN_ATTEMPT=2 \
+  GITHUB_STEP_SUMMARY="$scratch/other-attempt.md" bash "$runner" artifact-link
+sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$scratch/other-attempt.md" >"$scratch/other-attempt.json"
+expect_exit 2 "$KW_BINARY" review verify --archive "$archive" --expect "$scratch/other-attempt.json" \
+  >"$scratch/other-attempt-output" 2>"$scratch/other-attempt-error"
+test ! -s "$scratch/other-attempt-output"
+grep -Fq 'run or attempt differs' "$scratch/other-attempt-error"
+
+KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST=invalid \
+  GITHUB_STEP_SUMMARY="$scratch/no-digest.md" bash "$runner" artifact-link
+KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" KW_GITHUB_RUN_ATTEMPT= \
+  GITHUB_STEP_SUMMARY="$scratch/no-attempt.md" bash "$runner" artifact-link
+for summary in "$scratch/no-digest.md" "$scratch/no-attempt.md"; do
+  grep -Fq "[kubewiser-network-review]($artifact_url)" "$summary"
+  if grep -Fq 'expected-review.json' "$summary"; then
+    echo 'The summary advertised verification JSON without a complete artifact identity.' >&2
+    exit 1
+  fi
+done
 first_meta_hash="$("${checksum[@]}" -- "$KW_OUTPUT/review.json")"
 for code in 0 1; do
   summary="$scratch/upload-failure-$code.md"
