@@ -15,7 +15,7 @@
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [리뷰 인수 사본 검증](#브랜치-정리-뒤-인수-사본) | 팀의 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) · [실제 PR의 차단 경로 비교](#보관된-pr의-차단-경로와-정책-변경-대조) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
-| 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) | macOS 네이티브, 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
+| 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [라이선스 정리 이후 CI](https://github.com/uknowpro/kubewiser/actions/runs/48183082925) | 팀 저장소의 호출 워크플로 인수 |
 | 13 여러 저장소 도입 | [로컬 프로필·호출 예제](platform-pilot.md#pr에-적용) | 첫 파일럿의 전환 승인과 두 번째 팀의 실제 첫 검토 |
 | 14 공유 저장소와 보존 | [ZIP 검증·이동 계약](platform-pilot.md#번들-및-이력) | 실제 보관 수요와 시범 저장소에서 재시도·복구·보존 검증 |
 | 15 팀 권한과 실행 신원 | [파일럿 다운로드 권한 확인 절차](platform-pilot-acceptance.md#실행별-증거) | 두 팀의 역할·실행 계정과 교차 접근 차단 확인 |
@@ -27,7 +27,7 @@
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) | 반복 검토 수요와 실제 입력 버전·번들의 연결 확인 |
 | 22 지표와 알림 | [Operator 메트릭 구성](operator.md) | 지표 대상 흐름, 승인된 수신처, 경보·복구 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
-| 24 릴리스 인수 | [GitHub Actions 패키지 예행연습](#github-actions-패키지-예행연습) · [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 최종 버전과 공개 범위, 배포용 태그 실행, 게시 파일 다운로드 |
+| 24 릴리스 인수 | [라이선스 정리 후 패키지와 Operator 이미지](#라이선스-정리-후-패키지와-operator-이미지) · [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 최종 버전과 공개 범위, 배포용 태그 실행, 게시 파일 다운로드 |
 
 ## GitHub 합성 PR 실행 기록
 
@@ -122,6 +122,14 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 | Windows amd64·386 | [147864201547](https://github.com/uknowpro/kubewiser/actions/runs/48173376856/job/147864201547) |
 
 아티팩트 `16223434545`를 내려받아 GitHub API의 ZIP SHA-256 `c199d6a61e633035245f1408b75fc7cf24f3084a4a547b1113d87ffb1a73a3cc`과 대조했다. 플랫폼 아카이브 6개, Helm 차트, 데모 ZIP의 체크섬과 두 라이선스를 검증했다. 실행 로그에서 여섯 아키텍처의 패키지 CLI와 PR 검토 ZIP 검증을 확인했고, 다운로드한 Windows amd64·386 패키지로도 재현했다. 두 macOS 아키텍처에서 GitHub 러너의 네이티브 실행을 확인했다. 배포용 태그와 게시한 배포 파일의 실제 다운로드 검증은 최종 릴리스 인수에 남아 있다. [패키지 검증 명령](../scripts/verify-release.sh)
+
+### 라이선스 정리 후 패키지와 Operator 이미지
+
+커밋 `97876b4e05a1c03c48454fda530a9df518604e9c`의 GitHub 예행연습에서 플랫폼 패키지 6개, Helm 차트, 데모 ZIP을 만들었다. 여섯 아키텍처에서 같은 패키지로 CLI와 PR 검토 ZIP을 검증했다. 아티팩트 `16227182779`의 ZIP SHA-256은 `df40b801aecbeaa35d31c15dcbb10eaf85de34f02d6a8ec9d713e7c690bcf0f0`이다. 다운로드한 아카이브 여덟 개에서 PolyForm 원문과 과거 프로젝트 MIT 사본의 제외를 확인했다. 바이너리 아카이브 여섯 개의 제3자 고지는 Git 원본 바이트와 일치했다. 예행연습 전후 GitHub 릴리스 목록을 대조했고 초안 생성 작업은 건너뛰었다. [패키지 예행연습](https://github.com/uknowpro/kubewiser/actions/runs/48182200086)
+
+같은 커밋의 `Dockerfile.operator`를 격리 Linux amd64 VM의 BuildKit에서 빌드했다. OCI 이미지 매니페스트는 `sha256:0590b48151e279c56287285b5fb35583236aab6fefa228867ec24c4179a04438`, VM에서 옮긴 OCI 아카이브의 SHA-256은 `51981efe67b759ba20ea9275b24940d3bdab6bdd5c4f6eb04cc87235c67a0743`이다. 레이어의 `LICENSE`와 `THIRD_PARTY_NOTICES.txt`를 체크아웃의 원문과 대조했고 과거 MIT 사본이 없음을 확인했다. `runc`에서 실행한 Operator는 OCI 레이블과 같은 버전과 정확한 빌드 커밋을 출력했다. [Operator 이미지 설정](../Dockerfile.operator)
+
+Windows amd64 CI에서 두 검토가 같은 시각으로 기록돼 이력 테스트의 순서 가정이 드러났다. 최신순을 검증하는 입력에는 고정 시각을 사용하고, 같은 시각의 이력은 별도 테스트에서 검토 ID 순서로 확인한다. 두 테스트를 Windows amd64·386에서 각각 100회 반복했고 전체 Go 테스트도 통과했다. 수정 커밋 `026f62a`의 GitHub CI 여섯 작업도 통과했다. [실패한 Windows 실행](https://github.com/uknowpro/kubewiser/actions/runs/48182090128/job/147887463662) · [수정 후 CI](https://github.com/uknowpro/kubewiser/actions/runs/48183082925)
 
 ### 현재 후보 패키지 검증
 
