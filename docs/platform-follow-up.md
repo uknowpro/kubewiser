@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 01 실제 GitHub PR 인수 | [공개 합성 PR 세 건과 ZIP 검증](#github-합성-pr-실행-기록) | 별도 팀 리뷰어의 보고서 인수와 대상 팀의 권한 검증 |
 | 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) · [실제 PR의 후보·기준 변경](#pr-2-리비전-및-기준-정책-재검증) | 실제 fork PR과 팀이 사용하는 보호 규칙 |
-| 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
+| 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [후보 판정과 HTML 차단 행 검증](#보고서에서-후보-판정-확인) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
@@ -91,6 +91,10 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 검증된 ZIP을 `review diff`로 비교했다. 최초 통과 PR에서 최초 차단 PR로 비교하면 동일 게이트에서 신규 차단 1건이었다. PR #2에서 매니페스트 주석만 추가한 두 후보 실행을 비교하면 유지 차단 1건이었다. 두 비교 모두 `baseline_reuse.status=compatible`였다. 같은 후보의 기준 정책을 바꾼 두 실행의 비교는 `aggregate_only`를 반환했다. 후보 판정은 차단에서 통과로 바뀌었고, 기준 재사용 검사는 기준 커밋과 게이트가 달라졌음을 기록했다. [최초 통과](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) · [최초 차단](https://github.com/uknowpro/kubewiser/actions/runs/48170752984) · [기준 전환](https://github.com/uknowpro/kubewiser/actions/runs/48172280410)
 
 같은 후보의 고정 SHA와 두 기준 커밋에서 파일을 줄바꿈 변환 없이 내보냈다. 각 실행에서 프로필·게이트·기준 매니페스트·저장 흐름·후보 매니페스트의 SHA-256을 검증된 ZIP과 대조했다. 그 입력으로 `review preview-gate`를 실행하자 실제 두 ZIP과 같은 게이트 해시와 후보 판정이 나왔고, 해소된 차단 한 건을 표시했다. [입력 해시 대조 절차](platform-pilot-acceptance.md#실행별-증거)
+
+### 보고서에서 후보 판정 확인
+
+[PR #2의 차단 검사](https://github.com/uknowpro/kubewiser/actions/runs/48171832357/job/147851518146)의 원본 ZIP에서 두 HTML의 첫 문구는 발견 사항이 없다고 표시했으나 후보 게이트에는 차단 한 건이 있었다. 보고서 첫머리에 후보 게이트의 통과·차단과 필수 경로 수를 표시하고, 차단 시 건수를 함께 표시하도록 수정했다. 해당 실행의 고정 입력으로 새 국문·영문 보고서를 생성해 차단 1건과 후보 2번 행 링크를 대조했다. 통과 사례, 텍스트·Markdown 출력, 기존 ZIP 읽기와 새 ZIP 재검증도 확인했다. [보고서 회귀](../internal/cli/review_bundle_test.go)
 
 ## 릴리스 준비 검증
 

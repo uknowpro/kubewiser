@@ -173,10 +173,6 @@ func writeBilingualComparisonHTML(ko, en io.Writer, report network.Comparison) e
 
 func comparisonReviewCoverage(report network.Comparison, lang string) []any {
 	unchecked := []any{networkCoverageNote}
-	if report.Gate != nil {
-		unchecked = append(unchecked, fmt.Sprintf(tr(lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
-			report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
-	}
 	switch report.CaptureWindows {
 	case network.CaptureWindowsDisjoint:
 		unchecked = append(unchecked, tr(lang,
@@ -210,6 +206,11 @@ func comparisonReviewCoverage(report network.Comparison, lang string) []any {
 func comparisonReviewView(report network.Comparison, lang string) map[string]any {
 	view := networkReviewView(analyze.NetworkMatrix(report), report.Before, report.After)
 	view["unchecked"] = comparisonReviewCoverage(report, lang)
+	if report.Gate != nil {
+		view["network_gate"] = map[string]any{
+			"status": report.Gate.Status, "blocking": report.Gate.Blocking, "required_rows": report.Gate.RequiredRows,
+		}
+	}
 	if report.Gate != nil && report.Gate.Blocking > 0 {
 		type gateRow struct {
 			Row       int    `json:"row"`
@@ -224,6 +225,20 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 		view["gate_blocking_rows"] = rows
 	}
 	return view
+}
+
+func networkReviewSummary(root map[string]any, lang string) string {
+	gate := obj(root["network_gate"])
+	switch str(gate, "status") {
+	case "failed":
+		return fmt.Sprintf(tr(lang, "Target gate blocked · Blocking decisions %v · Required paths %v",
+			"후보 게이트 차단 · 차단 판정 %v건 · 필수 경로 %v개"), gate["blocking"], gate["required_rows"])
+	case "passed":
+		return fmt.Sprintf(tr(lang, "Target gate passed · Required paths %v",
+			"후보 게이트 통과 · 필수 경로 %v개"), gate["required_rows"])
+	default:
+		return tr(lang, "Review the policy verdicts and observation coverage for each path.", "경로별 정책 판정과 관측 범위를 확인하세요.")
+	}
 }
 
 func networkReviewView(rows []analyze.MatrixRow, before, after network.InputScope) map[string]any {

@@ -20,7 +20,9 @@ func reviewMarkdown(b *strings.Builder, value any, lang string) bool {
 		return false
 	}
 	fmt.Fprintf(b, "# %s\n\n%s\n\n%s\n\n", r.Title, r.Summary, markdownCell(r.Scope))
-	fmt.Fprintf(b, "| %s | %s | %s |\n| --- | --- | --- |\n| %d | %d | %d |\n\n", requirement(lang, "required"), requirement(lang, "conditional"), requirement(lang, "optional"), r.Required, r.Conditional, r.Optional)
+	if r.ShowActionSummary {
+		fmt.Fprintf(b, "| %s | %s | %s |\n| --- | --- | --- |\n| %d | %d | %d |\n\n", requirement(lang, "required"), requirement(lang, "conditional"), requirement(lang, "optional"), r.Required, r.Conditional, r.Optional)
+	}
 	fmt.Fprintf(b, "> %s\n\n", tr(lang, "Partial coverage. No automatic changes are applied. Recommendations must be validated for your workload.", "검사 범위는 부분적입니다. 변경은 자동 적용되지 않으며 권장안은 실제 워크로드에서 검증해야 합니다."))
 	matrixMarkdown(b, obj(value), lang)
 	for n, i := range r.Items {
@@ -54,21 +56,25 @@ func reviewHTML(b *bufio.Writer, value any, lang string) bool {
 		return false
 	}
 	fmt.Fprintf(b, "<header><p class=\"eyebrow\">KUBEWISER · %s</p><h1>%s</h1><p>%s</p><p class=\"muted\">%s</p></header>", tr(lang, "EVIDENCE-BASED REVIEW", "근거 기반 검사"), htmlCell(r.Title), htmlCell(r.Summary), htmlCell(r.Scope))
-	b.WriteString(`<div class="metrics">`)
-	for _, m := range []struct {
-		n           int
-		label, kind string
-	}{{r.Required, requirement(lang, "required"), "required"}, {r.Conditional, requirement(lang, "conditional"), "conditional"}, {r.Optional, requirement(lang, "optional"), "optional"}} {
-		fmt.Fprintf(b, "<div class=\"metric %s\"><strong>%d</strong><span>%s</span></div>", m.kind, m.n, m.label)
+	if r.ShowActionSummary {
+		b.WriteString(`<div class="metrics">`)
+		for _, m := range []struct {
+			n           int
+			label, kind string
+		}{{r.Required, requirement(lang, "required"), "required"}, {r.Conditional, requirement(lang, "conditional"), "conditional"}, {r.Optional, requirement(lang, "optional"), "optional"}} {
+			fmt.Fprintf(b, "<div class=\"metric %s\"><strong>%d</strong><span>%s</span></div>", m.kind, m.n, m.label)
+		}
+		b.WriteString("</div>")
 	}
-	b.WriteString("</div>")
 	fmt.Fprintf(b, "<p class=\"notice\">%s</p>", tr(lang, "Partial coverage · Recommendations require workload validation · No automatic changes", "부분 검사 · 권장안은 워크로드별 검증 필요 · 변경 자동 적용 없음"))
 	networkGateHTML(b, obj(value), lang)
 	matrixHTML(b, obj(value), lang)
 	cgroupHTML(b, obj(value), lang)
 	lifecycleHTML(b, obj(value), lang)
 	versionComparisonHTML(b, obj(value), lang)
-	compactFindingsHTML(b, r, lang)
+	if r.ShowActionSummary {
+		compactFindingsHTML(b, r, lang)
+	}
 
 	if len(r.Steps) > 0 {
 		fmt.Fprintf(b, "<section><h2>%s</h2><ol>", tr(lang, "Upgrade / migration steps", "업그레이드 / 이전 단계"))
@@ -94,7 +100,11 @@ func writeTextReview(w io.Writer, value any, lang string) (bool, error) {
 		return false, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n%s\n%s: %d | %s: %d | %s: %d\n\n", r.Title, r.Scope, r.Summary, requirement(lang, "required"), r.Required, requirement(lang, "conditional"), r.Conditional, requirement(lang, "optional"), r.Optional)
+	fmt.Fprintf(&b, "%s\n%s\n%s\n", r.Title, r.Scope, r.Summary)
+	if r.ShowActionSummary {
+		fmt.Fprintf(&b, "%s: %d | %s: %d | %s: %d\n", requirement(lang, "required"), r.Required, requirement(lang, "conditional"), r.Conditional, requirement(lang, "optional"), r.Optional)
+	}
+	b.WriteByte('\n')
 	matrixMarkdown(&b, obj(value), lang)
 	for n, i := range r.Items {
 		fmt.Fprintf(&b, "%d. [%s] %s (%s)\n   %s\n", n+1, requirement(lang, i.Requirement), i.Title, i.Rule, i.Resource)

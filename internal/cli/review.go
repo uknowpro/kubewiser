@@ -14,6 +14,7 @@ type review struct {
 	Items                           []reviewItem
 	Unchecked, Steps                []string
 	Required, Conditional, Optional int
+	ShowActionSummary               bool
 }
 
 func tr(lang, en, ko string) string {
@@ -54,6 +55,7 @@ func buildReview(value any, lang string) (review, bool) {
 		return review{}, false
 	}
 	r := review{Title: tr(lang, "Inspection review", "검사 결과와 권장 조치")}
+	networkReview := str(root, "kind") == "network_review"
 	m := root
 	if obj(root["report"]) != nil && root["kind"] == nil {
 		m = obj(root["report"])
@@ -67,7 +69,7 @@ func buildReview(value any, lang string) (review, bool) {
 		rows = list(root["actions"])
 		r.Title = tr(lang, "Change plan", "변경 계획과 권장 조치")
 		r.Scope = fmt.Sprintf("%v → %v", root["from"], root["to"])
-		if root["kind"] == "network_review" {
+		if networkReview {
 			r.Title = tr(lang, "Network dependency review", "네트워크 의존성 검토")
 			r.Scope = tr(lang, "Policy intent and supplied observations", "정책 의도와 제공된 관측 근거")
 			if from := str(root, "from"); from != "" {
@@ -125,7 +127,10 @@ func buildReview(value any, lang string) (review, bool) {
 		return 1
 	}
 	sort.SliceStable(r.Items, func(i, j int) bool { return rank(r.Items[i].Requirement) < rank(r.Items[j].Requirement) })
-	if len(r.Items) == 0 {
+	r.ShowActionSummary = !networkReview || len(r.Items) > 0
+	if networkReview {
+		r.Summary = networkReviewSummary(root, lang)
+	} else if len(r.Items) == 0 {
 		r.Summary = tr(lang, "No findings in the checks performed. Review coverage before deciding that a change is safe.", "실시한 검사에서 발견 사항이 없습니다. 변경 안전성을 판단하기 전에 미검사 범위를 확인하세요.")
 	} else {
 		r.Summary = tr(lang, "Start with required actions, then check whether conditional recommendations apply to your workloads.", "필수 조치부터 해결한 뒤, 조건부 권고가 실제 워크로드에 해당하는지 확인하세요.")

@@ -47,10 +47,11 @@ func TestReviewPilotBilingualHTML(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		lang string
-		html *bytes.Buffer
+		lang, heading string
+		html          *bytes.Buffer
 	}{
-		{"ko", &ko}, {"en", &en},
+		{"ko", "후보 게이트 차단 · 차단 판정 1건 · 필수 경로 1개", &ko},
+		{"en", "Target gate blocked · Blocking decisions 1 · Required paths 1", &en},
 	} {
 		var standalone bytes.Buffer
 		if err := writeHTML(&standalone, comparisonReviewView(report, tc.lang), tc.lang); err != nil {
@@ -59,6 +60,17 @@ func TestReviewPilotBilingualHTML(t *testing.T) {
 		if !bytes.Equal(tc.html.Bytes(), standalone.Bytes()) ||
 			!bytes.Contains(tc.html.Bytes(), []byte("Literal note &lt;from input&gt;")) {
 			t.Fatalf("%s paired report differs from standalone output or lost escaping", tc.lang)
+		}
+		if header, _, ok := bytes.Cut(tc.html.Bytes(), []byte("</header>")); !ok || !bytes.Contains(header, []byte(tc.heading)) {
+			t.Fatalf("%s report header does not show the blocking gate verdict", tc.lang)
+		}
+		for _, want := range []string{`href="#review-row-2"`, `id="review-row-2"`} {
+			if !bytes.Contains(tc.html.Bytes(), []byte(want)) {
+				t.Fatalf("%s report lost its blocking evidence link %s", tc.lang, want)
+			}
+		}
+		if bytes.Contains(tc.html.Bytes(), []byte(`<div class="metrics">`)) || bytes.Contains(tc.html.Bytes(), []byte(`id="findings-table"`)) {
+			t.Fatalf("%s network report includes unrelated action counts or an empty findings table", tc.lang)
 		}
 	}
 	if err := writeBilingualComparisonHTML(&ko, brokenWriter{}, report); err == nil {
@@ -124,6 +136,15 @@ func TestReviewPilotBundles(t *testing.T) {
 	passed, passedDir := run(0, "통과 결과")
 	if passed.Candidate.Status != "passed" || passed.ID == blocked.ID || len(passed.Artifacts) != len(blocked.Artifacts) {
 		t.Fatalf("unexpected passed comparison: %+v", passed)
+	}
+	for lang, heading := range map[string]string{
+		"ko": "후보 게이트 통과 · 필수 경로 1개",
+		"en": "Target gate passed · Required paths 1",
+	} {
+		page := pilotRead(t, filepath.Join(passedDir, "review."+lang+".html"))
+		if header, _, ok := bytes.Cut(page, []byte("</header>")); !ok || !bytes.Contains(header, []byte(heading)) {
+			t.Fatalf("%s report header does not show the passing gate verdict", lang)
+		}
 	}
 	pilotCommand(t, 2, append([]string{"run"}, append(runArgs, "--output", passedDir)...)...)
 	pilotCommand(t, 0, "verify", "--bundle", passedDir)

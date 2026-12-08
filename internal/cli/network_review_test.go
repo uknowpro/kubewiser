@@ -327,7 +327,8 @@ func TestNetworkMigrationDemo(t *testing.T) {
 	}
 	for _, format := range []string{"html", "markdown", "text"} {
 		out.Reset()
-		if code := Run(append(args, "--format", format, "--lang", "ko"), &out, &errOut); code != 0 || !strings.Contains(out.String(), "internal-api") {
+		if code := Run(append(args, "--format", format, "--lang", "ko"), &out, &errOut); code != 0 ||
+			!strings.Contains(out.String(), "internal-api") || !strings.Contains(out.String(), "경로별 정책 판정과 관측 범위를 확인하세요.") {
 			t.Fatalf("invalid %s output: %d %s %s", format, code, out.String(), errOut.String())
 		}
 	}
@@ -340,8 +341,12 @@ func TestNetworkMigrationDemo(t *testing.T) {
 		out.Reset()
 		code := Run(append(args, "--gate", filepath.Join(dir, "ci-gate.json"), "--redact-addresses", "--format", format), &out, &errOut)
 		rendered := out.String()
-		if code != 1 || !strings.Contains(rendered, "[address ") || !strings.Contains(rendered, "failed") {
-			t.Fatalf("redacted %s gate returned %d: %s", format, code, errOut.String())
+		verdict := "Target gate blocked · Blocking decisions 1 · Required paths 1"
+		if format == "json" {
+			verdict = `"status": "failed"`
+		}
+		if code != 1 || !strings.Contains(rendered, "[address ") || !strings.Contains(rendered, verdict) {
+			t.Fatalf("redacted %s gate returned %d: %s %s", format, code, rendered, errOut.String())
 		}
 		for _, address := range []string{"internal-api", "internal-cache", "api-0", "cache-0", "external.example"} {
 			if strings.Contains(rendered, address) {
