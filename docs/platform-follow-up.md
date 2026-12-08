@@ -27,7 +27,7 @@
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) | 반복 검토 수요와 실제 입력 버전·번들의 연결 확인 |
 | 22 지표와 알림 | [Operator 메트릭 구성](operator.md) | 지표 대상 흐름, 승인된 수신처, 경보·복구 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
-| 24 릴리스 인수 | 출시 범위의 완료 기준과 증거를 모아 인수 | 릴리스 후보 결정 및 공개 범위 승인 |
+| 24 릴리스 인수 | [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 실제 GitHub PR과 릴리스 실행, 네이티브 macOS, 공개 범위와 태그 승인 |
 
 ## 릴리스 준비 검증
 
@@ -41,6 +41,26 @@
 | 235·236 | Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 실행 파일로 검토와 ZIP 공유를 재현했다. 실행 파일의 버전·빌드 커밋이 `review.json` 및 `build-info.txt`와 일치했고, ZIP으로 옮긴 번들의 전체 파일 바이트가 같았다. macOS는 아키텍처와 패키지 출처를 확인했다. |
 | 208·210·235 | Linux amd64·arm64 릴리스 아카이브의 Operator와 CLI에서 버전·커밋을 확인했다. `build-info.txt` 및 검토 ZIP의 `review.json`과 일치했으며, 두 CLI 이름의 실행 파일 바이트도 같았다. 격리 K3s에서는 Dockerfile과 같은 빌드 인자로 만든 시험 OCI 이미지의 레이블·컨테이너 버전·실제 `NetworkReview`·오프라인 요약을 대조했다. 이미지의 라이선스·제3자 고지도 원문과 일치했다. 현재 Dockerfile의 BuildKit 출력과 같은 커밋의 Windows 릴리스 ZIP을 별도로 대조했다. [Operator 이미지 재현](#operator-이미지-재현) · [Operator 빌드 출처](operator.md) |
 | 233·238·239 | 호스팅 CI, 최종 후보의 네이티브 macOS 확인, 승인된 태그로 공개한 뒤 실제 다운로드 검증이 남아 있다. |
+
+### 현재 후보 패키지 검증
+
+커밋 `0d2587c`를 Windows의 새 체크아웃에서 검증용 버전 `v0.0.0-stage24.0d2587c`로 빌드했다. `core.autocrlf=true`에서도 라이선스와 릴리스·데모 스크립트는 LF로 체크아웃됐다. 같은 [검증 명령](../scripts/verify-release.sh)을 Windows와 격리 Linux amd64·arm64에서 실행했다. 플랫폼별 6개 아카이브, Helm 차트, 데모 ZIP의 목록·체크섬·라이선스와 두 언어의 데모를 확인했다. Linux 두 아키텍처에서 패키지 CLI와 Operator를 실행해 버전·커밋을 대조했다. 데모 게이트는 기준안 통과, 후보 차단을 재현했다. 체크섬 누락·중복, 추가 아카이브, 잘못된 빌드 커밋과 원문을 바꾼 라이선스를 각각 거부했다. [GitHub 릴리스 워크플로](../.github/workflows/release.yml)
+
+Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토를 만들고 ZIP으로 옮겼다. 원본과 검증 후의 요약이 일치했고, 번들의 빌드 버전·커밋과 두 언어의 HTML을 확인했다. Windows 패키지로 실제 워크플로의 셸을 검증하는 스크립트를 다시 실행했다. 통과·차단·입력 오류, PR 리비전 변경과 다운로드 정보가 없는 경우를 재현했다. macOS Intel·Apple Silicon 패키지는 아키텍처와 내장 빌드 커밋을 대조했다. [PR 워크플로 재현](../scripts/verify-pr-review.sh)
+
+공개 `v0.3.0-alpha.3` Windows 패키지와 데모 ZIP으로 현행 오프라인 설치·이전 검토·보고서 압축 절차를 실행했다. 공개 체크섬이 일치했고 후보 네트워크 차단 한 건과 국문 HTML을 확인했다. [폐쇄망 사용 절차](releases.md#offline-transfer-and-report-retention--폐쇄망-전달과-보고서-보관)
+
+작업 237에서는 후보 CLI로 기준 커밋 `ef598d3`에서 만든 v1 검토 디렉터리를 ZIP으로 검증했다. 복귀 시험에서는 후보가 만든 v1 ZIP을 디렉터리로 풀고 기준 CLI의 `review verify --bundle`로 원래 판정과 후보 빌드 커밋을 읽었다. [버전별 검토 번들 사용법](releases.md#pr-review-pilot-compatibility)
+
+작업 235에서는 같은 커밋의 `Dockerfile.operator`를 BuildKit으로 빌드했다. OCI 레이블과 `runc`에서 실행한 Operator의 버전·커밋이 Windows 패키지의 `build-info.txt`와 검토 번들의 `review.json`에 일치했다. 이미지에 포함된 프로젝트 라이선스와 제3자 고지를 원문과 대조했다.
+
+| 검증 대상 | SHA-256 |
+| --- | --- |
+| Linux amd64 OCI 이미지 매니페스트 | `647fcbcf63a49fd0726e2f2309478389159a06cd25039baa3309ac323bacaf2f` |
+| Linux amd64 OCI 아카이브 | `47d59c7ff1329a3c38bb4be2ea508403e1c634e870a251666024eadfc6bc7992` |
+| Windows amd64 릴리스 ZIP | `474636b57d28793c43b3547a46e27c8ed3bcd765e7a25c554432b4a94c388fb0` |
+
+다음 인수에서 실제 GitHub PR의 Actions 실행, 리뷰어의 ZIP 다운로드, 팀의 관찰 결과를 먼저 확인한다. macOS 실행과 승인된 태그로 게시한 파일의 다운로드는 출시 인수에서 확인한다. 여러 팀의 보관·권한·공유 서비스 범위는 첫 팀의 검토 결과와 다음 팀의 실제 수요를 기준으로 정한다. [파일럿 인수 절차](platform-pilot-acceptance.md)
 
 ### Operator 이미지 재현
 
