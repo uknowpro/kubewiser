@@ -2,14 +2,12 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/uknowpro/kubewiser/internal/analyze"
@@ -19,8 +17,7 @@ import (
 )
 
 func TestDependencyDiscoveryCLIAndMCPParity(t *testing.T) {
-	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
-	defer stop()
+	ctx := t.Context()
 	dir := t.TempDir()
 	manifests := filepath.Join(dir, "pod.yaml")
 	source := filepath.Join(dir, "main.go")
@@ -91,8 +88,7 @@ func send() { http.Get(os.Getenv("REPORT_URL")) }
 }
 
 func TestNetworkComparisonCLIAndMCPParity(t *testing.T) {
-	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
-	defer stop()
+	ctx := t.Context()
 	dir := filepath.Join("..", "..", "docs", "examples", "network-migration")
 	current, flows := filepath.Join(dir, "before.yaml"), filepath.Join(dir, "before.jsonl")
 	originalTarget, err := os.ReadFile(filepath.Join(dir, "after.yaml"))
