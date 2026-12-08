@@ -23,7 +23,7 @@ go vet ./...
 bash scripts/release.sh v0.2.0-alpha.1
 ```
 
-Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected.
+Outputs are under `dist/<tag>/`. The platform archives include the executable, license, third-party notices and README. The same command packages the Helm chart and a demo ZIP with synthetic inputs, reports in both languages, and a Bash example for reproducing the CI gate. The chart includes `kubewiser/LICENSE`, and the demo includes `LICENSE` at the ZIP root. `checksums.txt` covers every archive. The demo ZIP also includes `SHA256SUMS.txt` for verifying its extracted files. Build from a clean checkout for a release. Existing output directories are rejected.
 
 Starting with v0.3.0-alpha.1, Linux archives include the optional `kubewiser-operator` binary and the same release contains a Helm chart archive. See [operator setup](operator.md) for building and supplying a controller image.
 
@@ -40,7 +40,7 @@ git tag -a v0.2.0-alpha.1 -m "kubewiser initial alpha"
 git push origin v0.2.0-alpha.1
 ```
 
-The tag workflow tests all six test jobs, packages the binaries, verifies checksums, and creates a **draft** GitHub Release. Review assets, limitations and native test results before publishing the draft in GitHub. A prerelease tag also marks the release as a prerelease. Existing releases are not overwritten automatically. The current feature set is an initial alpha; see README for inspection coverage.
+The tag workflow runs all six test jobs, packages the binaries, verifies checksums and compares the license in each archive with the checkout’s `LICENSE` before creating a **draft** GitHub Release. Review assets, limitations and native test results before publishing the draft in GitHub. A prerelease tag also marks the release as a prerelease. Existing releases are not overwritten automatically. The current feature set is an initial alpha; see README for inspection coverage.
 
 ## Installation without Go
 

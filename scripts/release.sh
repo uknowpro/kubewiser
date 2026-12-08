@@ -56,7 +56,12 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   fi
   rm -rf "$stage/$name"
 done
-tar -czf "$stage/kubewiser_chart_${version}.tar.gz" -C charts kubewiser
+chart_stage="$stage/chart"
+mkdir -- "$chart_stage"
+cp -R -- charts/kubewiser "$chart_stage/"
+cp -- LICENSE "$chart_stage/kubewiser/"
+tar -czf "$stage/kubewiser_chart_${version}.tar.gz" -C "$chart_stage" kubewiser
+rm -rf -- "$chart_stage"
 
 host_arch="$(go env GOHOSTARCH)"
 host_exe="$(GOOS="$host_os" GOARCH="$host_arch" go env GOEXE)"

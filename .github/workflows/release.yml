@@ -127,6 +127,25 @@ jobs:
           set -euo pipefail
           cd "dist/$RELEASE_TAG"
           sha256sum -c checksums.txt
+          check_license() {
+            local archive="$1" member="$2"
+            if [[ "$archive" == *.zip ]]; then
+              unzip -p "$archive" "$member"
+            else
+              tar -xOzf "$archive" "$member"
+            fi | cmp -s "$GITHUB_WORKSPACE/LICENSE" - || {
+              printf 'License verification failed for %s (%s).\n' "$archive" "$member" >&2
+              return 1
+            }
+          }
+          for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+            check_license "kubewiser_${RELEASE_TAG}_${platform}.tar.gz" LICENSE
+          done
+          for platform in windows_amd64 windows_386; do
+            check_license "kubewiser_${RELEASE_TAG}_${platform}.zip" LICENSE
+          done
+          check_license "kubewiser_chart_${RELEASE_TAG}.tar.gz" kubewiser/LICENSE
+          check_license "kubewiser_demo-app_${RELEASE_TAG}.zip" LICENSE
           tar -xzf "kubewiser_${RELEASE_TAG}_linux_amd64.tar.gz" kubewiser kubewise
           ./kubewiser --version
           ./kubewise --version
