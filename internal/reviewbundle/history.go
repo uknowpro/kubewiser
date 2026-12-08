@@ -23,13 +23,15 @@ type HistoryEntry struct {
 	Candidate string     `json:"candidate"`
 	Status    string     `json:"status"`
 	GitHub    *GitHubRun `json:"github,omitempty"`
+	BeforeRef string     `json:"before_ref"`
+	AfterRef  string     `json:"after_ref"`
 }
 
 type HistoryFilter struct {
-	Project, Status, Repository, Commit string
-	PullRequest                         uint64
-	Since                               time.Time
-	Limit                               int
+	Project, Status, Repository, Commit, Head string
+	PullRequest                               uint64
+	Since                                     time.Time
+	Limit, Offset                             int
 }
 
 type History struct {
@@ -37,15 +39,21 @@ type History struct {
 	Entries       []HistoryEntry `json:"entries"`
 	Invalid       []string       `json:"invalid"`
 	Incomplete    []string       `json:"incomplete,omitempty"`
+	Unsupported   []string       `json:"unsupported,omitempty"`
 }
 
 func List(dirname string, filter HistoryFilter) (History, error) {
 	history := History{SchemaVersion: SchemaVersion, Entries: []HistoryEntry{}, Invalid: []string{}}
+	const maxEntries = 2000
 	if filter.Limit < 1 || filter.Limit > 100 || filter.Project != "" && !labelPattern.MatchString(filter.Project) ||
 		filter.Status != "" && filter.Status != "passed" && filter.Status != "failed" {
 		return history, fmt.Errorf("history accepts a valid project, status passed|failed and limit 1–100")
 	}
-	if filter.Repository != "" && !validGitHubRepository(filter.Repository) || filter.Commit != "" && !refPattern.MatchString(filter.Commit) {
+	if filter.Offset < 0 || filter.Offset > maxEntries {
+		return history, fmt.Errorf("history offset must be between 0 and %d", maxEntries)
+	}
+	if filter.Repository != "" && !validGitHubRepository(filter.Repository) ||
+		filter.Commit != "" && !refPattern.MatchString(filter.Commit) || filter.Head != "" && !refPattern.MatchString(filter.Head) {
 		return history, fmt.Errorf("history accepts a GitHub owner/repository and a full lower-case Git commit ID")
 	}
 	root, err := os.OpenRoot(dirname)
@@ -57,7 +65,6 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 	if err != nil {
 		return history, err
 	}
-	const maxEntries = 2000
 	entries, err := dir.ReadDir(maxEntries + 1)
 	_ = dir.Close()
 	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxEntries {
@@ -88,6 +95,10 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 		}
 		m, err := verify(bundle)
 		bundle.Close()
+		if errors.Is(err, errUnsupportedBundle) {
+			history.Unsupported = append(history.Unsupported, name)
+			continue
+		}
 		if err != nil || !relativePath(name) {
 			history.Invalid = append(history.Invalid, name)
 			continue
@@ -96,7 +107,7 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 		if m.ExitCode == 1 {
 			result = "failed"
 		}
-		if !filter.matches(m, result) {
+		if !filter.matches(m.Metadata, result) {
 			continue
 		}
 		link := url.URL{Path: "./" + name + "/review.ko.html"}
@@ -104,7 +115,7 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 			HistoryEntry: HistoryEntry{
 				Directory: name, Report: link.String(), ID: m.ID, Project: m.Project,
 				Time: m.EvaluatedAt.Format(time.RFC3339Nano), Baseline: m.Baseline.Status,
-				Candidate: m.Candidate.Status, Status: result, GitHub: m.GitHub,
+				Candidate: m.Candidate.Status, Status: result, GitHub: m.GitHub, BeforeRef: m.BeforeRef, AfterRef: m.AfterRef,
 			},
 			evaluated: m.EvaluatedAt,
 		})
@@ -118,11 +129,13 @@ func List(dirname string, filter HistoryFilter) (History, error) {
 		}
 		return strings.Compare(a.Directory, b.Directory)
 	})
-	for _, review := range reviews[:min(filter.Limit, len(reviews))] {
+	start := min(filter.Offset, len(reviews))
+	for _, review := range reviews[start:min(start+filter.Limit, len(reviews))] {
 		history.Entries = append(history.Entries, review.HistoryEntry)
 	}
 	slices.Sort(history.Invalid)
 	slices.Sort(history.Incomplete)
+	slices.Sort(history.Unsupported)
 	return history, nil
 }
 
@@ -140,7 +153,8 @@ func hasReviewFiles(root *os.Root) bool {
 
 func (f HistoryFilter) matches(m Metadata, status string) bool {
 	if f.Project != "" && m.Project != f.Project || f.Status != "" && status != f.Status ||
-		f.Commit != "" && m.BeforeRef != f.Commit && m.AfterRef != f.Commit || m.EvaluatedAt.Before(f.Since) {
+		f.Commit != "" && m.BeforeRef != f.Commit && m.AfterRef != f.Commit ||
+		f.Head != "" && m.AfterRef != f.Head || m.EvaluatedAt.Before(f.Since) {
 		return false
 	}
 	if f.Repository == "" && f.PullRequest == 0 {
@@ -156,11 +170,12 @@ var historyHTML = template.Must(template.New("history").Parse(`<!doctype html>
 <title>Kubewiser 검토 이력</title>
 <style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:64rem;padding:1.5rem;margin:auto}section{overflow:auto}table{border-collapse:collapse;width:100%}th,td{padding:.7rem;text-align:left;border-bottom:1px solid #8888;white-space:nowrap}</style>
 </head><body><main><h1>Kubewiser 검토 이력</h1>
-{{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th><th scope="col">기준</th><th scope="col">후보</th><th scope="col">보고서</th></tr></thead>
-<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}{{end}}</td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
+{{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th><th scope="col">후보 커밋</th><th scope="col">기준</th><th scope="col">후보</th><th scope="col">보고서</th></tr></thead>
+<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}<br>실행 {{.RunID}} · 시도 {{.RunAttempt}}{{end}}</td><td><code title="{{.AfterRef}}">{{slice .AfterRef 0 12}}</code></td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
 {{else}}<p>조건에 맞는 검토 결과가 없습니다.</p>{{end}}
 {{if .Invalid}}<h2>검증에 실패한 번들</h2><ul>{{range .Invalid}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if .Incomplete}}<h2>완성 표시가 없는 번들</h2><ul>{{range .Incomplete}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Unsupported}}<h2>지원하지 않는 번들 버전</h2><ul>{{range .Unsupported}}<li>{{.}}</li>{{end}}</ul>{{end}}
 </main></body></html>
 `))
 

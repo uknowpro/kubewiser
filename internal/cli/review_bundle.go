@@ -17,7 +17,8 @@ const reviewHelp = `Offline PR review
   review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE
   review verify --bundle DIR | --archive ZIP
-  review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--since RFC3339] [--limit 20] [--format json|html]
+  review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
+  review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
   review operator --input SAVED_NETWORKREVIEW_JSON
 Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.`
 
@@ -132,6 +133,17 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return fail(err)
 		}
 		return emit(out, errOut, metadata, "json", 0)
+	case "diff":
+		before := flags.String("before", "", "earlier review bundle directory or ZIP")
+		after := flags.String("after", "", "later review bundle directory or ZIP")
+		if err := parse(before, after); err != nil {
+			return parseResult(err)
+		}
+		result, err := reviewbundle.DiffBundles(*before, *after)
+		if err != nil {
+			return fail(err)
+		}
+		return emit(out, errOut, result, "json", 0)
 	case "list":
 		root := flags.String("root", "", "directory containing saved bundles")
 		var filter reviewbundle.HistoryFilter
@@ -140,14 +152,16 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		flags.StringVar(&filter.Repository, "repository", "", "GitHub owner/repository filter")
 		flags.Uint64Var(&filter.PullRequest, "pr", 0, "GitHub pull request number filter")
 		flags.StringVar(&filter.Commit, "commit", "", "full base or head commit ID filter")
+		flags.StringVar(&filter.Head, "head", "", "full candidate commit ID filter")
 		flags.IntVar(&filter.Limit, "limit", 20, "maximum rows (1–100)")
+		flags.IntVar(&filter.Offset, "offset", 0, "skip this many matched reviews in newest-first order")
 		since := flags.String("since", "", "oldest evaluation time as RFC 3339")
-		format := flags.String("format", "json", "output json or html")
+		format := flags.String("format", "json", "output json, html or csv")
 		if err := parse(root); err != nil {
 			return parseResult(err)
 		}
-		if *format != "html" && *format != "json" {
-			return fail(fmt.Errorf("review list requires --format json|html"))
+		if *format != "html" && *format != "json" && *format != "csv" {
+			return fail(fmt.Errorf("review list requires --format json|html|csv"))
 		}
 		if *since != "" {
 			parsed, err := time.Parse(time.RFC3339Nano, *since)
@@ -160,13 +174,20 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err != nil {
 			return fail(err)
 		}
-		if *format == "html" {
+		switch *format {
+		case "csv":
+			if err := history.WriteCSV(out); err != nil {
+				return fail(err)
+			}
+			return 0
+		case "html":
 			if err := history.WriteHTML(out); err != nil {
 				return fail(err)
 			}
 			return 0
+		default:
+			return emit(out, errOut, history, "json", 0)
 		}
-		return emit(out, errOut, history, "json", 0)
 	case "operator":
 		input := flags.String("input", "", "saved kubectl get NetworkReview -o json response")
 		if err := parse(input); err != nil {

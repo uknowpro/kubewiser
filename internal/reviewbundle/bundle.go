@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +26,8 @@ const (
 )
 
 var reportNames = []string{"baseline.json", "candidate.json", "review.ko.html", "review.en.html", "summary.md"}
+var errArtifactSize = errors.New("review file exceeds its size limit")
+var errUnsupportedBundle = errors.New("unsupported review bundle schema")
 
 type Outcome struct {
 	Status   string `json:"status"`
@@ -37,34 +42,37 @@ type Artifact struct {
 }
 
 type Metadata struct {
-	SchemaVersion  string         `json:"schema_version"`
-	ID             string         `json:"id"`
-	EvaluatedAt    time.Time      `json:"evaluated_at"`
-	Project        string         `json:"project"`
-	Namespace      string         `json:"namespace"`
-	BeforeRef      string         `json:"before_ref"`
-	AfterRef       string         `json:"after_ref"`
-	ToolVersion    string         `json:"tool_version"`
-	ToolCommit     string         `json:"tool_commit"`
-	Baseline       Outcome        `json:"baseline"`
-	Candidate      Outcome        `json:"candidate"`
-	ExitCode       int            `json:"exit_code"`
-	Inputs         []InputDigest  `json:"inputs"`
-	Artifacts      []Artifact     `json:"artifacts"`
-	GitHub         *GitHubRun     `json:"github,omitempty"`
-	InputSetSHA256 string         `json:"input_set_sha256,omitempty"`
-	Helm           []HelmEvidence `json:"helm,omitempty"`
+	SchemaVersion   string                   `json:"schema_version"`
+	ID              string                   `json:"id"`
+	EvaluatedAt     time.Time                `json:"evaluated_at"`
+	Project         string                   `json:"project"`
+	Namespace       string                   `json:"namespace"`
+	BeforeRef       string                   `json:"before_ref"`
+	AfterRef        string                   `json:"after_ref"`
+	ToolVersion     string                   `json:"tool_version"`
+	ToolCommit      string                   `json:"tool_commit"`
+	Baseline        Outcome                  `json:"baseline"`
+	Candidate       Outcome                  `json:"candidate"`
+	ExitCode        int                      `json:"exit_code"`
+	Inputs          []InputDigest            `json:"inputs"`
+	Artifacts       []Artifact               `json:"artifacts"`
+	GitHub          *GitHubRun               `json:"github,omitempty"`
+	InputSetSHA256  string                   `json:"input_set_sha256,omitempty"`
+	Helm            []HelmEvidence           `json:"helm,omitempty"`
+	ExternalRenders []ExternalRenderEvidence `json:"external_renders,omitempty"`
 }
 
 type Result struct {
 	Metadata
-	BaselineReport  network.Comparison
-	CandidateReport network.Comparison
-	pathChanges     blockingPathChanges
+	BaselineReport    network.Comparison
+	CandidateReport   network.Comparison
+	pathChanges       blockingPathChanges
+	candidatePathRows []int
 }
 
 func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline, candidate network.Comparison) Result {
 	changes := compareBlockingPaths(baseline, candidate)
+	rows := policyPathRows(run.gate.Required, candidate.Rows)
 	network.RedactComparisonAddresses(&baseline)
 	network.RedactComparisonAddresses(&candidate)
 	return Result{
@@ -74,9 +82,9 @@ func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline
 			BeforeRef: beforeRef, AfterRef: afterRef, ToolVersion: buildinfo.Version, ToolCommit: buildinfo.Commit,
 			Baseline: outcome(baseline.Gate), Candidate: outcome(candidate.Gate),
 			ExitCode: exitCode(baseline.Gate.Blocking, candidate.Gate.Blocking),
-			Inputs:   slices.Clone(run.inputs), Helm: slices.Clone(run.helm),
+			Inputs:   slices.Clone(run.inputs), Helm: slices.Clone(run.helm), ExternalRenders: slices.Clone(run.external),
 		},
-		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes,
+		BaselineReport: baseline, CandidateReport: candidate, pathChanges: changes, candidatePathRows: rows,
 	}
 }
 
@@ -97,7 +105,10 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 	if err != nil {
 		return m, err
 	}
-	candidate, err := encodeJSON(r.CandidateReport)
+	candidate, err := encodeJSON(struct {
+		network.Comparison
+		PathRows []int `json:"review_required_path_rows,omitempty"`
+	}{r.CandidateReport, r.candidatePathRows})
 	if err != nil {
 		return m, err
 	}
@@ -214,78 +225,136 @@ func (r Result) summary() []byte {
 }
 
 func Verify(dirname string) (Metadata, error) {
+	review, err := verifyDirectory(dirname)
+	return review.Metadata, err
+}
+
+func verifyDirectory(dirname string) (verifiedReview, error) {
 	root, err := os.OpenRoot(dirname)
 	if err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 	defer root.Close()
 	return verify(root)
 }
 
-func verify(root *os.Root) (Metadata, error) {
+func verify(root *os.Root) (verifiedReview, error) {
+	return verifyFiles(func(name string, limit int) ([]byte, error) {
+		return readBundleFile(root, name, limit)
+	}, func() error {
+		return checkBundleDirectory(root)
+	})
+}
+
+func checkBundleDirectory(root *os.Root) error {
 	dir, err := root.Open(".")
 	if err != nil {
-		return Metadata{}, err
+		return err
 	}
 	entries, err := dir.ReadDir(len(reportNames) + 2)
 	_ = dir.Close()
-	if err != nil || len(entries) != len(reportNames)+1 {
-		return Metadata{}, fmt.Errorf("unexpected directory contents or missing review artifact")
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("cannot read review bundle directory")
 	}
-	return verifyFiles(func(name string, limit int) ([]byte, error) { return readBundleFile(root, name, limit) })
+	for _, entry := range entries {
+		if entry.Name() != metadataFile && !slices.Contains(reportNames, entry.Name()) {
+			return fmt.Errorf("unexpected entry in review bundle directory")
+		}
+	}
+	return nil
 }
 
-func verifyFiles(read func(name string, limit int) ([]byte, error)) (Metadata, error) {
-	var m Metadata
+type verifiedReview struct {
+	Metadata
+	paths []verifiedPath
+}
+
+func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error) (verifiedReview, error) {
+	var review verifiedReview
 	raw, err := read(metadataFile, maxSettings)
-	if err != nil || strictJSON(raw, &m) != nil {
-		return m, fmt.Errorf("missing or invalid review metadata")
+	if err != nil {
+		return review, describeReadError(metadataFile, err)
 	}
-	if err := m.validate(); err != nil {
-		return m, err
+	var version struct {
+		SchemaVersion string `json:"schema_version"`
 	}
-	for _, artifact := range m.Artifacts {
+	if json.Unmarshal(raw, &version) != nil || version.SchemaVersion == "" {
+		return review, fmt.Errorf("invalid review metadata JSON")
+	}
+	if version.SchemaVersion != SchemaVersion && version.SchemaVersion != extendedBundleVersion {
+		return review, errUnsupportedBundle
+	}
+	if strictJSON(raw, &review.Metadata) != nil {
+		return review, fmt.Errorf("invalid review metadata JSON")
+	}
+	if err := review.validate(); err != nil {
+		return review, err
+	}
+	if checkLayout != nil {
+		if err := checkLayout(); err != nil {
+			return review, err
+		}
+	}
+	for _, artifact := range review.Artifacts {
 		raw, err := read(artifact.Name, artifact.Bytes)
-		if err != nil || len(raw) != artifact.Bytes || digest(raw) != artifact.SHA256 {
-			return m, fmt.Errorf("missing or modified review artifact %s", artifact.Name)
+		if err != nil {
+			return review, describeReadError(artifact.Name, err)
+		}
+		if len(raw) != artifact.Bytes {
+			return review, describeReadError(artifact.Name, errArtifactSize)
+		}
+		if digest(raw) != artifact.SHA256 {
+			return review, fmt.Errorf("checksum mismatch in review file %s", artifact.Name)
 		}
 		switch artifact.Name {
 		case "baseline.json":
-			err = m.checkReport(raw, m.Baseline, "before")
+			_, err = review.checkReport(raw, review.Baseline, "before")
 		case "candidate.json":
-			err = m.checkReport(raw, m.Candidate, "after")
+			review.paths, err = review.checkReport(raw, review.Candidate, "after")
 		}
 		if err != nil {
-			return m, fmt.Errorf("report metadata mismatch in %s", artifact.Name)
+			return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
 		}
 	}
-	return m, nil
+	return review, nil
+}
+
+func describeReadError(name string, err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("missing review file %s", name)
+	case errors.Is(err, errArtifactSize):
+		return fmt.Errorf("size mismatch or limit exceeded in review file %s", name)
+	default:
+		return fmt.Errorf("cannot read review file %s", name)
+	}
 }
 
 func readBundleFile(root *os.Root, name string, limit int) ([]byte, error) {
 	info, err := root.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("invalid bundle file")
+	}
+	if info.Size() > int64(limit) {
+		return nil, errArtifactSize
 	}
 	return readRegular(root, filepath.FromSlash(name), limit)
 }
 
-func (m Metadata) checkReport(raw []byte, want Outcome, target string) error {
-	var report struct {
-		Version string              `json:"schema_version"`
-		Before  network.InputScope  `json:"before_scope"`
-		After   network.InputScope  `json:"after_scope"`
-		Gate    *network.GateReport `json:"gate"`
-	}
+func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifiedPath, error) {
+	var report bundleReport
 	if json.Unmarshal(raw, &report) != nil || report.Version != network.DependencyReportVersion ||
 		report.Gate == nil || outcome(report.Gate) != want ||
 		report.Before.Project != m.Project || report.After.Project != m.Project ||
 		report.Before.Namespace != m.Namespace || report.After.Namespace != m.Namespace ||
 		report.Before.Environment != "before" || report.After.Environment != target ||
 		report.Before.InputKind != m.inputKind("before") || report.After.InputKind != m.inputKind(target) {
-		return fmt.Errorf("report differs from metadata")
+		return nil, fmt.Errorf("report differs from metadata")
 	}
-	return nil
+	return report.verifiedPaths()
 }
 
 func (m Metadata) inputKind(side string) string {
@@ -301,7 +370,7 @@ func (m Metadata) validate() error {
 	_, offset := m.EvaluatedAt.Zone()
 	switch m.SchemaVersion {
 	case SchemaVersion:
-		if m.GitHub != nil || m.InputSetSHA256 != "" || len(m.Helm) != 0 {
+		if m.GitHub != nil || m.InputSetSHA256 != "" || len(m.Helm) != 0 || len(m.ExternalRenders) != 0 {
 			return fmt.Errorf("invalid v1 review provenance")
 		}
 	case extendedBundleVersion:
@@ -309,7 +378,7 @@ func (m Metadata) validate() error {
 			return fmt.Errorf("invalid v2 review provenance")
 		}
 	default:
-		return fmt.Errorf("unsupported review bundle schema")
+		return errUnsupportedBundle
 	}
 	if len(m.ID) != 26 || !labelPattern.MatchString(m.ID) ||
 		m.EvaluatedAt.IsZero() || offset != 0 || !labelPattern.MatchString(m.Project) || !labelPattern.MatchString(m.Namespace) ||
@@ -328,7 +397,7 @@ func (m Metadata) validate() error {
 		helmSides[item.Environment] = true
 	}
 	allowed := []string{"profile", "gate", "before.manifest", "after.manifest", "before.flows", "after.flows", "before.flow_capture", "after.flow_capture",
-		"before.helm.chart", "after.helm.chart", "before.helm.values", "after.helm.values"}
+		"before.helm.chart", "after.helm.chart", "before.helm.values", "after.helm.values", "before.rendered.args", "after.rendered.args"}
 	seen := map[string]bool{}
 	indexed := map[string]int{}
 	for _, input := range m.Inputs {
@@ -364,6 +433,9 @@ func (m Metadata) validate() error {
 	}
 	if m.SchemaVersion == extendedBundleVersion && m.InputSetSHA256 != inputSetDigest(m.Inputs) {
 		return fmt.Errorf("review input set digest mismatch")
+	}
+	if err := m.validateExternalRenders(seen); err != nil {
+		return err
 	}
 	if len(m.Artifacts) != len(reportNames) {
 		return fmt.Errorf("invalid review artifact list")

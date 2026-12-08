@@ -48,6 +48,23 @@ mkdir -p reports
 
 차트와 선택 사항인 values 파일은 해당 체크아웃 안에 둔다. 차트 의존성은 해당 차트의 `charts/` 아래에 풀어 둔다. 렌더러는 `.helmignore`를 적용해 파일을 메모리에 고정하고 기존 오프라인 Helm 엔진에 전달한다. 번들에 차트 스냅샷과 values의 SHA-256, 릴리스 이름, 목표 버전, 렌더링 결과 해시를 남긴다. 근거 경로는 차트 안의 템플릿 위치를 가리키고 줄 번호는 렌더링한 YAML을 기준으로 한다. 시간이나 난수를 쓰는 템플릿을 다시 렌더링할 때는 입력 해시와 결과 해시를 함께 대조한다.
 
+팀이 외부 도구로 생성한 매니페스트는 `v2` 프로필의 환경에 `rendered_with`를 붙인다.
+
+```json
+{
+  "after": {
+    "manifest": "rendered/deployment.yaml",
+    "rendered_with": {
+      "tool": "kustomize",
+      "version": "v5.4.2",
+      "arguments_file": "evidence/render-args.txt"
+    }
+  }
+}
+```
+
+`arguments_file`은 해당 체크아웃을 기준으로 읽는다. 번들에는 입력 작성자가 선언한 도구와 버전, 인자 파일과 실제 YAML 출력 집합의 SHA-256이 남는다. 인자 파일의 원문은 체크아웃에서 관리한다.
+
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
 
 정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 차단 건수, 새로 차단되거나 해결된 필수 경로 수를 표시한다. 이 명령의 종료 코드 0은 정책 비교가 완료됐다는 뜻이다. 실제 게이트의 통과·차단은 응답의 두 판정에서 확인한다.
@@ -90,14 +107,27 @@ Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. �
 
 로컬 `v1` 프로필 실행은 번들 `v1`을 생성한다. GitHub Actions 또는 `v2` 프로필은 입력 집합 SHA-256이 포함된 번들 `v2`를 생성하고, GitHub 실행인 경우 저장소, PR 번호, 실행 및 시도 번호도 기록한다. 두 시도의 입력 집합 해시가 같으면 분석기에 제공한 프로필·게이트·근거 파일 바이트가 같다. 평가 시점 및 도구 버전은 각 실행의 별도 필드에서 확인한다. 새 검증 명령은 두 번들 버전을 읽는다.
 
+| 계약 | 필수 또는 선택 항목 |
+| --- | --- |
+| 프로필 `v1`·`v2` | `schema_version`, 프로젝트, 네임스페이스, 두 환경, 게이트 경로가 필수다. `v2`에는 입력 목록·차트·외부 렌더러 기록을 지정할 수 있다. |
+| 게이트 | `required`가 필수다. `fail_on`과 만료 시점이 있는 `exceptions`는 선택 항목이다. |
+| 번들 `v1`·`v2` | 도구·시각·커밋·두 게이트 판정·입력과 파일 해시를 기록한다. `v2`는 입력 집합 해시와 해당되는 경우 GitHub 및 렌더링 출처를 기록한다. |
+| 후보 보고서 | `review_required_path_rows`가 있는 보고서는 게이트의 필수 경로 순서를 후보 보고서 행에 연결한다. 기존 보고서는 집계 비교에 사용할 수 있다. |
+
+프로필 예제를 수정할 때는 `review validate`로 양쪽 입력을 확인하고, 새 폴더에 실행한 뒤 `review verify`로 만든 번들을 읽는다. [합성 예제 프로필](examples/network-migration/review-profile.json)
+
 ```sh
 ./kubewiser review verify --bundle reports/demo-blocked
 ./kubewiser review list --root reports --project demo-app --status failed
 ./kubewiser review list --root reports --repository owner/repository --pr 17
 ./kubewiser review list --root reports --format html > reports/index.html
+./kubewiser review list --root reports --repository owner/repository --pr 17 --limit 20 --offset 20 --format csv
+./kubewiser review diff --before reports/previous.zip --after reports/current
 ```
 
-HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. `--commit`으로 기준 또는 후보 커밋, `--since`로 RFC 3339 평가 시점의 하한을 필터링할 수 있다. 번들 파일만 남고 완료 메타데이터가 없는 디렉터리는 `incomplete`, 메타데이터가 있지만 검증에 실패한 번들은 `invalid`에 표시한다.
+HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. 같은 보관 목록을 여러 페이지로 볼 때 `--offset`을 사용한다. `--commit`은 기준 또는 후보 커밋, `--head`는 후보 커밋만, `--since`는 RFC 3339 평가 시점의 하한을 필터링한다. GitHub 실행 번호와 시도 번호로 같은 PR의 재실행을 구별한다. JSON과 CSV는 필터링된 결과를 같은 순서로 출력한다. JSON과 HTML에는 손상, 미완성, 미지원 버전 번들의 목록도 표시한다.
+
+`review diff`는 입력으로 받은 ZIP과 디렉터리를 각각 검증한 뒤 후보 판정을 비교한다. 같은 프로젝트·네임스페이스에서 동일한 게이트 바이트와 경로 인덱스가 확인되면 신규·유지·해결 차단을 필수 경로 순서로 표시한다. `policy_path`는 게이트의 `required` 목록에서 1부터 세는 번호다. `before_row`와 `after_row`는 두 `candidate.json`에서 확인할 행이다. 오래된 번들이나 게이트가 다른 번들은 집계와 제한 사유를 표시한다. 프로필, 기준 커밋, 분석 도구 변경은 비교 결과에 표시한다.
 
 ## 반복 검토가 필요한 팀
 

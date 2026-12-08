@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/uknowpro/kubewiser/internal/manifest"
 )
 
 const extendedBundleVersion = "v2"
@@ -39,4 +41,12 @@ func inputSetDigest(inputs []InputDigest) string {
 	})
 	raw, _ := json.Marshal(sorted)
 	return digest(raw)
+}
+
+func manifestSetDigest(inputs []manifest.Input) string {
+	entries := make([]InputDigest, 0, len(inputs))
+	for _, input := range inputs {
+		entries = append(entries, InputDigest{Role: input.File, SHA256: input.SHA256})
+	}
+	return inputSetDigest(entries)
 }

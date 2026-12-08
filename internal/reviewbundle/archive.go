@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 
@@ -12,39 +13,47 @@ import (
 
 // VerifyArchive validates a flat ZIP bundle in place.
 func VerifyArchive(filename string) (Metadata, error) {
+	review, err := verifyArchive(filename)
+	return review.Metadata, err
+}
+
+func verifyArchive(filename string) (verifiedReview, error) {
 	info, err := os.Stat(filename)
 	if err != nil || !info.Mode().IsRegular() {
-		return Metadata{}, fmt.Errorf("review archive must be a readable regular ZIP file")
+		return verifiedReview{}, fmt.Errorf("review archive must be a readable regular ZIP file")
 	}
 	file, err := os.Open(filename)
 	if err != nil {
-		return Metadata{}, fmt.Errorf("open review ZIP archive: %w", err)
+		return verifiedReview{}, fmt.Errorf("open review ZIP archive: %w", err)
 	}
 	defer file.Close()
 	const directoryReadLimit = 1 << 20
 	maxSize := int64(len(reportNames))*manifest.MaxTotal + maxSettings + directoryReadLimit
 	info, err = file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
-		return Metadata{}, fmt.Errorf("invalid review ZIP archive size")
+		return verifiedReview{}, fmt.Errorf("invalid review ZIP archive size")
 	}
 	bounded := &directoryReader{file: file, remaining: directoryReadLimit, opening: true}
 	z, err := zip.NewReader(bounded, info.Size())
-	if err != nil || len(z.File) != len(reportNames)+1 {
-		return Metadata{}, fmt.Errorf("review ZIP must contain exactly one complete bundle")
+	if err != nil || len(z.File) > len(reportNames)+1 {
+		return verifiedReview{}, fmt.Errorf("invalid review ZIP or too many entries")
 	}
 	bounded.opening = false
 	files := make(map[string]*zip.File, len(z.File))
 	for _, entry := range z.File {
 		if !entry.Mode().IsRegular() || files[entry.Name] != nil ||
 			(entry.Name != metadataFile && !slices.Contains(reportNames, entry.Name)) {
-			return Metadata{}, fmt.Errorf("unexpected entry in review ZIP")
+			return verifiedReview{}, fmt.Errorf("unexpected entry in review ZIP")
 		}
 		files[entry.Name] = entry
 	}
 	return verifyFiles(func(name string, limit int) ([]byte, error) {
 		f := files[name]
-		if f == nil || f.UncompressedSize64 > uint64(limit) {
-			return nil, fmt.Errorf("missing or oversized review ZIP entry")
+		if f == nil {
+			return nil, fs.ErrNotExist
+		}
+		if f.UncompressedSize64 > uint64(limit) {
+			return nil, errArtifactSize
 		}
 		body, err := f.Open()
 		if err != nil {
@@ -52,11 +61,14 @@ func VerifyArchive(filename string) (Metadata, error) {
 		}
 		defer body.Close()
 		raw, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
-		if err != nil || len(raw) > limit {
+		if err != nil {
 			return nil, fmt.Errorf("invalid review ZIP entry")
 		}
+		if len(raw) > limit {
+			return nil, errArtifactSize
+		}
 		return raw, nil
-	})
+	}, nil)
 }
 
 // Limit ZIP directory parsing separately from the validated payload reads.

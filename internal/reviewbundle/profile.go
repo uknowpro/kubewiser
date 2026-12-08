@@ -32,12 +32,17 @@ var (
 )
 
 type source struct {
-	Manifest        string     `json:"manifest,omitempty"`
-	Manifests       []string   `json:"manifests,omitempty"`
-	Helm            *helmInput `json:"helm,omitempty"`
-	Flows           string     `json:"flows,omitempty"`
-	FlowCapture     string     `json:"flow_capture,omitempty"`
-	PolicyInventory bool       `json:"policy_inventory_complete"`
+	Manifest        string         `json:"manifest,omitempty"`
+	Manifests       []string       `json:"manifests,omitempty"`
+	Helm            *helmInput     `json:"helm,omitempty"`
+	RenderedWith    *externalInput `json:"rendered_with,omitempty"`
+	Flows           string         `json:"flows,omitempty"`
+	FlowCapture     string         `json:"flow_capture,omitempty"`
+	PolicyInventory bool           `json:"policy_inventory_complete"`
+}
+
+func (s source) requiresV2() bool {
+	return s.Manifests != nil || s.Helm != nil || s.RenderedWith != nil
 }
 
 type profile struct {
@@ -60,6 +65,7 @@ type Prepared struct {
 	before, after network.EvaluatedEnvironment
 	inputs        []InputDigest
 	helm          []HelmEvidence
+	external      []ExternalRenderEvidence
 }
 
 func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepared, error) {
@@ -81,8 +87,8 @@ func Prepare(ctx context.Context, filename, beforeRoot, afterRoot string) (Prepa
 		!labelPattern.MatchString(p.Project) || !labelPattern.MatchString(p.Namespace) {
 		return run, fmt.Errorf("review profile requires schema_version v1 or v2 and valid project and namespace labels")
 	}
-	if p.SchemaVersion == SchemaVersion && (p.Before.Manifests != nil || p.After.Manifests != nil || p.Before.Helm != nil || p.After.Helm != nil) {
-		return run, fmt.Errorf("manifest lists and Helm input require review profile schema_version v2")
+	if p.SchemaVersion == SchemaVersion && (p.Before.requiresV2() || p.After.requiresV2()) {
+		return run, fmt.Errorf("manifest lists, Helm input and external rendering provenance require review profile schema_version v2")
 	}
 	raw, err = run.readInput(root, p.Gate, "gate", manifest.MaxFile)
 	if err != nil {
@@ -118,6 +124,9 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 		if src.Manifest != "" || src.Manifests != nil {
 			return empty, fmt.Errorf("%s requires one manifest, a list of manifests, or a Helm chart", role)
 		}
+		if src.RenderedWith != nil {
+			return empty, fmt.Errorf("%s rendered_with requires manifest input", role)
+		}
 		rendered, err := run.readHelm(ctx, root, role, *src.Helm)
 		if err != nil {
 			return empty, err
@@ -129,6 +138,12 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 		input.Set, err = run.readManifests(ctx, root, role, src)
 		if err != nil {
 			return empty, err
+		}
+		if src.RenderedWith != nil {
+			if err := run.recordExternalRender(root, role, *src.RenderedWith, input.Set.Inputs); err != nil {
+				return empty, err
+			}
+			input.Scope.CoverageIssues = append(input.Scope.CoverageIssues, "external renderer metadata declared by the input profile")
 		}
 	}
 	if src.FlowCapture != "" && src.Flows == "" {

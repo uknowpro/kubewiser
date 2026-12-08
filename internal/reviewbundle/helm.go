@@ -65,13 +65,9 @@ func (run *Prepared) readHelm(ctx context.Context, root *os.Root, role string, s
 	if len(result.Set.Resources) == 0 || len(result.Set.Issues) > 0 {
 		return result, fmt.Errorf("%s Helm output is empty or malformed", role)
 	}
-	renderedInputs := make([]InputDigest, 0, len(result.Set.Inputs))
-	for _, input := range result.Set.Inputs {
-		renderedInputs = append(renderedInputs, InputDigest{Role: input.File, SHA256: input.SHA256})
-	}
 	run.helm = append(run.helm, HelmEvidence{
 		Environment: role, Chart: result.ChartName, ChartVersion: result.ChartVersion, Release: result.Release,
-		Target: result.Target, RenderedSHA256: inputSetDigest(renderedInputs),
+		Target: result.Target, RenderedSHA256: manifestSetDigest(result.Set.Inputs),
 	})
 	return result, nil
 }

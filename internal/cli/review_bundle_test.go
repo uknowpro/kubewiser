@@ -3,7 +3,9 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/reviewbundle"
 )
@@ -82,6 +85,23 @@ func TestReviewPilotBundles(t *testing.T) {
 	pilotCommand(t, 2, append([]string{"run"}, append(runArgs, "--output", passedDir)...)...)
 	pilotCommand(t, 0, "verify", "--bundle", passedDir)
 	verifyPilotZIP(t, blockedDir)
+	for _, tc := range []struct {
+		from, to, state            string
+		added, remaining, resolved int
+	}{
+		{blockedDir, passedDir, "resolved", 0, 0, 1},
+		{passedDir, blockedDir, "new", 1, 0, 0},
+		{blockedDir, blockedDir, "remaining", 0, 1, 0},
+	} {
+		raw := pilotCommand(t, 0, "diff", "--before", tc.from, "--after", tc.to)
+		var diff reviewbundle.BundleComparison
+		if err := json.Unmarshal(raw, &diff); err != nil || diff.PathComparison != "same_gate" ||
+			diff.New != tc.added || diff.Remaining != tc.remaining || diff.Resolved != tc.resolved ||
+			len(diff.Changes) != 1 || diff.Changes[0].State != tc.state || diff.Changes[0].PolicyPath != 1 ||
+			diff.Changes[0].BeforeRow < 1 || diff.Changes[0].AfterRow < 1 || bytes.Contains(raw, []byte("internal-api")) {
+			t.Fatalf("invalid bundle comparison: %s (%v)", raw, err)
+		}
+	}
 
 	partial := filepath.Join(output, "incomplete")
 	pilotWrite(t, filepath.Join(partial, "baseline.json"), []byte("{}"))
@@ -107,7 +127,9 @@ func TestReviewPilotBundles(t *testing.T) {
 	changed := bytes.Clone(summary)
 	changed[0] ^= 1
 	pilotWrite(t, summaryFile, changed)
-	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
+	pilotFailure(t, "checksum mismatch in review file summary.md", "verify", "--bundle", blockedDir)
+	pilotWrite(t, summaryFile, summary[:len(summary)-1])
+	pilotFailure(t, "size mismatch or limit exceeded in review file summary.md", "verify", "--bundle", blockedDir)
 	historyRaw = pilotCommand(t, 0, "list", "--root", output)
 	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Entries) != 1 ||
 		history.Entries[0].ID != passed.ID || !slices.Equal(history.Invalid, []string{"차단 결과"}) {
@@ -116,7 +138,7 @@ func TestReviewPilotBundles(t *testing.T) {
 	if err := os.Remove(summaryFile); err != nil {
 		t.Fatal(err)
 	}
-	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
+	pilotFailure(t, "missing review file summary.md", "verify", "--bundle", blockedDir)
 	pilotWrite(t, summaryFile, summary)
 	pilotWrite(t, filepath.Join(blockedDir, "unexpected.txt"), []byte("unexpected"))
 	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
@@ -129,7 +151,7 @@ func TestReviewPilotBundles(t *testing.T) {
 	metadata := pilotRead(t, metadataFile)
 	metadata = bytes.Replace(metadata, []byte(fmt.Sprintf("%x", sha256.Sum256(unchanged))), []byte(fmt.Sprintf("%x", sha256.Sum256(altered))), 1)
 	pilotWrite(t, metadataFile, metadata)
-	pilotCommand(t, 2, "verify", "--bundle", passedDir)
+	pilotFailure(t, "report metadata mismatch in candidate.json", "verify", "--bundle", passedDir)
 }
 
 func verifyPilotZIP(t *testing.T, bundle string) {
@@ -181,6 +203,9 @@ func verifyPilotZIP(t *testing.T, bundle string) {
 				want := pilotCommand(t, 0, "verify", "--bundle", bundle)
 				if !bytes.Equal(out, want) {
 					t.Fatalf("ZIP and folder verification differ: %s", out)
+				}
+				if compared := pilotCommand(t, 0, "diff", "--before", file, "--after", bundle); !bytes.Contains(compared, []byte(`"remaining": 1`)) {
+					t.Fatalf("ZIP and folder gate changes were not recognized: %s", compared)
 				}
 			}
 		})
@@ -271,6 +296,7 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 		{[]string{"--repository", "Example/Kubewiser-Fixture", "--pr", "17", "--commit", head}, []string{second.ID, first.ID}},
 		{[]string{"--repository", "example/kubewiser-fixture", "--pr", "1"}, nil},
 		{[]string{"--commit", head}, []string{second.ID, first.ID, local.ID}},
+		{[]string{"--head", head, "--limit", "1", "--offset", "1"}, []string{first.ID}},
 		{[]string{"--since", "2999-01-01T00:00:00Z"}, nil},
 	} {
 		data := pilotCommand(t, 0, append([]string{"list", "--root", root}, tc.flags...)...)
@@ -286,6 +312,13 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 			t.Fatalf("unexpected history for %v: %s", tc.flags, data)
 		}
 	}
+	filter := []string{"list", "--root", root, "--repository", "example/kubewiser-fixture", "--pr", "17"}
+	csvOutput := pilotCommand(t, 0, append(slices.Clone(filter), "--format", "csv")...)
+	csvRows, err := csv.NewReader(bytes.NewReader(csvOutput)).ReadAll()
+	if err != nil || len(csvRows) != 3 || csvRows[1][0] != second.ID || csvRows[2][0] != first.ID ||
+		csvRows[1][6] != "2" || csvRows[2][6] != "1" || csvRows[1][8] != head {
+		t.Fatalf("unexpected history CSV: %s (%v)", csvOutput, err)
+	}
 	pilotCommand(t, 2, "list", "--root", root, "--repository", "example/..")
 	pilotCommand(t, 2, "list", "--root", root, "--since", "yesterday")
 	pilotCommand(t, 2, append(slices.Clone(runArgs), "--output", filepath.Join(root, "invalid"), "--github-pr", "17")...)
@@ -295,6 +328,119 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 	raw := pilotRead(t, file)
 	pilotWrite(t, file, bytes.Replace(raw, []byte(second.InputSetSHA256), []byte(strings.Repeat("0", 64)), 1))
 	pilotCommand(t, 2, "verify", "--bundle", bundle)
+}
+
+func TestReviewPilotIncompatibleHistory(t *testing.T) {
+	_, profile, inputs := pilotInputs(t)
+	root := t.TempDir()
+	run := func(name string) string {
+		t.Helper()
+		out := filepath.Join(root, name)
+		args := append([]string{"run"}, inputs...)
+		pilotCommand(t, 1, append(args, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", out)...)
+		return out
+	}
+	base := run("original")
+	legacy := run("legacy")
+	candidate := filepath.Join(legacy, "candidate.json")
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(pilotRead(t, candidate), &rawFields); err != nil {
+		t.Fatal(err)
+	}
+	delete(rawFields, "review_required_path_rows")
+	rewriteCandidate(t, legacy, rawFields)
+	pilotCommand(t, 0, "verify", "--bundle", legacy)
+	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
+	pilotWrite(t, gate, append(pilotRead(t, gate), '\n'))
+	newer := run("candidate")
+	for _, tc := range []struct{ path, reason string }{
+		{legacy, "required_path_rows_unavailable"},
+		{newer, "gate_changed"},
+	} {
+		raw := pilotCommand(t, 0, "diff", "--before", base, "--after", tc.path)
+		var diff reviewbundle.BundleComparison
+		if err := json.Unmarshal(raw, &diff); err != nil || diff.PathComparison != "aggregate_only" ||
+			len(diff.Changes) != 0 || !slices.Contains(diff.Limitations, tc.reason) || diff.After.Candidate.Blocking != 1 {
+			t.Fatalf("unexpected incompatible review comparison: %s (%v)", raw, err)
+		}
+	}
+	rawFields["review_required_path_rows"] = json.RawMessage(`[999999]`)
+	rewriteCandidate(t, legacy, rawFields)
+	pilotFailure(t, "invalid required path row", "verify", "--bundle", legacy)
+	metadata := filepath.Join(newer, "review.json")
+	old := pilotRead(t, metadata)
+	pilotWrite(t, metadata, bytes.Replace(old, []byte(`"schema_version": "v1"`), []byte(`"schema_version": "v99", "new_format_field": 1`), 1))
+	pilotWrite(t, filepath.Join(newer, "future-format.json"), []byte("{}"))
+	var h reviewbundle.History
+	out := pilotCommand(t, 0, "list", "--root", root)
+	if err := json.Unmarshal(out, &h); err != nil || !slices.Equal(h.Unsupported, []string{"candidate"}) ||
+		!slices.Equal(h.Invalid, []string{"legacy"}) || len(h.Entries) != 1 {
+		t.Fatalf("unexpected history classifications: %s (%v)", out, err)
+	}
+}
+
+func TestReviewPilotHistoryPagesWithTiedTimes(t *testing.T) {
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(context.Background(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	var ids []string
+	for _, name := range []string{"normal", "=sheet"} {
+		result, err := prepared.Compare(strings.Repeat("a", 40), strings.Repeat("b", 40),
+			reviewbundle.GitHubRun{}, time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta, err := result.Save(filepath.Join(root, name), []byte("<p>demo</p>"), []byte("<p>demo</p>"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, meta.ID)
+	}
+	slices.Sort(ids)
+	for index, id := range ids {
+		var h reviewbundle.History
+		raw := pilotCommand(t, 0, "list", "--root", root, "--limit", "1", "--offset", fmt.Sprint(index))
+		if err := json.Unmarshal(raw, &h); err != nil || len(h.Entries) != 1 || h.Entries[0].ID != id {
+			t.Fatalf("incorrect history page %d: %s (%v)", index, raw, err)
+		}
+	}
+	csvOutput := pilotCommand(t, 0, "list", "--root", root, "--format", "csv")
+	rows, err := csv.NewReader(bytes.NewReader(csvOutput)).ReadAll()
+	if err != nil || len(rows) != 3 || rows[1][0] != ids[0] || rows[2][0] != ids[1] {
+		t.Fatalf("CSV order differs from JSON: %s (%v)", csvOutput, err)
+	}
+	if rows[1][12] != "'=sheet" && rows[2][12] != "'=sheet" {
+		t.Fatalf("CSV folder name was not escaped: %s", csvOutput)
+	}
+}
+
+func rewriteCandidate(t *testing.T, bundle string, fields map[string]json.RawMessage) {
+	t.Helper()
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta reviewbundle.Metadata
+	metadata := filepath.Join(bundle, "review.json")
+	if err := json.Unmarshal(pilotRead(t, metadata), &meta); err != nil {
+		t.Fatal(err)
+	}
+	for i, art := range meta.Artifacts {
+		if art.Name == "candidate.json" {
+			meta.Artifacts[i].Bytes = len(encoded)
+			meta.Artifacts[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256(encoded))
+		}
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, filepath.Join(bundle, "candidate.json"), encoded)
+	pilotWrite(t, metadata, raw)
 }
 
 func TestReviewPilotManifestList(t *testing.T) {
@@ -369,6 +515,58 @@ func TestReviewPilotGatePreview(t *testing.T) {
 	}
 	pilotWrite(t, proposedFile, []byte(`{"invalid": true}`))
 	pilotCommand(t, 2, args...)
+}
+
+func TestReviewPilotExternalRender(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	const toolConfig = `"rendered_with": {"tool":"kustomize","version":"v5.4.2","arguments_file":"render-args.txt"},`
+	config := string(pilotRead(t, profile))
+	config = strings.Replace(config, `"after": {`, `"after": {`+toolConfig, 1)
+	pilotWrite(t, profile, []byte(config))
+	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
+	config = strings.Replace(config, `"schema_version": "v1"`, `"schema_version": "v2"`, 1)
+	pilotWrite(t, profile, []byte(config))
+	invocation := []byte("build overlays/demo --set example=local-only-value\n")
+	pilotWrite(t, filepath.Join(after, "render-args.txt"), invocation)
+	run := func(code int) (reviewbundle.Metadata, string) {
+		t.Helper()
+		bundle := filepath.Join(t.TempDir(), "external")
+		args := append([]string{"run"}, inputs...)
+		args = append(args, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", bundle)
+		raw := pilotCommand(t, code, args...)
+		var meta reviewbundle.Metadata
+		if err := json.Unmarshal(raw, &meta); err != nil || len(meta.ExternalRenders) != 1 || meta.SchemaVersion != "v2" {
+			t.Fatalf("unexpected external renderer evidence: %s (%v)", raw, err)
+		}
+		pilotCommand(t, 0, "verify", "--bundle", bundle)
+		for _, file := range []string{"review.json", "candidate.json", "summary.md", "review.en.html", "review.ko.html"} {
+			output := pilotRead(t, filepath.Join(bundle, file))
+			if bytes.Contains(output, []byte("local-only-value")) || bytes.Contains(output, []byte("render-args.txt")) {
+				t.Fatalf("disclosed original renderer input in %s", file)
+			}
+		}
+		return meta, bundle
+	}
+
+	blocked, _ := run(1)
+	first := blocked.ExternalRenders[0]
+	if first.Environment != "after" || first.Tool != "kustomize" || first.Version != "v5.4.2" ||
+		first.ArgumentsSHA256 != fmt.Sprintf("%x", sha256.Sum256(invocation)) || len(first.OutputSetSHA256) != 64 {
+		t.Fatalf("unexpected rendered source: %+v", first)
+	}
+	pilotWrite(t, filepath.Join(after, "docs/examples/network-migration/after.yaml"), pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+	passed, bundle := run(0)
+	second := passed.ExternalRenders[0]
+	if second.ArgumentsSHA256 != first.ArgumentsSHA256 || second.OutputSetSHA256 == first.OutputSetSHA256 {
+		t.Fatalf("renderer inputs did not identify output change: %+v to %+v", first, second)
+	}
+	passed.ExternalRenders[0].OutputSetSHA256 = first.OutputSetSHA256
+	raw, err := json.Marshal(passed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, filepath.Join(bundle, "review.json"), raw)
+	pilotFailure(t, "external renderer evidence does not match review inputs", "verify", "--bundle", bundle)
 }
 
 func TestReviewPilotHelmInput(t *testing.T) {
@@ -503,6 +701,14 @@ func pilotCommand(t *testing.T, want int, args ...string) []byte {
 		t.Fatalf("review %s returned %d, want %d: %s\n%s", args[0], code, want, stderr.String(), out.String())
 	}
 	return out.Bytes()
+}
+
+func pilotFailure(t *testing.T, want string, args ...string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if got := Run(append([]string{"review"}, args...), &stdout, &stderr); got != 2 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("wanted review %s error %q, got %d: %s", args[0], want, got, stderr.String())
+	}
 }
 
 func pilotRead(t testing.TB, name string) []byte {

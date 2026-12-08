@@ -8,12 +8,12 @@
 | 02 PR 이벤트와 필수 검사 | [고정 SHA와 기준 정책 회귀](../scripts/verify-pr-review.sh) | 새 커밋 및 fork PR의 실제 체크, 팀이 사용하는 보호 규칙 |
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단과 근거 요약](../internal/reviewbundle/bundle.go) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [팀 인수와 운용 절차](platform-pilot-acceptance.md#관찰-모드에서-차단-모드로-전환) | 실제 팀의 관찰 결과와 전환 담당자 |
-| 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) | 실제 Actions 실행 정보와 산출물 대조 |
-| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷과 출력 해시](../internal/reviewbundle/helm.go) | 실제 팀 차트의 렌더링과 외부에서 생성한 YAML의 출처 |
+| 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) | 실제 Actions 실행 정보와 산출물 대조 |
+| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [관측 기간, 부분 수집 및 흐름 없음 요약](../internal/reviewbundle/evidence.go) | 선택한 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [동일 입력에서의 게이트 변경 미리보기](../internal/reviewbundle/preview.go) | 팀 필수 경로와 정책 규칙 관리 |
-| 09 번들 저장과 이동 | [ZIP 검증](../internal/reviewbundle/archive.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
-| 10 검토 이력과 비교 | [저장소, PR, 커밋, 시점 필터](../internal/reviewbundle/history.go) | 팀 이력에서 두 번들의 상세 변화와 만료 |
+| 09 번들 저장과 이동 | [ZIP과 디렉터리 검증](../internal/reviewbundle/bundle.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
+| 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 입력의 단계별 벤치마크](../internal/cli/review_benchmark_test.go) | 실제 팀 입력의 시간·메모리·취소·재시도 실측 |
 | 12 CLI와 CI 회귀 | [호스팅 CI에 넣은 셸 회귀](../.github/workflows/ci.yml) · [CLI 회귀 테스트](../internal/cli/review_bundle_test.go) | 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
 | 13–18 팀 도입과 공유 서비스 | 첫 파일럿의 운용 결과로 필요 범위를 결정 | 두 번째 팀, 권한·보관 정책, 반복 조회 수요 |
@@ -25,6 +25,15 @@
 `go test -count=1 ./...`과 `go vet ./...`로 기존 CLI와 비교 엔진을 함께 확인한다. `scripts/verify-pr-review.sh`는 Git 체크아웃을 고정해 정상·차단·오류와 기준 정책 선택을 재현한다. `TestReviewPilot` 계열은 ZIP과 디렉터리의 검증 일치, 누락과 변조, 경로 경계, v1 및 v2 형식, 재실행 출처, 파일 목록과 게이트 미리보기를 대조한다.
 
 이번 변경은 Windows amd64 전체 Go 테스트와 vet, Windows 386의 CLI·번들 테스트, 네트워크를 분리한 Linux amd64의 파일럿 테스트를 통과했다. 임시 Git 저장소에서 실제 실행 셸을 재현했고 GitHub Actions YAML의 정적 검사도 통과했다. 호스팅된 첫 PR과 실제 사용자의 보고서 접근은 [파일럿 인수 절차](platform-pilot-acceptance.md)에서 확인한다.
+
+| 작업 | 회귀에서 확인한 증거 |
+| --- | --- |
+| 048 | 기존 로컬 검증기가 새 v1 번들을 검증했다. 현재 검증기는 경로 인덱스가 없는 기존 번들과 새 번들을 모두 읽는다. |
+| 059 | 외부 렌더러와 버전, 인자·출력 해시가 번들에 남고 인자 원문은 번들 파일에 포함되지 않는다. |
+| 084 | 파일 누락, 크기·체크섬 변경, 보고서 판정 불일치에서 서로 다른 오류를 반환한다. |
+| 092·093·099 | 같은 시각의 번들은 검토 ID 순서로 페이지가 나뉜다. JSON과 CSV에서 실행·시도 번호와 후보 SHA를 같은 순서로 읽는다. |
+| 094·095 | 동일 정책의 번들에서 신규·유지·해결 경로를 대조한다. 게이트가 다르거나 과거 번들에 인덱스가 없으면 집계와 제한 사유가 나온다. |
+| 097 | 오류가 있는 번들, 완성 표시가 빠진 번들, 미지원 버전 번들을 서로 구별한다. |
 
 ## 합성 입력 성능 기준
 
