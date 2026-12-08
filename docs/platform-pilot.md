@@ -121,6 +121,8 @@ Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. �
 | 작업이 취소됨 | 해당 실행의 Artifacts에서 업로드 완료 여부를 확인한다. 완료된 번들이 있으면 검증하고, 없으면 팀 보관 위치와 현재 PR의 실행을 확인한다. |
 | 검증할 사본이 없음 | PR의 두 SHA가 같고 GitHub에서 원래 실행을 다시 돌릴 수 있으면 재실행한다. 이미 SHA가 바뀌었거나 재실행 기간이 끝났으면 현재 PR에서 새 검토를 시작한다. 새 번들의 실행·시도 번호를 기록한다. |
 
+보관 기간 만료나 강제 종료 후 정리가 필요하면 진행 중인 검토·전송 작업을 먼저 확인한다. `review list`의 미완성·손상·미지원 항목과 팀 보관 목록을 대조하고, 정리할 ZIP 또는 디렉터리 경로와 검토 ID를 목록에 적는다. 강제 종료로 남은 `.kubewiser-pack-*.tmp` 파일은 해당 내보내기가 종료됐는지 확인한다. 팀의 보존 기준에 따라 승인된 대상만 정리하고 대상과 결과를 기록한다.
+
 팀이 쉘에서 보관 이력을 찾을 때는 각 번들을 검토 ID별 폴더에 풀고 `kubewiser review list --root reports --repository owner/repository --pr 17`을 사용한다. 결과의 실행·시도 번호를 원래 실행과 대조한다. GitHub의 아티팩트 다운로드에는 저장소 읽기 권한이, 재실행에는 쓰기 권한이 필요하다. [아티팩트 다운로드](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) · [워크플로 재실행](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 ## 번들 및 이력
@@ -133,7 +135,21 @@ Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. �
 | `review.ko.html`, `review.en.html` | 후보안의 정책 의도, 관측, 범위와 다음 확인을 보여 주는 정적 보고서 |
 | `summary.md` | PR의 두 판정에 대한 요약 |
 
-받은 ZIP은 `kubewiser review verify --archive review.zip`으로 압축을 풀기 전에 검증할 수 있다. 이력에서 열려면 검토마다 별도 하위 디렉터리에 푼다. ZIP과 각 하위 디렉터리의 최상위에는 `review.json`과 위 다섯 파일이 있어야 한다. 번들 검증은 파일 무결성과 판정 일관성을 확인한다. 제작자 신원은 GitHub 실행 등 원래 배포 경로에서 확인한다. 팀이 신뢰하는 실행의 번들을 열고 공유한다.
+검증된 디렉터리를 ZIP으로 보관하고, 수신한 ZIP을 다시 검증해 이력에 가져올 수 있다. 출력 위치는 기존 파일이나 폴더와 겹치지 않게 지정한다. `pack`은 기존 디렉터리에서 임시 파일을 완성한 뒤 하드 링크로 최종 ZIP을 게시한다.
+
+```sh
+kubewiser review pack --bundle reports/demo-blocked --output demo-blocked.zip
+kubewiser review verify --archive demo-blocked.zip
+mkdir -p imported
+kubewiser review unpack --archive demo-blocked.zip --output imported/demo-blocked
+kubewiser review list --root imported --format html > imported/index.html
+```
+
+ZIP과 각 번들 디렉터리의 최상위에는 `review.json`과 위 다섯 파일이 있어야 한다. `unpack`은 내용을 확인한 뒤 각 파일을 쓰고, 전체 검증이 끝나면 `review.json`을 게시한다. 이력 인덱스와 번들 폴더를 함께 옮기면 상대 링크가 유지된다.
+
+`review verify`는 번들 내부의 해시와 판정 일관성을 확인한다. `pack`이 반환하는 `archive_sha256`은 새 ZIP 전체의 해시다. GitHub에서 받을 때는 실행 Summary에 표시된 아티팩트 해시를 해당 다운로드와 대조할 수 있다. Windows에서는 `Get-FileHash`, macOS와 Linux에서는 `shasum -a 256` 또는 `sha256sum`으로 ZIP 해시를 구한다. 제작자 신원과 실행 출처는 팀이 신뢰하는 원래 Actions 실행에서 확인한다. [GitHub 업로드 아티팩트 출력](https://github.com/actions/upload-artifact#outputs)
+
+외부 수신자가 원본 실행에 접근하지 않고도 출처를 확인해야 한다면 ZIP에 대한 서명이나 GitHub 아티팩트 증명을 검토한다. 승인된 워크플로에서 배포할 ZIP의 해시를 증명하고, 수신자는 허용된 저장소·워크플로를 기준으로 검증한다. GitHub 증명을 사용하는 경우 저장소 지원과 `id-token: write`, `attestations: write` 부여 범위를 먼저 확인한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 로컬 `v1` 프로필 실행은 번들 `v1`을 생성한다. GitHub Actions 또는 `v2` 프로필은 입력 집합 SHA-256이 포함된 번들 `v2`를 생성하고, GitHub 실행인 경우 저장소, PR 번호, 실행 및 시도 번호도 기록한다. 두 시도의 입력 집합 해시가 같으면 분석기에 제공한 프로필·게이트·근거 파일 바이트가 같다. 평가 시점 및 도구 버전은 각 실행의 별도 필드에서 확인한다. 새 검증 명령은 두 번들 버전을 읽는다.
 

@@ -131,13 +131,27 @@ func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, eng
 	if err != nil {
 		return m, err
 	}
-	return m, persistBundle(ctx, dirname, payloads, data, func(file *os.File, contents []byte) error {
-		_, err := file.Write(contents)
-		return err
-	})
+	return m, persistBundle(ctx, dirname, payloads, data, writeBundleBytes)
+}
+
+func writeBundleBytes(file *os.File, contents []byte) error {
+	_, err := file.Write(contents)
+	return err
 }
 
 func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
+	return publishBundleDirectory(ctx, dirname, writePayload, func(write func(string, []byte) error) ([]byte, error) {
+		for i, payload := range payloads {
+			if err := write(reportNames[i], payload); err != nil {
+				return nil, err
+			}
+		}
+		return metadata, nil
+	})
+}
+
+func publishBundleDirectory(ctx context.Context, dirname string, writePayload func(*os.File, []byte) error,
+	populate func(write func(string, []byte) error) ([]byte, error)) error {
 	if err := CheckContext(ctx); err != nil {
 		return err
 	}
@@ -178,10 +192,9 @@ func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metad
 		}
 		return closeErr
 	}
-	for i, payload := range payloads {
-		if err := write(reportNames[i], payload); err != nil {
-			return err
-		}
+	metadata, err := populate(write)
+	if err != nil {
+		return err
 	}
 	if err := write(pendingMetadataFile, metadata); err != nil {
 		return err
@@ -256,11 +269,15 @@ func verifyDirectory(dirname string) (verifiedReview, error) {
 }
 
 func verify(root *os.Root) (verifiedReview, error) {
+	return verifyDirectoryFiles(root, nil)
+}
+
+func verifyDirectoryFiles(root *os.Root, visit func(string, []byte) error) (verifiedReview, error) {
 	return verifyFiles(func(name string, limit int) ([]byte, error) {
 		return readBundleFile(root, name, limit)
 	}, func() error {
 		return checkBundleDirectory(root)
-	})
+	}, visit)
 }
 
 func checkBundleDirectory(root *os.Root) error {
@@ -287,7 +304,7 @@ type verifiedReview struct {
 	gates [2]*network.GateReport
 }
 
-func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error) (verifiedReview, error) {
+func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error, visit func(string, []byte) error) (verifiedReview, error) {
 	var review verifiedReview
 	raw, err := read(metadataFile, maxSettings)
 	if err != nil {
@@ -313,6 +330,11 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 			return review, err
 		}
 	}
+	if visit != nil {
+		if err := visit(metadataFile, raw); err != nil {
+			return review, err
+		}
+	}
 	for _, artifact := range review.Artifacts {
 		raw, err := read(artifact.Name, artifact.Bytes)
 		if err != nil {
@@ -332,6 +354,11 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		}
 		if err != nil {
 			return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
+		}
+		if visit != nil {
+			if err := visit(artifact.Name, raw); err != nil {
+				return review, err
+			}
 		}
 	}
 	return review, nil

@@ -116,6 +116,7 @@ jobs:
       - name: Link the verified bundle from the summary
         env:
           KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+          KW_ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-link
       - name: Recheck pull request revisions before concluding
         env:

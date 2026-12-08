@@ -82,7 +82,10 @@ for lang in en ko; do
   grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
 done
 grep -Fq 'The workflow requests 14 days of artifact retention' "$GITHUB_STEP_SUMMARY"
-KW_ARTIFACT_URL=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22 bash "$runner" artifact-link
+artifact_digest="$(printf '%064d' 17)"
+KW_ARTIFACT_URL=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22 \
+  KW_ARTIFACT_DIGEST="sha256:$artifact_digest" bash "$runner" artifact-link
+grep -Fq "GitHub artifact SHA-256 \`$artifact_digest\`" "$GITHUB_STEP_SUMMARY"
 grep -Fq '[kubewiser-network-review](https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/22)' "$GITHUB_STEP_SUMMARY"
 GITHUB_STEP_SUMMARY="$scratch/no-link.md" KW_ARTIFACT_URL=invalid bash "$runner" artifact-link
 test ! -e "$scratch/no-link.md"

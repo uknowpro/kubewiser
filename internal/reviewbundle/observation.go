@@ -327,5 +327,5 @@ func openObservationBundle(root *os.Root, name string) (verifiedReview, error) {
 		return verifiedReview{}, err
 	}
 	defer file.Close()
-	return verifyArchiveFile(file)
+	return verifyArchiveFile(file, nil)
 }

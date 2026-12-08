@@ -54,7 +54,14 @@ artifact_link() {
     echo '::warning::Could not add the download link. Open the Artifacts section of this run.'
     return
   fi
-  printf '### Download the verified bundle\n\n[kubewiser-network-review](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+  local digest="${KW_ARTIFACT_DIGEST:-}"
+  digest="${digest#sha256:}"
+  {
+    printf '### Download the verified bundle\n\n[kubewiser-network-review](%s)\n' "$url"
+    if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+      printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
+    fi
+  } >> "$GITHUB_STEP_SUMMARY"
 }
 
 evaluate() {

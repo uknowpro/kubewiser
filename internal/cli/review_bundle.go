@@ -17,6 +17,8 @@ const reviewHelp = `Offline PR review
   review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION]
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP
+  review pack --bundle DIR --output NEW_ZIP
+  review unpack --archive ZIP --output NEW_DIR
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
   review observe --plan FILE [--results FILE]
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
@@ -158,6 +160,28 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		} else {
 			metadata, err = reviewbundle.VerifyArchive(*archive)
 		}
+		if err != nil {
+			return fail(err)
+		}
+		return emit(out, errOut, metadata, "json", 0)
+	case "pack", "unpack":
+		output := flags.String("output", "", "new output path")
+		if subcommand == "pack" {
+			bundle := flags.String("bundle", "", "verified bundle directory")
+			if err := parse(bundle, output); err != nil {
+				return parseResult(err)
+			}
+			result, err := reviewbundle.Pack(ctx, *bundle, *output)
+			if err != nil {
+				return fail(err)
+			}
+			return emit(out, errOut, result, "json", 0)
+		}
+		archive := flags.String("archive", "", "verified bundle ZIP")
+		if err := parse(archive, output); err != nil {
+			return parseResult(err)
+		}
+		metadata, err := reviewbundle.Unpack(ctx, *archive, *output)
 		if err != nil {
 			return fail(err)
 		}

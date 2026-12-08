@@ -172,6 +172,8 @@ func verifyPilotZIP(t *testing.T, bundle string) {
 		{name: "missing top-level file", change: "nested/summary.md", code: 2},
 		{name: "duplicate metadata", change: "review.json", code: 2},
 		{name: "modified summary", code: 2},
+		{name: "oversize summary", code: 2},
+		{name: "too many entries", code: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var archive bytes.Buffer
@@ -183,8 +185,11 @@ func verifyPilotZIP(t *testing.T, bundle string) {
 					if tc.change != "" {
 						name = tc.change
 					}
-					if tc.name == "modified summary" {
+					switch tc.name {
+					case "modified summary":
 						data[0] ^= 1
+					case "oversize summary":
+						data = append(data, '\n')
 					}
 				}
 				w, err := z.Create(name)
@@ -195,12 +200,26 @@ func verifyPilotZIP(t *testing.T, bundle string) {
 					t.Fatal(err)
 				}
 			}
+			if tc.name == "too many entries" {
+				if _, err := z.Create("extra.txt"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := z.Close(); err != nil {
 				t.Fatal(err)
 			}
 			file := filepath.Join(parent, tc.name+".zip")
 			pilotWrite(t, file, archive.Bytes())
 			out := pilotCommand(t, tc.code, "verify", "--archive", file)
+			extracted := filepath.Join(parent, tc.name+" unpacked")
+			unpacked := pilotCommand(t, tc.code, "unpack", "--archive", file, "--output", extracted)
+			if tc.code != 0 {
+				if _, err := os.Stat(extracted); !os.IsNotExist(err) {
+					t.Fatalf("invalid ZIP left unpacked data: %v", err)
+				}
+			} else if !bytes.Equal(out, unpacked) {
+				t.Fatalf("unpacked review metadata differs: %s", unpacked)
+			}
 			if tc.code == 0 {
 				want := pilotCommand(t, 0, "verify", "--bundle", bundle)
 				if !bytes.Equal(out, want) {

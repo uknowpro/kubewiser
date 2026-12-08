@@ -18,19 +18,27 @@ func VerifyArchive(filename string) (Metadata, error) {
 }
 
 func verifyArchive(filename string) (verifiedReview, error) {
+	file, err := openArchive(filename)
+	if err != nil {
+		return verifiedReview{}, err
+	}
+	defer file.Close()
+	return verifyArchiveFile(file, nil)
+}
+
+func openArchive(filename string) (*os.File, error) {
 	info, err := os.Stat(filename)
 	if err != nil || !info.Mode().IsRegular() {
-		return verifiedReview{}, fmt.Errorf("review archive must be a readable regular ZIP file")
+		return nil, fmt.Errorf("review archive must be a readable regular ZIP file")
 	}
 	file, err := os.Open(filename)
 	if err != nil {
-		return verifiedReview{}, fmt.Errorf("open review ZIP archive: %w", err)
+		return nil, fmt.Errorf("open review ZIP archive: %w", err)
 	}
-	defer file.Close()
-	return verifyArchiveFile(file)
+	return file, nil
 }
 
-func verifyArchiveFile(file *os.File) (verifiedReview, error) {
+func verifyArchiveFile(file *os.File, visit func(string, []byte) error) (verifiedReview, error) {
 	const directoryReadLimit = 1 << 20
 	maxSize := int64(len(reportNames))*manifest.MaxTotal + maxSettings + directoryReadLimit
 	info, err := file.Stat()
@@ -72,7 +80,7 @@ func verifyArchiveFile(file *os.File) (verifiedReview, error) {
 			return nil, errArtifactSize
 		}
 		return raw, nil
-	}, nil)
+	}, nil, visit)
 }
 
 // Limit ZIP directory parsing separately from the validated payload reads.

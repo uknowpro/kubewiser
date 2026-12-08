@@ -33,7 +33,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 **Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. See the [network review and demo](docs/network-review.md), [optional operator](docs/operator.md), and [14-stage implementation scope](docs/workload-assurance-roadmap.md).
 
-**PR review pilot** runs the existing network gate on baseline and candidate commits and saves verifiable report bundles with a static review history. [PR setup and local demo (Korean)](docs/platform-pilot.md) · [Observation and rollout guide (Korean)](docs/platform-pilot-acceptance.md#관찰-표본-등록과-집계)
+**PR review pilot** runs the existing network gate on baseline and candidate commits and saves verifiable report bundles for ZIP transfer and static review history. [PR setup and local demo (Korean)](docs/platform-pilot.md) · [Observation and rollout guide (Korean)](docs/platform-pilot-acceptance.md#관찰-표본-등록과-집계)
 
 | Feature | What you can do |
 | --- | --- |

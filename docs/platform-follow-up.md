@@ -12,7 +12,7 @@
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
-| 09 번들 저장과 이동 | [ZIP과 디렉터리 검증](../internal/reviewbundle/bundle.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
+| 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) | 실제 팀 입력의 시간·메모리·재시도 실측 |
 | 12 CLI와 CI 회귀 | [호스팅 CI에 넣은 셸 회귀](../.github/workflows/ci.yml) · [CLI 회귀 테스트](../internal/cli/review_bundle_test.go) | 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
@@ -42,11 +42,15 @@
 | 061–066·068·069 | 저장 샘플의 출발 네임스페이스·시간·필터를 기록한다. 빈 캡처·누락·손실·잘린 레코드를 구분하고, 레코드 순서와 주소 가림이 관측 그룹·게이트 판정을 바꾸지 않는지 확인했다. |
 | 077–079 | 예외의 UTC 시작·만료 경계를 재현했다. 오류에는 필수 경로, 규칙 또는 예외 필드의 JSON 위치가 표시된다. |
 | 084 | 파일 누락, 크기·체크섬 변경, 보고서 판정 불일치에서 서로 다른 오류를 반환한다. |
+| 085·087 | ZIP의 추가 파일·중복 경로·크기 초과·손상 데이터를 거부하고 실패한 가져오기 폴더를 정리한다. 기존 v1 ZIP과 새 v2 번들을 검증한다. [ZIP 형식 회귀](../internal/cli/review_bundle_test.go) |
+| 086·098 | Windows amd64에서 만든 v2 번들을 격리 Linux amd64에서 풀고 다시 ZIP으로 만들었다. Windows에 되돌려 여섯 파일과 ZIP SHA-256이 일치함을 확인했다. 이력 폴더를 옮긴 뒤 상대 링크로 같은 HTML을 읽었다. [ZIP과 이동 회귀](../internal/cli/review_transfer_test.go) |
+| 088–090 | ZIP 해시와 실행 출처의 확인 경로를 구분했다. 외부 수신자를 위한 증명 도입 조건과 보관 만료 후 정리 절차를 문서화했다. 호스팅된 ZIP의 독립 검증과 실제 보관 정책은 팀 인수에서 확인한다. |
 | 092·093·099 | 같은 시각의 번들은 검토 ID 순서로 페이지가 나뉜다. JSON과 CSV에서 실행·시도 번호와 후보 SHA를 같은 순서로 읽는다. |
 | 094·095 | 동일 정책의 번들에서 신규·유지·해결 경로를 대조한다. 게이트가 다르거나 과거 번들에 인덱스가 없으면 집계와 제한 사유가 나온다. |
 | 097 | 오류가 있는 번들, 완성 표시가 빠진 번들, 미지원 버전 번들을 서로 구별한다. |
 | 106·107 | 타임아웃과 수동 취소를 별도 메시지로 확인했다. Windows에서 타이머 알림이 늦어져도 완료 표시 전에 마감 시각을 확인한다. 저장 직전 마감이 지났거나 취소된 경우 부분 번들이 제거되는지 검증했다. |
 | 111 | 같은 Hubble 샘플을 직접 비교와 번들 명령으로 실행해 게이트와 흐름 집계가 일치하는지 확인했다. |
+| 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
 
 ## 합성 입력 성능 기준
 
