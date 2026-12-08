@@ -25,7 +25,7 @@
 | 19 분석기 확장 | [기존 분석 범위](../README.ko.md) | 도입 팀이 제출한 입력으로 우선 분석기와 판정 기준 선정 |
 | 20 승인된 클러스터 수집 | [기존 로컬 수집 명령과 범위](../README.ko.md) | 테스트 컨텍스트·네임스페이스·수집 권한 승인 |
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) · [격리 K3s에서 배포 패키지 재현](#배포-패키지로-반복-검토와-입력-복구-재현) | 팀의 반복 검토 수요와 실제 입력·번들 인수 |
-| 22 지표와 알림 | [Operator 메트릭 구성](operator.md) | 지표 대상 흐름, 승인된 수신처, 경보·복구 인수 |
+| 22 지표와 알림 | [Operator 메트릭 구성](operator.md) · [실제 지표의 경보 전달](#실제-operator-지표에서-경보-전달까지) | 팀 배포의 수집 설정과 승인된 수신처 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
 | 24 릴리스 인수 | [라이선스 정리 후 패키지와 Operator 이미지](#라이선스-정리-후-패키지와-operator-이미지) · [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 최종 버전과 공개 범위, 배포용 태그 실행, 게시 파일 다운로드 |
 
@@ -224,6 +224,12 @@ Operator를 중지하고 후보 ConfigMap을 지운 동안 저장 상태가 유�
 Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽었다. 합성 시계열에서 차단 경보와 실행 실패 경보의 발생 및 해결 시점을 각각 대조했고, 수집 실패 상태와 다른 네임스페이스의 시계열은 차단 경보를 발생시키지 않았다. [운영 문서의 평가 시간 질의](operator.md#operator-metrics-in-prometheus)는 표본 평균 `0.25`초를 반환했다. [Prometheus 규칙 테스트](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
 
 작업 218·219의 로컬 검증에서는 같은 Helm 경보 식을 Prometheus `v3.5.1`과 Alertmanager `v0.35.1`에 적용했다. 루프백 시험에서는 `for`를 2초로 줄이고 합성 지표를 수집했다. 동일 경보의 발송 요청 5건이 수락되는 동안 웹훅 한 건만 도착했다. 차단이 해소되자 해결 알림을 받았다. 같은 네임스페이스·Service·경보에 silence를 적용한 동안 발송이 억제됐고, silence를 종료하자 아직 활성인 경보가 다시 전달됐다. 차단을 해제한 뒤 해결 알림을 한 번 받았다. 팀 수신처의 권한, 전달 경로와 담당자 인수는 승인된 환경에서 확인한다. [Alertmanager v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1)
+
+### 실제 Operator 지표에서 경보 전달까지
+
+네트워크를 분리한 K3s `v1.35.0+k3s1`에서 다이제스트 `sha256:0590b48151e279c56287285b5fb35583236aab6fefa228867ec24c4179a04438`로 Operator를 설치했다. Helm이 만든 Service·ServiceMonitor의 셀렉터를 Pod 레이블과 대조하고 PrometheusRule의 규칙 세 개를 읽었다. Prometheus `v3.5.1`에는 해당 Pod의 `/metrics` 주소와 `namespace=demo`, `service=kubewiser-metrics` 레이블을 명시했다. 경보 수식은 유지하고 시험의 `for`는 2초로 설정했다. Alertmanager `v0.35.1`는 루프백 웹훅으로만 전송했다. [Operator 구성](operator.md#openshift-monitoring) · [Prometheus](https://github.com/prometheus/prometheus/releases/tag/v3.5.1) · [Alertmanager](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1)
+
+실제 차단 지표가 1일 때 `KubewiserRequiredPathReviewBlocked` 발생 알림을 한 번 수신했다. 후보 ConfigMap을 통과하는 입력으로 바꾸자 같은 검토 세대에서 후보 리소스 버전이 `372`에서 `385`로 바뀌고 `ReviewComplete`와 차단 0건을 확인했다. Prometheus에서 차단 지표가 0으로 내려갔고 같은 경보의 해제 알림을 한 번 받았다. 팀 인수에서는 실제 수집 설정과 승인된 수신처를 대조한다. [다이제스트 차트 CI](https://github.com/uknowpro/kubewiser/actions/runs/48186722878)
 
 ## Operator 배포 복구 검증
 
