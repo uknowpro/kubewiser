@@ -216,14 +216,17 @@ Summary의 **Review provenance**에서 평가 시각, 도구 버전과 빌드 �
 ./kubewiser review list --root reports --repository owner/repository --pr 17
 ./kubewiser review list --root reports --format html > reports/index.html
 ./kubewiser review list --root reports --repository owner/repository --pr 17 --limit 20 --offset 20 --format csv
-# pr_head_sha에는 해당 PR의 현재 후보 전체 SHA를 지정한다.
-./kubewiser review list --root reports --repository owner/repository --pr 17 --current-head "$pr_head_sha"
+# pr_base_sha와 pr_head_sha에는 PR에서 확인한 현재 기준·후보 전체 SHA를 지정한다.
+./kubewiser review list --root reports --repository owner/repository --pr 17 \
+  --current-head "$pr_head_sha" --current-base "$pr_base_sha"
 ./kubewiser review diff --before reports/previous.zip --after reports/current
 ```
 
 HTML 인덱스의 링크는 인덱스와 번들을 함께 둘 때 동작한다. 이력은 최근 검토부터 표시하며 기본 20개, 최대 100개까지 반환한다. 한 조회에서 최대 2,000개의 항목을 읽고, 최대 두 개의 번들을 동시에 검증한 뒤 정렬한다. 같은 보관 목록을 여러 페이지로 볼 때 `--offset`을 사용한다. `--commit`은 기준 또는 후보 커밋, `--head`는 후보 커밋만, `--since`는 RFC 3339 평가 시점의 하한을 필터링한다. GitHub 실행 번호와 시도 번호로 같은 PR의 재실행을 구별한다. JSON과 CSV는 필터링된 결과를 같은 순서로 출력한다. JSON과 HTML에는 손상, 미완성, 미지원 버전 번들의 목록도 표시한다.
 
-PR에서 확인한 최신 후보의 전체 SHA를 `--current-head`에 지정하면 같은 저장소·PR에서 보관한 각 후보를 `current` 또는 `other`로 표시한다. 이 옵션은 `--repository`와 `--pr`을 함께 받으며 실행·시도 번호, 평가 시각 순서와 기존 필터를 유지한다. `--head`로는 특정 후보만 조회할 수 있다. JSON의 `current_head`는 대조에 사용한 SHA이고, `head_status`는 각 행의 결과다. CSV에는 두 값이 각 행에 추가되며 HTML에서도 확인할 수 있다. 현재 후보만 찾으려면 `--head "$pr_head_sha"`를 함께 사용한다. 후보 SHA는 매 조회 전에 PR에서 확인한다.
+PR에서 확인한 최신 후보의 전체 SHA를 `--current-head`에 지정하면 같은 저장소·PR에서 보관한 각 후보를 `current` 또는 `other`로 표시한다. 이 옵션은 `--repository`와 `--pr`을 함께 받으며 실행·시도 번호, 평가 시각 순서와 기존 필터를 유지한다. `--head`로는 특정 후보만 조회할 수 있다. JSON의 `current_head`는 대조에 사용한 SHA이고, `head_status`는 각 행의 결과다. CSV에는 두 값이 각 행에 추가되며 HTML에서도 확인할 수 있다. 현재 후보만 찾으려면 `--head "$pr_head_sha"`를 함께 사용한다. 기준·후보 SHA는 매 조회 전에 PR에서 확인한다. `gh api repos/OWNER/REPO/pulls/NUMBER --jq '[.base.sha, .head.sha] | @tsv'`는 기준 SHA와 후보 SHA를 이 순서로 출력한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+
+`--current-base`를 `--current-head`와 함께 사용하면 `revision_status`가 두 커밋을 모두 대조한다. `current`는 두 커밋 일치, `other_base`는 기준만 다름, `other_head`는 후보만 다름, `other_base_and_head`는 둘 다 다름을 뜻한다. CSV에는 `current_base`와 `revision_status`가 끝에 추가된다. HTML은 두 SHA와, 번들에 기록된 경우 같은 실행·시도 안의 검사 ID도 표시한다.
 
 후보안이 차단되면 JSON의 `candidate_finding`과 HTML 인덱스에 첫 차단 행, 조건 ID와 다음 확인 항목이 표시된다. 링크는 국문 보고서의 해당 행을 열며, 행 링크가 없는 예전 보고서는 전체 HTML로 연결한다. 다른 후보 차단은 상세 보고서의 **차단 판정**에서 확인한다. 기준안에 차단이 있으면 `baseline_report`와 **기준안 차단 근거**가 `baseline.json`으로 연결된다. 링크는 이력 폴더와 번들을 함께 옮긴 뒤에도 사용할 수 있다.
 

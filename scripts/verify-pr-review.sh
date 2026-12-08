@@ -446,6 +446,9 @@ KW_FIXTURE_BINARY="$KW_BINARY" KW_BINARY="$scratch/bin/review-verification-error
 grep -Fq 'The saved review bundle failed verification.' "$scratch/bundle-verification-failure.md"
 test "$(cat -- "$GITHUB_OUTPUT")" = "$expected_outputs"
 
+KW_OUTPUT="$scratch/prior-base"
+GITHUB_STEP_SUMMARY="$scratch/prior-base.md" bash "$runner" evaluate >/dev/null
+
 sed '/"fail_on"/s/\[.*\]/["target_observed_drop"]/' "$fixtures/ci-gate.json" >"$base_files/ci-gate.json"
 commit_all "$KW_BASE_ROOT" 'Update the trusted base policy'
 KW_BASE_SHA="$(git -C "$KW_BASE_ROOT" rev-parse HEAD)"
@@ -456,4 +459,11 @@ updated_gate_hash="$("${checksum[@]}" -- "$base_files/ci-gate.json")"
 grep -Fq "| \`gate\` | \`${updated_gate_hash%% *}\` |" "$scratch/updated-base.md"
 grep -Fq "Base: \`$KW_BASE_SHA\` · Head: \`$KW_HEAD_SHA\`" "$scratch/updated-base.md"
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
+
+mkdir -- "$scratch/revision-history"
+cp -R -- "$scratch/prior-base" "$KW_OUTPUT" "$scratch/revision-history/"
+"$KW_BINARY" review list --root "$scratch/revision-history" --repository "$KW_GITHUB_REPOSITORY" --pr "$KW_GITHUB_PR" \
+  --current-head "$KW_HEAD_SHA" --current-base "$KW_BASE_SHA" >"$scratch/revision-history.json"
+grep -Fq '"revision_status": "current"' "$scratch/revision-history.json"
+grep -Fq '"revision_status": "other_base"' "$scratch/revision-history.json"
 printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, fork head checkout, distinct check artifacts, artifact recovery, trusted policy, and execution errors.\n'

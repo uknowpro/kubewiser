@@ -607,6 +607,80 @@ func TestReviewPilotCurrentHeadHistory(t *testing.T) {
 	pilotFailure(t, validation, append(slices.Clone(query), "--current-head", "HEAD")...)
 }
 
+func TestReviewPilotCurrentRevisionHistory(t *testing.T) {
+	after, profile, _ := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	otherBase, otherHead := strings.Repeat("c", 40), strings.Repeat("d", 40)
+	const repository = "example/kubewiser-fixture"
+	for i, candidate := range []struct {
+		name, base, head string
+		check            uint64
+	}{
+		{"observe", base, head, 51001},
+		{"block", base, head, 51002},
+		{"earlier-head", base, otherHead, 51003},
+		{"earlier-both", otherBase, otherHead, 51004},
+		{"earlier-base", otherBase, head, 51005},
+	} {
+		run := reviewbundle.GitHubRun{Repository: repository, PullRequest: 17, RunID: 442, RunAttempt: 1, CheckRunID: candidate.check}
+		result, err := prepared.Compare(candidate.base, candidate.head, run, time.Date(2026, 12, 8, 0, i, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = result.Save(filepath.Join(root, candidate.name), []byte("<p>demo</p>"), []byte("<p>demo</p>")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	query := []string{"list", "--root", root, "--repository", repository, "--pr", "17", "--current-head", head, "--current-base", base}
+	raw := pilotCommand(t, 0, query...)
+	var history reviewbundle.History
+	want := []string{"other_base", "other_base_and_head", "other_head", "current", "current"}
+	if err := json.Unmarshal(raw, &history); err != nil || history.CurrentBase != base || history.CurrentHead != head || len(history.Entries) != len(want) {
+		t.Fatalf("unexpected revision history: %s (%v)", raw, err)
+	}
+	for i, entry := range history.Entries {
+		if entry.RevisionStatus != want[i] || entry.GitHub == nil || entry.GitHub.CheckRunID != uint64(51005-i) {
+			t.Fatalf("incorrect revision classification or check ID: %+v", entry)
+		}
+	}
+	if history.Entries[0].HeadStatus != "current" || history.Entries[0].RevisionStatus != "other_base" {
+		t.Fatalf("a record with the current head and another base lost its revision status: %+v", history.Entries[0])
+	}
+
+	csvOutput := pilotCommand(t, 0, append(slices.Clone(query), "--format", "csv")...)
+	rows, err := csv.NewReader(bytes.NewReader(csvOutput)).ReadAll()
+	if err != nil || len(rows) != len(want)+1 || len(rows[0]) != 18 ||
+		!slices.Equal(rows[0][14:], []string{"current_head", "head_status", "current_base", "revision_status"}) {
+		t.Fatalf("revision annotations changed the earlier CSV columns: %s (%v)", csvOutput, err)
+	}
+	for i, row := range rows[1:] {
+		if row[14] != head || row[16] != base || row[17] != want[i] {
+			t.Fatalf("CSV differs from the revision history: %s", csvOutput)
+		}
+	}
+
+	html := pilotCommand(t, 0, append(slices.Clone(query), "--format", "html")...)
+	html = bytes.ReplaceAll(html, []byte("\n"), nil)
+	if bytes.Count(html, []byte("<br>현재 기준·후보")) != 2 || bytes.Contains(html, []byte("<br>현재 후보")) {
+		t.Fatalf("the history presented an old base as a current review: %s", html)
+	}
+	for _, text := range []string{base, otherBase, "<br>다른 기준</td>", "<br>다른 후보</td>", "<br>다른 기준·후보</td>", "검사 51001", "검사 51002"} {
+		if !bytes.Contains(html, []byte(text)) {
+			t.Fatalf("the history is missing %q: %s", text, html)
+		}
+	}
+	const validation = "requires --current-base as a full lower-case Git commit ID with --current-head"
+	pilotFailure(t, validation, "list", "--root", root, "--repository", repository, "--pr", "17", "--current-base", base)
+	pilotFailure(t, validation, append(slices.Clone(query[:len(query)-1]), "HEAD")...)
+}
+
 func TestReviewPilotRulesetProvenance(t *testing.T) {
 	_, _, inputs := pilotInputs(t)
 	root := t.TempDir()

@@ -179,7 +179,7 @@ The Actions summary shows the resource, declaration location, evaluated policies
 
 Use a v2 profile for explicit manifest lists, manifest directories, local Helm charts or provenance declared for externally rendered manifests. Run `review preview-gate` to see how a proposed policy changes required paths, blocking rules and exceptions on the same inputs.
 
-Use `review list --current-head` with the repository, PR number and its current candidate SHA to distinguish saved reviews of that revision from other revisions and reruns. [Review history](docs/platform-pilot.md#번들-및-이력)
+Use `review list --current-base` and `--current-head` with the repository and PR number to identify saved reviews that match both commits. The HTML history shows the check ID when the bundle records it. [Review history](docs/platform-pilot.md#번들-및-이력)
 
 The reusable GitHub Actions workflow checks out the exact PR head and evaluates the policy from the PR's base commit. In `observe` mode a gate block is recorded and the check passes. In `block` mode the gate determines the check result. Input and execution errors fail the check in both modes. Each check publishes its own archive, including when both modes run together. For a GitHub download, use `review verify --archive ZIP --expect FILE` with data from the original run summary. `review observe` uses the check ID to distinguish checks within one run attempt. It compares each check conclusion with the verified gate and summarizes recorded wait times.
 

@@ -16,6 +16,10 @@ func (h History) WriteCSV(out io.Writer) error {
 	if includeHeadStatus {
 		header = append(header, "current_head", "head_status")
 	}
+	includeRevisionStatus := h.CurrentBase != ""
+	if includeRevisionStatus {
+		header = append(header, "current_base", "revision_status")
+	}
 	if err := w.Write(header); err != nil {
 		return err
 	}
@@ -29,6 +33,9 @@ func (h History) WriteCSV(out io.Writer) error {
 			entry.BeforeRef, entry.AfterRef, entry.Baseline, entry.Candidate, entry.Status, csvCell(entry.Directory), entry.Report}
 		if includeHeadStatus {
 			row = append(row, h.CurrentHead, entry.HeadStatus)
+		}
+		if includeRevisionStatus {
+			row = append(row, h.CurrentBase, entry.RevisionStatus)
 		}
 		if err := w.Write(row); err != nil {
 			return err

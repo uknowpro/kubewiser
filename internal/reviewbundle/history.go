@@ -28,6 +28,7 @@ type HistoryEntry struct {
 	BeforeRef        string          `json:"before_ref"`
 	AfterRef         string          `json:"after_ref"`
 	HeadStatus       string          `json:"head_status,omitempty"`
+	RevisionStatus   string          `json:"revision_status,omitempty"`
 	BaselineReport   string          `json:"baseline_report,omitempty"`
 	CandidateFinding *HistoryFinding `json:"candidate_finding,omitempty"`
 }
@@ -41,15 +42,17 @@ type HistoryFinding struct {
 }
 
 type HistoryFilter struct {
-	Project, Status, Repository, Commit, Head, CurrentHead string
-	PullRequest                                            uint64
-	Since                                                  time.Time
-	Limit, Offset                                          int
+	Project, Status, Repository, Commit, Head string
+	CurrentBase, CurrentHead                  string
+	PullRequest                               uint64
+	Since                                     time.Time
+	Limit, Offset                             int
 }
 
 type History struct {
 	SchemaVersion string         `json:"schema_version"`
 	CurrentHead   string         `json:"current_head,omitempty"`
+	CurrentBase   string         `json:"current_base,omitempty"`
 	Entries       []HistoryEntry `json:"entries"`
 	Invalid       []string       `json:"invalid"`
 	Incomplete    []string       `json:"incomplete,omitempty"`
@@ -79,6 +82,12 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 			return history, fmt.Errorf("history requires --current-head as a full lower-case Git commit ID with --repository and --pr")
 		}
 		history.CurrentHead = filter.CurrentHead
+	}
+	if filter.CurrentBase != "" {
+		if filter.CurrentHead == "" || !refPattern.MatchString(filter.CurrentBase) {
+			return history, fmt.Errorf("history requires --current-base as a full lower-case Git commit ID with --current-head, --repository and --pr")
+		}
+		history.CurrentBase = filter.CurrentBase
 	}
 	if err := CheckContext(ctx); err != nil {
 		return history, err
@@ -152,6 +161,19 @@ func ListContext(ctx context.Context, dirname string, filter HistoryFilter) (His
 			entry.HeadStatus = "other"
 			if entry.AfterRef == history.CurrentHead {
 				entry.HeadStatus = "current"
+			}
+		}
+		if history.CurrentBase != "" {
+			sameBase, sameHead := entry.BeforeRef == history.CurrentBase, entry.AfterRef == history.CurrentHead
+			switch {
+			case sameBase && sameHead:
+				entry.RevisionStatus = "current"
+			case sameHead:
+				entry.RevisionStatus = "other_base"
+			case sameBase:
+				entry.RevisionStatus = "other_head"
+			default:
+				entry.RevisionStatus = "other_base_and_head"
 			}
 		}
 		if finding := entry.CandidateFinding; finding != nil {
@@ -273,9 +295,20 @@ var historyHTML = template.Must(template.New("history").Parse(`<!doctype html>
 <title>Kubewiser 검토 이력</title>
 <style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:64rem;padding:1.5rem;margin:auto}section{overflow:auto}table{border-collapse:collapse;width:100%}th,td{padding:.7rem;text-align:left;border-bottom:1px solid #8888;white-space:nowrap}</style>
 </head><body><main><h1>Kubewiser 검토 이력</h1>
+{{if .CurrentBase}}<p>비교에 사용한 PR 기준 커밋 <code>{{.CurrentBase}}</code></p>{{end}}
 {{if .CurrentHead}}<p>비교에 사용한 PR 후보 커밋 <code>{{.CurrentHead}}</code></p>{{end}}
-{{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th><th scope="col">후보 커밋</th><th scope="col">기준</th><th scope="col">후보</th><th scope="col">보고서</th></tr></thead>
-<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}<br>실행 {{.RunID}} · 시도 {{.RunAttempt}}{{end}}</td><td><code title="{{.AfterRef}}">{{slice .AfterRef 0 12}}</code>{{if eq .HeadStatus "current"}}<br>현재 후보{{else if eq .HeadStatus "other"}}<br>다른 후보{{end}}</td><td>{{.Baseline}}{{if .BaselineReport}}<br><a href="{{.BaselineReport}}">기준안 차단 근거</a>{{end}}</td><td>{{.Candidate}}{{with .CandidateFinding}}<br><a href="{{.Report}}">후보 {{.Row}}번 행 · <code>{{.Condition}}</code></a>{{if .NextCheck}}<br>다음 확인 <code>{{.NextCheck}}</code>{{end}}{{end}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
+{{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th>{{if .CurrentBase}}<th scope="col">기준 커밋</th>{{end}}<th scope="col">후보 커밋</th><th scope="col">기준 판정</th><th scope="col">후보 판정</th><th scope="col">보고서</th></tr></thead>
+<tbody>{{range .Entries}}<tr>
+<td><time datetime="{{.Time}}">{{.Time}}</time></td>
+<td>{{.Project}}{{with .GitHub}}<br>{{.Repository}} #{{.PullRequest}}<br>실행 {{.RunID}} · 시도 {{.RunAttempt}}{{if .CheckRunID}}<br>검사 {{.CheckRunID}}{{end}}{{end}}</td>
+{{if $.CurrentBase}}<td><code title="{{.BeforeRef}}">{{slice .BeforeRef 0 12}}</code></td>{{end}}
+<td><code title="{{.AfterRef}}">{{slice .AfterRef 0 12}}</code>{{if .RevisionStatus}}
+{{if eq .RevisionStatus "current"}}<br>현재 기준·후보{{else if eq .RevisionStatus "other_base"}}<br>다른 기준{{else if eq .RevisionStatus "other_head"}}<br>다른 후보{{else}}<br>다른 기준·후보{{end}}
+{{else if eq .HeadStatus "current"}}<br>현재 후보{{else if eq .HeadStatus "other"}}<br>다른 후보{{end}}</td>
+<td>{{.Baseline}}{{if .BaselineReport}}<br><a href="{{.BaselineReport}}">기준안 차단 근거</a>{{end}}</td>
+<td>{{.Candidate}}{{with .CandidateFinding}}<br><a href="{{.Report}}">후보 {{.Row}}번 행 · <code>{{.Condition}}</code></a>{{if .NextCheck}}<br>다음 확인 <code>{{.NextCheck}}</code>{{end}}{{end}}</td>
+<td><a href="{{.Report}}">{{.ID}}</a></td>
+</tr>{{end}}</tbody></table></section>
 {{else}}<p>조건에 맞는 검토 결과가 없습니다.</p>{{end}}
 {{if .Invalid}}<h2>검증에 실패한 번들</h2><ul>{{range .Invalid}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{if .Incomplete}}<h2>완성 표시가 없는 번들</h2><ul>{{range .Incomplete}}<li>{{.}}</li>{{end}}</ul>{{end}}
