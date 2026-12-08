@@ -142,7 +142,8 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 		t.Fatalf("recovered review omitted expected evidence: %+v", success)
 	}
 	run(time.Minute+time.Second, "ReviewComplete")
-	if gets != 6 || updates != 2 || c.Metrics.attempts != 2 {
+	if gets != 6 || updates != 2 || c.Metrics.attempts != 2 || c.Metrics.completed != 1 ||
+		c.Metrics.evaluations != 2 || c.Metrics.evaluationSeconds <= 0 {
 		t.Fatalf("duplicate reconcile reached the API: %d gets, %d updates", gets, updates)
 	}
 	request.SetGeneration(2)
@@ -154,7 +155,7 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 	failed := run(time.Minute+3*time.Second, "ReviewFailed")
 	if failed.ObservedGeneration != 2 || failed.LastSuccess == nil || !failed.LastSuccess.Equal(success.LastSuccess) ||
 		failed.GateResourceVersion != "" || failed.GateBlocking != 0 || c.Metrics.failures != 1 ||
-		failed.Conditions[0].Status != metav1.ConditionFalse {
+		c.Metrics.completed != 2 || c.Metrics.evaluations != 4 || failed.Conditions[0].Status != metav1.ConditionFalse {
 		t.Fatalf("failed review kept stale findings or lost its last success: %+v", failed)
 	}
 }

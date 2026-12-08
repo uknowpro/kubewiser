@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 )
@@ -42,11 +43,14 @@ func (m *metricSnapshot) add(s Status) {
 }
 
 type Metrics struct {
-	mu       sync.Mutex
-	snapshot metricSnapshot
-	syncOK   bool
-	attempts uint64
-	failures uint64
+	mu                sync.Mutex
+	snapshot          metricSnapshot
+	syncOK            bool
+	attempts          uint64
+	completed         uint64
+	failures          uint64
+	evaluations       uint64
+	evaluationSeconds float64
 }
 
 func (m *Metrics) publish(snapshot metricSnapshot) {
@@ -64,12 +68,19 @@ func (m *Metrics) syncFailed() {
 	m.syncOK = false
 }
 
-func (m *Metrics) attempt(failed bool) {
+func (m *Metrics) attempt(reason string, duration time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.attempts++
-	if failed {
+	switch reason {
+	case "ReviewComplete":
+		m.completed++
+	case "ReviewFailed", "InvalidSpec":
 		m.failures++
+	}
+	if reason != "InvalidSpec" {
+		m.evaluations++
+		m.evaluationSeconds += duration.Seconds()
 	}
 }
 
@@ -84,7 +95,9 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	s, attempts, failures, syncOK := m.snapshot, m.attempts, m.failures, m.syncOK
+	s, syncOK := m.snapshot, m.syncOK
+	attempts, completed, failures := m.attempts, m.completed, m.failures
+	evaluations, evaluationSeconds := m.evaluations, m.evaluationSeconds
 	m.mu.Unlock()
 	ok := 0
 	if syncOK {
@@ -101,4 +114,6 @@ func (m *Metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# TYPE kubewiser_review_sync_success gauge\nkubewiser_review_sync_success %d\n", ok)
 	fmt.Fprintf(w, "# TYPE kubewiser_review_attempts_total counter\nkubewiser_review_attempts_total %d\n", attempts)
 	fmt.Fprintf(w, "# TYPE kubewiser_review_failures_total counter\nkubewiser_review_failures_total %d\n", failures)
+	fmt.Fprintf(w, "# TYPE kubewiser_review_completed_total counter\nkubewiser_review_completed_total %d\n", completed)
+	fmt.Fprintf(w, "# TYPE kubewiser_review_evaluation_duration_seconds summary\nkubewiser_review_evaluation_duration_seconds_sum %g\nkubewiser_review_evaluation_duration_seconds_count %d\n", evaluationSeconds, evaluations)
 }

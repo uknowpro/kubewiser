@@ -143,12 +143,15 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	status.CurrentResourceVersion, status.TargetResourceVersion, status.GateResourceVersion = "", "", ""
 	status.RemainingRows, status.GateBlocking = 0, 0
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, ObservedGeneration: status.ObservedGeneration, LastTransitionTime: metav1.NewTime(now)}
+	var evaluationTime time.Duration
 	if specErr != nil || interval < 30 || interval > 86400 || len(validation.IsDNS1123Subdomain(spec.CurrentConfigMap)) > 0 ||
 		len(validation.IsDNS1123Subdomain(spec.TargetConfigMap)) > 0 {
 		condition.Reason, condition.Message = "InvalidSpec", "Use two local ConfigMap names and a supported interval."
 	} else {
 		evalCtx, cancel := context.WithTimeout(ctx, reviewTimeout)
+		started := time.Now()
 		err := c.evaluate(evalCtx, spec, &status, now)
+		evaluationTime = time.Since(started)
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -165,7 +168,7 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	}
 	apimeta.SetStatusCondition(&status.Conditions, condition)
 	if c.Metrics != nil {
-		c.Metrics.attempt(condition.Reason == "ReviewFailed" || condition.Reason == "InvalidSpec")
+		c.Metrics.attempt(condition.Reason, evaluationTime)
 	}
 	value, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
 	if err != nil {

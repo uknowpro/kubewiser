@@ -59,4 +59,17 @@ With User Workload Monitoring enabled, set `monitoring.enabled=true` for the nam
 
 Each alert rule filters on the scrape target's namespace and Service. Helm releases with the same name in different namespaces evaluate their own targets.
 
+### Operator metrics in Prometheus
+
+The counters reset when the Operator process restarts. Use `increase` for counts over an interval. A completed evaluation can report a policy block, so the completed counter and the current blocking gauge describe separate outcomes. The evaluation timer covers ConfigMap reads and analysis after the request passes spec validation. It excludes the status update. An attempt that finds missing inputs contributes its elapsed time.
+
+| Question | PromQL for the `demo` release target |
+| --- | --- |
+| How many evaluations finished in 15 minutes? | `increase(kubewiser_review_completed_total{namespace="demo",service="kubewiser-metrics"}[15m])` |
+| How many reviews failed to execute in 15 minutes? | `increase(kubewiser_review_failures_total{namespace="demo",service="kubewiser-metrics"}[15m])` |
+| How many required decisions are currently blocked? | `kubewiser_review_blocking_decisions{namespace="demo",service="kubewiser-metrics"}` |
+| What was the average evaluation time over five minutes? | `rate(kubewiser_review_evaluation_duration_seconds_sum{namespace="demo",service="kubewiser-metrics"}[5m]) / rate(kubewiser_review_evaluation_duration_seconds_count{namespace="demo",service="kubewiser-metrics"}[5m])` |
+
+The timer exports the sum and count in Prometheus summary format. The samples carry no project, PR, workload, or destination dimensions. [Prometheus duration queries](https://prometheus.io/docs/practices/histograms/#count-and-sum-of-observations)
+
 Review the metrics and rules in the OpenShift Observe pages. For end-to-end acceptance, run the demo with a gate, confirm the metric and alert state, and verify delivery through the site's configured Alertmanager routing. This chart leaves notification receivers under cluster administration. The console and the CLI HTML report cover the initial workflow; a Console plugin is a future extension for repeated cross-run exploration.
