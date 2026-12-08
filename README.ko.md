@@ -178,7 +178,7 @@ v2 프로필은 매니페스트 파일 목록과 디렉터리, 로컬 Helm 차�
 
 저장소, PR 번호, 현재 후보 SHA를 `review list --current-head`로 지정하면 보관 이력에서 현재 후보와 다른 후보를 구별하고 실행·시도 번호를 확인할 수 있습니다. [검토 이력 사용법](docs/platform-pilot.md#번들-및-이력)
 
-재사용 GitHub Actions 워크플로는 PR 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하고 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. 입력 오류와 실행 오류는 두 모드 모두에서 검사를 실패시킵니다. 같은 실행에서 관찰·차단 검사를 함께 호출하면 검사별 ZIP을 제공합니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON과 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`는 검사 ID로 같은 실행 시도의 관찰·차단을 구별합니다. 검사 결론을 검증된 게이트와 대조하고 기록한 대기 시간도 집계합니다.
+재사용 GitHub Actions 워크플로는 PR 후보 SHA로 체크아웃하고 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하고 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. 입력 오류와 실행 오류는 두 모드 모두에서 검사를 실패시킵니다. 같은 실행에서 관찰·차단 검사를 함께 호출하면 검사별 ZIP을 제공합니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON과 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`는 검사 ID로 같은 실행 시도의 관찰·차단을 구별합니다. 검사 결론을 검증된 게이트와 대조하고 기록한 대기 시간도 집계합니다.
 
 [프로필과 CI 적용](docs/platform-pilot.md) · [다운로드와 리뷰어 인수](docs/platform-pilot-acceptance.md) · [24단계 진행 기록](docs/platform-follow-up.md)
 

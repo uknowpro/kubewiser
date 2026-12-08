@@ -16,6 +16,7 @@
 
 - PR 링크와 기준·후보 커밋 SHA를 기록한다.
 - 고정된 재사용 워크플로 커밋과 기준 브랜치의 프로필 경로를 확인한다.
+- 승인된 공개 fork PR에서 후보 체크아웃 로그의 SHA를 PR 후보 및 `review.json`의 `after_ref`와 대조한다. 동일한 기준 정책과 후보 SHA로 관찰·차단 검사를 기록한다. GitHub의 fork 실행 승인 여부와 승인 후 검사 시작 시각도 기록한다. [GitHub fork PR 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 - Actions 실행·시도와 검사 ID, 최종 검사 결과, 아티팩트 이름, 번들의 검토 ID와 해시를 기록한다.
 - 후보가 프로필이나 게이트를 수정한 경우에도 실행이 기준 정책을 사용했는지 대조한다. 실행 Summary의 **Review provenance**와 검증 명령이 출력한 `review.json`의 `inputs`에서 `profile`과 `gate` 해시를 찾는다. 같은 기준 SHA로 체크아웃한 두 파일의 실제 바이트를 `sha256sum`, `shasum -a 256` 또는 `Get-FileHash`로 계산해 대조한다. 다음 PR에서 기준 파일이 바뀌면 새 기준 SHA와 새 해시를 기록한다.
 - Summary의 도구 버전, 빌드 커밋과 UTC 평가 시각을 `review.json`과 대조한다. **Network review ruleset**은 `baseline.json`과 `candidate.json`의 `analysis_ruleset`과 대조한다. 적용한 프로젝트 정책은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)

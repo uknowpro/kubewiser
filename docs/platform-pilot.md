@@ -136,6 +136,8 @@ Hubble 흐름의 UUID가 유효하면 캡처별로 UUID가 있는 흐름 레코�
 
 워크플로는 기존 `contents: read` 권한으로 PR 상태와 기준 브랜치, 두 커밋을 분석 전과 검사 결론 직전에 확인한다. 조회에서 PR이 닫혔거나 기준·후보가 바뀐 경우 실행은 성공 처리되지 않는다. 후보가 바뀐 경우 최신 PR 실행을 확인하고, 기준 브랜치만 전진한 경우 PR 브랜치를 갱신해 새 실행을 만든다. 같은 PR에서 기준 브랜치·두 SHA·프로필·모드가 같은 실행끼리만 중복 실행을 취소한다. GH API 상태를 확인할 수 없는 경우 워크플로는 실행 오류로 처리한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
+후보 체크아웃은 PR 이벤트의 `pull_request.head.sha`로 고정한다. 공개 fork PR에서 가져온 후보도 분석 전에 두 체크아웃 SHA를 이벤트와 대조하고 기준 커밋의 정책을 적용한다. [actions/checkout v6의 PR 후보 체크아웃](https://github.com/actions/checkout/tree/v6#checkout-pull-request-head-commit-instead-of-merge-commit)
+
 기준 또는 후보 체크아웃이 실패하면 Summary에 실패한 쪽과 SHA를 표시한다. 해당 체크아웃 로그에서 저장소 접근 권한과 가져오기 오류를 확인한다. 체크아웃 가능한 상태로 복구했고 PR의 두 SHA가 같으면 재실행한다. SHA가 바뀌었으면 현재 PR의 새 검토를 확인한다.
 
 마지막 PR 리비전 확인이 통과하면 실행 Summary에서 다운로드 링크와 검증용 JSON을 확인할 수 있다. 확인에 실패한 실행의 Summary에는 원인이 표시된다. 먼저 업로드된 ZIP은 Artifacts에서 찾을 수 있으며, ZIP에 기록된 리비전의 검토 근거로 사용한다. Summary의 **Artifact name**과 Artifacts의 `kubewiser-network-review-attempt-<시도 번호>-check-<검사 ID>`를 대조한다. 같은 실행에서 여러 검사가 번들을 만들더라도 각 검사 ID로 ZIP을 구별할 수 있다. 관찰·차단 모드 모두 완성된 번들을 업로드하며 요청하는 보존 기간은 14일이다. 같은 실행을 다시 돌리면 실행 번호를 유지하고 시도 번호와 아티팩트 이름이 바뀐다. [GitHub 실행 및 시도 번호](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context) · [GitHub 검사 ID](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)

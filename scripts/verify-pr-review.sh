@@ -70,10 +70,47 @@ printf 'This candidate policy is deliberately invalid.\n' >"$head_files/ci-gate.
 printf 'This candidate profile is deliberately invalid.\n' >"$head_files/review-profile.json"
 commit_all "$KW_HEAD_ROOT" 'Blocked candidate with ignored candidate policy and profile'
 KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
+
+# Reproduce the SHA-only, shallow checkout using a base remote whose
+# advertised branch does not contain the fork commit.
+pr_origin="$scratch/pr-origin.git"
+git init -q --bare "$pr_origin"
+git -C "$pr_origin" fetch -q --no-tags "$KW_BASE_ROOT" HEAD:refs/heads/main
+git -C "$pr_origin" fetch -q --no-tags "$KW_HEAD_ROOT" HEAD:refs/pull/17/head
+test "$(git -C "$pr_origin" rev-parse refs/heads/main)" = "$KW_BASE_SHA"
+test "$(git -C "$pr_origin" rev-parse refs/pull/17/head)" = "$KW_HEAD_SHA"
+expect_exit 1 git -C "$pr_origin" merge-base --is-ancestor "$KW_HEAD_SHA" refs/heads/main
+merge_sha="$(git -C "$pr_origin" -c user.name='Kubewiser fixture' -c user.email='fixture@example.invalid' \
+  -c commit.gpgsign=false commit-tree "$KW_HEAD_SHA^{tree}" -p "$KW_BASE_SHA" -p "$KW_HEAD_SHA" -m 'Synthetic PR merge')"
+git -C "$pr_origin" update-ref refs/pull/17/merge "$merge_sha"
+
+checkout_pinned_pr_commit() {
+  local dir="$1" sha="$2"
+  git init -q "$dir"
+  git -C "$dir" config core.autocrlf false
+  git -C "$dir" remote add origin "$pr_origin"
+  git -C "$dir" -c protocol.version=2 fetch -q --no-tags --prune --no-recurse-submodules --depth=1 origin "$sha"
+  git -C "$dir" checkout -q --detach "$sha"
+  test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+  test "$(git -C "$dir" rev-parse --is-shallow-repository)" = true
+}
+fork_checkout="$scratch/fork-checkout"
+merge_checkout="$scratch/merge-checkout"
+checkout_pinned_pr_commit "$fork_checkout" "$KW_HEAD_SHA"
+checkout_pinned_pr_commit "$merge_checkout" "$merge_sha"
+cmp -s "$fork_checkout/docs/examples/network-migration/after.yaml" \
+  "$merge_checkout/docs/examples/network-migration/after.yaml"
+KW_HEAD_ROOT="$merge_checkout" KW_OUTPUT="$scratch/rejected-merge" \
+  GITHUB_STEP_SUMMARY="$scratch/merge-revision.md" GITHUB_OUTPUT="$scratch/merge-outputs" \
+  expect_exit 2 bash "$runner" evaluate
+grep -Fq 'The review checkout SHAs do not match the pull request.' "$scratch/merge-revision.md"
+test ! -e "$scratch/rejected-merge"
+test ! -e "$scratch/merge-outputs"
+
 KW_OUTPUT="$scratch/blocked"
 export KW_GITHUB_REPOSITORY=example/kubewiser-fixture KW_GITHUB_PR=17
 export KW_GITHUB_RUN_ID=442 KW_GITHUB_RUN_ATTEMPT=1
-KW_CHECK_RUN_ID=51001 bash "$runner" evaluate >/dev/null
+KW_HEAD_ROOT="$fork_checkout" KW_CHECK_RUN_ID=51001 bash "$runner" evaluate >/dev/null
 grep -qx 'review_code=1' "$GITHUB_OUTPUT"
 grep -qx 'artifact_name=kubewiser-network-review-attempt-1-check-51001' "$GITHUB_OUTPUT"
 expected_outputs="$(cat -- "$GITHUB_OUTPUT")"
@@ -405,4 +442,4 @@ updated_gate_hash="$("${checksum[@]}" -- "$base_files/ci-gate.json")"
 grep -Fq "| \`gate\` | \`${updated_gate_hash%% *}\` |" "$scratch/updated-base.md"
 grep -Fq "Base: \`$KW_BASE_SHA\` · Head: \`$KW_HEAD_SHA\`" "$scratch/updated-base.md"
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
-printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, distinct check artifacts, artifact recovery, trusted policy, and execution errors.\n'
+printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, fork head checkout, distinct check artifacts, artifact recovery, trusted policy, and execution errors.\n'
