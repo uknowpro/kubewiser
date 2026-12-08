@@ -87,6 +87,25 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
 
 빈 네트워크 비교, 근거 부족으로 차단된 비교, 정책 차단이 여러 개 있는 비교를 국문·영문으로 연다. 빈 비교에서는 Tab으로 원본 근거에 도달한 뒤 Enter로 펼친다. 차단이 있으면 Tab으로 각 차단 링크를 선택하고 Enter로 해당 행에 이동한다. 행에서 Tab을 눌러 근거에 초점을 옮기고 Enter로 펼친다. 띄운 행 번호와 차단 조건을 후보 JSON과 대조한다.
 
+## CI 실패 분류와 재현
+
+| 실행 화면 | 확인할 로그와 데이터 |
+| --- | --- |
+| 기준 또는 후보 체크아웃 실패 | **Report an unavailable review checkout**의 실패한 쪽과 SHA를 확인하고 해당 checkout 단계의 가져오기 오류를 읽는다. |
+| PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Recheck pull request revisions before concluding**에서 기준·후보 변경 여부를 확인한다. 현재 PR의 실행과 대조한다. |
+| 입력, 타임아웃, 취소 | **Evaluate and verify the review**에서 역할별 입력 오류와 제한 시간 메시지를 확인한다. GitHub가 작업을 취소했으면 해당 시도의 완료 상태와 마지막 로그를 기록한다. |
+| 정책 차단 | **Conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 기준 행과 근거 위치를 대조한다. |
+| 산출물 업로드 실패 | **Upload the verified bundle**의 전송 로그와 Artifacts를 확인한다. 보관 사본 또는 현재 PR 재실행에서 복구한다. |
+
+CI 매트릭스의 한 환경에서만 실패하면 그 작업의 OS·아키텍처, `.go-version`의 Go 버전, Git 버전, 테스트명과 실행 시도를 기록한다. 같은 환경에서 아래 회귀를 실행하면 원본 저장소 안에 남기지 않고 임시 Git 저장소를 생성한다. 한글과 공백이 있는 긴 경로, UTF-8 프로필, 실제 CRLF 체크아웃, 통과·차단·입력 오류의 종료 코드와 입력 해시를 대조한다.
+
+```sh
+go version
+go env GOOS GOARCH
+git --version
+go test -v -run '^TestReviewPilotGitCheckoutPortability$' -count=1 ./internal/cli
+```
+
 ## 로컬 회귀
 
 새 바이너리를 사용해 실제 워크플로 셸의 평가와 결론 처리를 임시 Git 저장소에서 실행한다. PR 조회 결과를 합성해 기준·후보 변경 및 닫힌 PR 처리도 재현한다. GitHub가 부여한 토큰, 워크플로 등록, 실제 아티팩트 접근 권한은 위 실행별 증거에 해당한다.

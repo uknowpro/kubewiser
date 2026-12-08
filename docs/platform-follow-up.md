@@ -15,7 +15,7 @@
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
-| 12 CLI와 CI 회귀 | [호스팅 CI에 넣은 셸 회귀](../.github/workflows/ci.yml) · [CLI 회귀 테스트](../internal/cli/review_bundle_test.go) | 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
+| 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) | macOS 네이티브, 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
 | 13–18 팀 도입과 공유 서비스 | 첫 파일럿의 운용 결과로 필요 범위를 결정 | 두 번째 팀, 권한·보관 정책, 반복 조회 수요 |
 | 19–23 분석 확장과 운영 | 실제 입력·테스트 클러스터·반복 검토 수요별로 착수 | 분석 우선 영역, 수집 대상, Operator와 모니터링 사용 여부 |
 | 24 릴리스 인수 | 출시 범위의 완료 기준과 증거를 모아 인수 | 릴리스 후보 결정 및 공개 범위 승인 |
@@ -52,7 +52,9 @@
 | 106·107 | 타임아웃과 수동 취소를 별도 메시지로 확인했다. Windows에서 타이머 알림이 늦어져도 완료 표시 전에 마감 시각을 확인한다. 저장 직전 마감이 지났거나 취소된 경우 부분 번들이 제거되는지 검증했다. |
 | 109 | 최대 두 개의 번들을 검증하고 HTML·요약 해시는 고정 버퍼로 계산한다. 같은 판정·시각·ID의 페이지 순서, 손상·미완성·미지원 분류, 취소를 확인했다. [이력 회귀](../internal/cli/review_bundle_test.go) |
 | 111 | 같은 Hubble 샘플을 직접 비교와 번들 명령으로 실행해 게이트와 흐름 집계가 일치하는지 확인했다. |
+| 113·114 | Windows amd64·386과 격리 Linux amd64·arm64에서 같은 Git 체크아웃 회귀를 실행했다. 네 환경 모두 260자를 넘는 한글·공백 경로에서 실제 CRLF 바이트, 종료 코드 0·1·2, 검증된 입력 해시가 일치했다. macOS amd64·arm64는 테스트 바이너리를 교차 컴파일했다. [체크아웃 회귀](../internal/cli/review_checkout_test.go) |
 | 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
+| 119·120 | 체크아웃·PR 변경·입력·정책·업로드 실패별 로그 위치와 매트릭스 한 환경의 실패를 재현하는 Git·Go 명령을 정리했다. [CI 인수 절차](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 
 ## 합성 입력 성능 기준
 
