@@ -9,7 +9,7 @@
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) | 실제 Actions 실행 정보와 산출물 대조 |
-| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록과 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
+| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
@@ -61,6 +61,8 @@ Windows amd64·386과 격리 Linux amd64·arm64에서 패키지 CLI로 PR 검토
 | Windows amd64 릴리스 ZIP | `474636b57d28793c43b3547a46e27c8ed3bcd765e7a25c554432b4a94c388fb0` |
 
 후속 후보 `8e84898`은 깨끗한 체크아웃에서 `v0.0.0-stage24.8e84898`로 다시 패키징했다. 플랫폼별 아카이브 6개, Helm 차트, 데모 ZIP의 체크섬·라이선스와 두 언어의 데모를 검증했다. Windows amd64·386과 격리 Linux amd64·arm64에서 패키지로 검토 ZIP을 생성하고, 실행 파일·빌드 메타데이터·검토 기록의 버전과 커밋 및 두 보고서와 요약의 `network-review/v1`이 일치함을 확인했다. macOS 두 패키지는 아키텍처와 빌드 커밋을 대조했다. [패키지 검증 명령](../scripts/verify-release.sh)
+
+`88d3142`에서 내부 업무용 PolyForm 원문과 기존 MIT 고지를 함께 패키지에 넣었다. 검증용 버전 `v0.0.0-license.88d3142`의 플랫폼별 아카이브 6개와 차트·데모 아카이브에서 두 파일의 원문과 체크섬을 대조했다. [라이선스 적용 범위](../README.ko.md#라이선스)
 
 다음 인수에서 실제 GitHub PR의 Actions 실행, 리뷰어의 ZIP 다운로드, 팀의 관찰 결과를 먼저 확인한다. macOS 실행과 승인된 태그로 게시한 파일의 다운로드는 출시 인수에서 확인한다. 여러 팀의 보관·권한·공유 서비스 범위는 첫 팀의 검토 결과와 다음 팀의 실제 수요를 기준으로 정한다. [파일럿 인수 절차](platform-pilot-acceptance.md)
 
@@ -133,6 +135,7 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 | 047 | 프로필·게이트·번들 형식의 필수 필드와 v1·v2 범위를 정리했다. [검토 파일 형식](platform-pilot.md#검토-파일-형식) |
 | 048 | 기존 로컬 검증기가 새 v1 번들을 검증했다. 현재 검증기는 경로 인덱스가 없는 기존 번들과 새 번들을 모두 읽는다. |
 | 050 | 인수 문서의 관찰 계획·결과 JSON을 실제 CLI에 읽히고 ZIP·디렉터리 번들과 실행 오류를 대조한다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. [문서 예제 회귀](../internal/cli/review_observation_test.go) |
+| 053·060 | `v2` 디렉터리 입력에서 정렬한 상대경로를 파일 역할에 연결한다. 숨김 하위 디렉터리 제외, 확장자, 중복 리소스와 하드 링크, 파일·디렉터리 탐색 한도를 Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. `88d3142`의 기존 v2 CLI로 새 ZIP을 읽어 동일한 검토 요약을 확인했다. [입력 프로필](platform-pilot.md#입력-프로필) · [CLI 회귀](../internal/cli/review_bundle_test.go) |
 | 054·055 | 파일 수 64개와 리소스 수 10,000개의 경계 및 초과를 확인했다. 단일 파일 크기와 목록의 남은 바이트 한도, YAML 문서 수, 중첩 List 제한을 별도로 검증했다. 기본 네임스페이스를 적용한 중복은 두 선언 위치를 표시한다. Windows amd64·386과 격리 Linux amd64·arm64를 통과했다. [한도 회귀](../internal/reviewbundle/manifests_test.go) · [중첩 List 회귀](../internal/manifest/manifest_test.go) |
 | 057·058 | 빠진 로컬 의존성, 호환 버전 부재, 여러 사본, 잠금 버전 차이를 구분한다. 별칭을 사용하는 하위 차트의 CRD·사용자 리소스는 실제 경로를 보존하고, 네트워크 증거는 후보 JSON과 두 HTML에 같은 템플릿 위치를 표시한다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. [렌더러 회귀](../internal/render/helm_test.go) · [파일럿 회귀](../internal/cli/review_bundle_test.go) |
 | 059 | 외부 렌더러와 버전, 인자·출력 해시가 번들에 남고 인자 원문은 번들 파일에 포함되지 않는다. |

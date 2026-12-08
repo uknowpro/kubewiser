@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,13 +17,39 @@ import (
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
 
-const maxManifestFiles = 64
+const (
+	maxManifestFiles            = 64
+	maxManifestDirectoryEntries = 4096
+)
 
 func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role string, src source) (manifest.Set, error) {
 	var set manifest.Set
 	files := []string{src.Manifest}
 	list := src.Manifests != nil
-	if list {
+	switch {
+	case src.ManifestDirectory != "":
+		if src.Manifest != "" || list {
+			return set, fmt.Errorf("%s.manifest_directory cannot be combined with manifest or manifests", role)
+		}
+		if !relativePath(src.ManifestDirectory) {
+			return set, fmt.Errorf("%s.manifest_directory requires a relative directory inside its input root", role)
+		}
+		name := filepath.FromSlash(src.ManifestDirectory)
+		info, err := root.Lstat(name)
+		if err != nil || !info.IsDir() {
+			return set, fmt.Errorf("%s.manifest_directory must be a local directory", role)
+		}
+		dir, err := root.OpenRoot(name)
+		if err != nil {
+			return set, fmt.Errorf("open %s.manifest_directory", role)
+		}
+		defer dir.Close()
+		files, err = manifestDirectoryFiles(ctx, dir, role)
+		if err != nil {
+			return set, err
+		}
+		root, list = dir, true
+	case list:
 		if src.Manifest != "" || len(src.Manifests) == 0 {
 			return set, fmt.Errorf("%s requires one manifest or a nonempty manifest list", role)
 		}
@@ -28,6 +57,8 @@ func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role stri
 			return set, fmt.Errorf("%s.manifests exceeds the %d-file limit (%d files)", role, maxManifestFiles, len(src.Manifests))
 		}
 		files = slices.Clone(src.Manifests)
+	}
+	if list {
 		slices.Sort(files)
 	}
 	seenPaths := map[string]bool{}
@@ -45,8 +76,7 @@ func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role stri
 		if list {
 			inputRole += "." + strconv.Itoa(index+1)
 		}
-		extension := strings.ToLower(filepath.Ext(filename))
-		if extension != ".yaml" && extension != ".yml" && extension != ".json" {
+		if !manifestExtension(filename) {
 			return set, fmt.Errorf("%s must use .yaml, .yml or .json", inputRole)
 		}
 		path := strings.ToLower(filename)
@@ -106,6 +136,75 @@ func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role stri
 		set.Inputs = append(set.Inputs, part.Inputs...)
 	}
 	return set, nil
+}
+
+func manifestExtension(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".yaml", ".yml", ".json":
+		return true
+	default:
+		return false
+	}
+}
+
+func manifestDirectoryFiles(ctx context.Context, root *os.Root, role string) ([]string, error) {
+	directories := []string{"."}
+	var files []string
+	var identities []fs.FileInfo
+	visited := 0
+	for i := 0; i < len(directories); i++ {
+		if err := CheckContext(ctx); err != nil {
+			return nil, err
+		}
+		dir := directories[i]
+		handle, err := root.Open(filepath.FromSlash(dir))
+		if err != nil {
+			return nil, fmt.Errorf("%s.manifest_directory contains an unreadable directory", role)
+		}
+		remaining := maxManifestDirectoryEntries - visited
+		entries, err := handle.ReadDir(remaining + 1)
+		_ = handle.Close()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s.manifest_directory contains an unreadable directory", role)
+		}
+		if len(entries) > remaining {
+			return nil, fmt.Errorf("%s.manifest_directory exceeds the %d-entry limit", role, maxManifestDirectoryEntries)
+		}
+		visited += len(entries)
+		for _, entry := range entries {
+			name := path.Join(dir, entry.Name())
+			if entry.IsDir() {
+				if !strings.HasPrefix(entry.Name(), ".") {
+					directories = append(directories, name)
+				}
+				continue
+			}
+			if !manifestExtension(name) {
+				continue
+			}
+			if !relativePath(name) {
+				return nil, fmt.Errorf("%s.manifest_directory requires portable relative paths", role)
+			}
+			info, err := root.Lstat(filepath.FromSlash(name))
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("%s.manifest_directory requires regular manifest files", role)
+			}
+			if len(files) == maxManifestFiles {
+				return nil, fmt.Errorf("%s.manifest_directory exceeds the %d-file limit", role, maxManifestFiles)
+			}
+			for _, previous := range identities {
+				if os.SameFile(previous, info) {
+					return nil, fmt.Errorf("%s.manifest_directory selects the same file more than once", role)
+				}
+			}
+			files = append(files, name)
+			identities = append(identities, info)
+		}
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%s.manifest_directory contains no .yaml, .yml or .json files", role)
+	}
+	return files, nil
 }
 
 func (run *Prepared) readManifestInput(root *os.Root, filename, side, role string, remaining int) ([]byte, error) {

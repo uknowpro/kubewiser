@@ -172,7 +172,7 @@ profile=docs/examples/network-migration/review-profile.json
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-v2 프로필은 여러 매니페스트 파일, 로컬 Helm 차트와 외부 렌더링 도구의 출처 기록을 지원합니다. `review preview-gate`로 같은 입력을 평가해 제안 정책에서 달라지는 필수 경로, 차단 규칙, 예외를 확인할 수 있습니다.
+v2 프로필은 매니페스트 파일 목록과 디렉터리, 로컬 Helm 차트, 외부 렌더링 도구의 출처 기록을 지원합니다. `review preview-gate`로 같은 입력을 평가해 제안 정책에서 달라지는 필수 경로, 차단 규칙, 예외를 확인할 수 있습니다.
 
 재사용 GitHub Actions 워크플로는 PR 기준 커밋의 정책을 사용합니다. `observe`는 게이트 차단을 기록하고 검사를 통과시킵니다. `block`은 게이트 판정을 검사 결과에 반영합니다. 입력 오류와 실행 오류는 두 모드 모두에서 검사를 실패시킵니다. GitHub에서 받은 ZIP은 원래 실행 요약의 JSON과 `review verify --archive ZIP --expect FILE`로 대조합니다. `review observe`로 표본을 집계할 때도 같은 JSON을 사용할 수 있습니다.
 

@@ -172,7 +172,7 @@ profile=docs/examples/network-migration/review-profile.json
 ./kubewiser review list --root reports --format html > reports/index.html
 ```
 
-Use a v2 profile for multiple manifest files, local Helm charts or provenance declared for externally rendered manifests. Run `review preview-gate` to see how a proposed policy changes required paths, blocking rules and exceptions on the same inputs.
+Use a v2 profile for explicit manifest lists, manifest directories, local Helm charts or provenance declared for externally rendered manifests. Run `review preview-gate` to see how a proposed policy changes required paths, blocking rules and exceptions on the same inputs.
 
 The reusable GitHub Actions workflow evaluates the policy from the PR's base commit. In `observe` mode a gate block is recorded and the check passes. In `block` mode the gate determines the check result. Input and execution errors fail the check in both modes. For a GitHub download, use `review verify --archive ZIP --expect FILE` with data from the original run summary. `review observe` accepts the same JSON when aggregating review cases.
 

@@ -898,6 +898,69 @@ func TestReviewPilotManifestList(t *testing.T) {
 	pilotFailure(t, "first declared in after.manifest.1 document 1", append([]string{"validate"}, inputs...)...)
 }
 
+func TestReviewPilotManifestDirectory(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	const dir = "private-input 렌더 결과"
+	const configMap = "a/extra.JSON"
+	const workloads = "z/workload.YAML"
+	extra := []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"review-settings"}}`)
+	candidate := pilotRead(t, filepath.Join(after, "docs/examples/network-migration/after.yaml"))
+	pilotWrite(t, filepath.Join(after, dir, workloads), candidate)
+	pilotWrite(t, filepath.Join(after, dir, configMap), extra)
+	pilotWrite(t, filepath.Join(after, dir, "notes.txt"), []byte("invalid manifest"))
+	pilotWrite(t, filepath.Join(after, dir, ".private/invalid.yaml"), []byte("invalid manifest"))
+
+	config := strings.Replace(string(pilotRead(t, profile)), `"manifest": "docs/examples/network-migration/after.yaml"`,
+		fmt.Sprintf(`"manifest_directory": %q`, dir), 1)
+	validate := append([]string{"validate"}, inputs...)
+	pilotWrite(t, profile, []byte(config))
+	pilotFailure(t, "require review profile schema_version v2", validate...)
+	config = strings.Replace(config, `"schema_version": "v1"`, `"schema_version": "v2"`, 1)
+	pilotWrite(t, profile, []byte(config))
+	pilotCommand(t, 0, validate...)
+
+	run := func(bundle string) reviewbundle.Metadata {
+		t.Helper()
+		args := append([]string{"run"}, inputs...)
+		raw := pilotCommand(t, 1, append(args, "--before-ref", strings.Repeat("a", 40),
+			"--after-ref", strings.Repeat("b", 40), "--output", bundle)...)
+		var meta reviewbundle.Metadata
+		if err := json.Unmarshal(raw, &meta); err != nil || meta.SchemaVersion != "v2" ||
+			meta.Baseline.Status != "passed" || meta.Candidate.Blocking != 1 {
+			t.Fatalf("unexpected manifest-directory review: %s (%v)", raw, err)
+		}
+		if bytes.Contains(raw, []byte(dir)) || bytes.Contains(pilotRead(t, filepath.Join(bundle, "candidate.json")), []byte(workloads)) {
+			t.Fatal("manifest-directory input paths leaked into reports")
+		}
+		return meta
+	}
+	copyRoot := t.TempDir()
+	bundle := filepath.Join(copyRoot, "directory")
+	meta := run(bundle)
+	first := reviewbundle.InputDigest{Role: "after.manifest.1", SHA256: fmt.Sprintf("%x", sha256.Sum256(extra))}
+	second := reviewbundle.InputDigest{Role: "after.manifest.2", SHA256: fmt.Sprintf("%x", sha256.Sum256(candidate))}
+	if i := slices.Index(meta.Inputs, first); i < 0 || i+1 == len(meta.Inputs) || meta.Inputs[i+1] != second {
+		t.Fatalf("manifest-directory roles did not follow sorted input paths: %+v", meta.Inputs)
+	}
+	archive := filepath.Join(copyRoot, "review.zip")
+	pilotCommand(t, 0, "verify", "--bundle", bundle)
+	pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", archive)
+	pilotCommand(t, 0, "verify", "--archive", archive)
+
+	selector := fmt.Sprintf(`"manifest_directory": %q`, dir)
+	list := fmt.Sprintf(`"manifests": [%q, %q]`, dir+"/"+workloads, dir+"/"+configMap)
+	pilotWrite(t, profile, []byte(strings.Replace(config, selector, list, 1)))
+	explicit := run(filepath.Join(copyRoot, "list"))
+	if !slices.Equal(meta.Inputs[1:], explicit.Inputs[1:]) {
+		t.Fatalf("directory and list inputs differ beyond the profile: %+v, %+v", meta.Inputs, explicit.Inputs)
+	}
+	pilotWrite(t, profile, []byte(strings.Replace(config, selector, selector+", "+list, 1)))
+	pilotFailure(t, "manifest_directory cannot be combined with manifest or manifests", validate...)
+	pilotWrite(t, profile, []byte(config))
+	pilotWrite(t, filepath.Join(after, dir, "z/duplicate.yml"), extra)
+	pilotFailure(t, "first declared in after.manifest.1 document 1", validate...)
+}
+
 func TestReviewPilotGatePreview(t *testing.T) {
 	_, profile, inputs := pilotInputs(t)
 	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")

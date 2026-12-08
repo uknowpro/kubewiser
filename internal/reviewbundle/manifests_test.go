@@ -12,6 +12,64 @@ import (
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
 
+func TestManifestDirectoryLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		extension string
+		limit     int
+		wantFiles int
+		want      string
+	}{
+		{"manifest files", ".YML", maxManifestFiles, maxManifestFiles, "after.manifest_directory exceeds the 64-file limit"},
+		{"all entries", ".txt", maxManifestDirectoryEntries, 1, "after.manifest_directory exceeds the 4096-entry limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.WriteFile("input.yaml", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for i := range tc.limit - 1 {
+				if err := root.WriteFile(fmt.Sprintf("file-%05d%s", i, tc.extension), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if files, err := manifestDirectoryFiles(t.Context(), root, "after"); err != nil || len(files) != tc.wantFiles {
+				t.Fatalf("directory at the limit returned %d manifests: %v", len(files), err)
+			}
+			if err := root.WriteFile("overflow"+tc.extension, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manifestDirectoryFiles(t.Context(), root, "after"); err == nil || err.Error() != tc.want {
+				t.Fatalf("directory limit was not identified: %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestDirectoryRejectsFileAliases(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.yaml")
+	if err := os.WriteFile(first, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(first, filepath.Join(dir, "second.yml")); err != nil {
+		t.Skipf("filesystem does not support test hard link: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := manifestDirectoryFiles(t.Context(), root, "after"); err == nil ||
+		err.Error() != "after.manifest_directory selects the same file more than once" {
+		t.Fatalf("hard-linked manifest was not identified: %v", err)
+	}
+}
+
 func TestManifestByteLimits(t *testing.T) {
 	dir := t.TempDir()
 	input := []byte("a valid-sized fixture\n")
