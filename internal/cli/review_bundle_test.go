@@ -296,6 +296,32 @@ func TestReviewPilotGitHubProvenanceAndHistory(t *testing.T) {
 		if verified := pilotCommand(t, 0, "verify", "--bundle", bundle); !bytes.Equal(data, verified) {
 			t.Fatalf("verifier changed review metadata: %s", verified)
 		}
+		summary := string(pilotRead(t, filepath.Join(bundle, "summary.md")))
+		want := []string{
+			"Base: `" + m.BeforeRef + "` · Head: `" + m.AfterRef + "`",
+			"Kubewiser version: `" + m.ToolVersion + "` · Build commit: `" + m.ToolCommit + "`",
+			"Gate evaluation time (UTC): `" + m.EvaluatedAt.UTC().Format(time.RFC3339Nano) + "`",
+		}
+		for _, input := range m.Inputs {
+			if input.Role == "profile" || input.Role == "gate" {
+				want = append(want, "| `"+input.Role+"` | `"+input.SHA256+"` |")
+			}
+		}
+		if m.GitHub == nil {
+			want = append(want, "Checkout refs: provided by the local caller.")
+			if strings.Contains(summary, "Input set SHA-256:") {
+				t.Fatal("local v1 summary advertised an input set digest")
+			}
+		} else {
+			want = append(want, "Checkout refs: recorded for the linked GitHub Actions attempt.",
+				"Input set SHA-256: `"+m.InputSetSHA256+"`",
+				fmt.Sprintf("/actions/runs/%d/attempts/%d", m.GitHub.RunID, m.GitHub.RunAttempt))
+		}
+		for _, line := range want {
+			if !strings.Contains(summary, line) {
+				t.Fatalf("summary omitted provenance %q: %s", line, summary)
+			}
+		}
 		return m
 	}
 	local := metadata("local")

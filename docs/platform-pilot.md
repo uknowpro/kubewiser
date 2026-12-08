@@ -83,6 +83,20 @@ mkdir -p reports
 
 저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 경로별 `before_observed_verdicts`와 `after_observed_verdicts`는 전달·드롭의 총 레코드 수, 시각을 가진 수, 최초·최종 UTC 시각을 보여 준다. 국문·영문 HTML의 경로 근거에도 같은 값이 표시된다. 시각이 없는 레코드는 관측 건수에 포함되며 Summary에서 별도로 집계한다. 정책 판정은 공급한 정책 인벤토리를 기준으로 하고, Hubble 시각은 저장 레코드가 관측된 시점이다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
 
+### 게이트 조건 식별자
+
+검토 기록에서는 사람이 읽는 설명과 함께 아래 조건 ID를 사용한다. ID와 게이트 SHA-256으로 적용 규칙을 찾고, 도구 빌드 커밋으로 해당 조건의 평가 코드를 확인한다.
+
+| 조건 ID | 차단 근거 |
+| --- | --- |
+| `target_policy_block` | 후보 정책이 경로를 차단함 |
+| `partial_backend_block` | 후보 정책이 일부 서비스 백엔드를 차단함 |
+| `target_evidence_missing` | 후보 경로 또는 정책을 판단할 근거가 부족함 |
+| `cannot_compare` | 경로 매핑이나 입력 범위 때문에 경로를 비교할 수 없음 |
+| `target_observed_drop` | 후보의 저장 흐름에 드롭 관측이 있음 |
+
+하나의 경로에 여러 조건이 해당할 수 있다. 예외는 경로와 조건 ID에 연결한다. 같은 조건 ID의 평가 방식은 도구 빌드에 따라 달라질 수 있으므로 비교 이력에 두 빌드의 출처를 함께 남긴다.
+
 ### Hubble 근거 재수집
 
 같은 경로를 다시 검토할 때는 양쪽에서 출발 워크로드의 네임스페이스와 식별자, 목적지 서비스 또는 Pod, 전송 프로토콜과 목적지 포트를 확인한다. 수집 요청에는 UTC 시작·종료 또는 요청 레코드 수, 출발 네임스페이스와 실제 사용한 필터를 기록한다. 손실이나 릴레이 누락 알림은 원본 JSONL에 함께 보관한다. 각 실행의 수집 요청, 기준·후보 SHA와 검토 ID를 연결하면 기간이 다른 관측을 구별할 수 있다.
@@ -166,6 +180,16 @@ ZIP과 각 번들 디렉터리의 최상위에는 `review.json`과 위 다섯 �
 외부 수신자가 원본 실행에 접근하지 않고도 출처를 확인해야 한다면 ZIP에 대한 서명이나 GitHub 아티팩트 증명을 검토한다. 승인된 워크플로에서 배포할 ZIP의 해시를 증명하고, 수신자는 허용된 저장소·워크플로를 기준으로 검증한다. GitHub 증명을 사용하는 경우 저장소 지원과 `id-token: write`, `attestations: write` 부여 범위를 먼저 확인한다. [GitHub 아티팩트 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 로컬 `v1` 프로필 실행은 번들 `v1`을 생성한다. GitHub Actions 또는 `v2` 프로필은 입력 집합 SHA-256이 포함된 번들 `v2`를 생성하고, GitHub 실행인 경우 저장소, PR 번호, 실행 및 시도 번호도 기록한다. 두 시도의 입력 집합 해시가 같으면 분석기에 제공한 프로필·게이트·근거 파일 바이트가 같다. 평가 시점 및 도구 버전은 각 실행의 별도 필드에서 확인한다. 새 검증 명령은 두 번들 버전을 읽는다.
+
+### 검토 파일 형식
+
+| 파일 | 공통 필수 항목 | 호환 범위 |
+| --- | --- | --- |
+| 입력 프로필 | `schema_version`, `project`, `namespace`, `before`, `after`, `gate` | v1은 각 입력의 단일 `manifest` 경로를 사용한다. v2는 각 입력에 `manifests` 목록이나 `helm`도 사용할 수 있고, 정적 매니페스트에 `rendered_with`를 기록할 수 있다. |
+| 게이트 정책 | 비어 있지 않은 `required`의 워크로드와 목적지 | `fail_on`과 `exceptions`는 선택 사항이다. 게이트는 프로필과 별도 JSON이며 스키마 버전은 프로필에서 관리한다. |
+| 번들의 `review.json` | 형식 버전, 프로젝트와 네임스페이스, 검토 ID, UTC 평가 시각, 두 커밋, 도구 버전·빌드 커밋, 두 판정과 종료 코드, 입력·산출물 해시 | v2는 `input_set_sha256`이 필수다. GitHub 출처를 기록하면 저장소, PR, 실행 번호, 시도 번호를 모두 기록한다. 렌더링을 사용한 v2 번들에는 해당 출처가 들어간다. |
+
+Summary의 **Review provenance**에서 동일한 평가 시각, 도구 버전과 빌드 커밋, 프로필과 게이트 해시를 확인한다. GitHub Actions 실행은 링크된 시도의 체크아웃 로그에서 기준·후보 SHA를 대조한다. 로컬 실행의 SHA는 명령을 호출한 사람이 제공한 값이다. 입력 집합 해시는 같은 역할에 공급한 입력 바이트를 비교하는 값이다. 새 검토를 실행할 때마다 발급되는 검토 ID는 보고서와 해당 실행을 찾는 값이다.
 
 | 계약 | 필수 또는 선택 항목 |
 | --- | --- |

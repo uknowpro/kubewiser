@@ -66,7 +66,8 @@ KW_MODE=block KW_REVIEW_CODE=0 expect_exit 0 bash "$runner" conclude
 
 cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
 printf 'This candidate policy is deliberately invalid.\n' >"$head_files/ci-gate.json"
-commit_all "$KW_HEAD_ROOT" 'Blocked candidate with an ignored candidate policy'
+printf 'This candidate profile is deliberately invalid.\n' >"$head_files/review-profile.json"
+commit_all "$KW_HEAD_ROOT" 'Blocked candidate with ignored candidate policy and profile'
 KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
 KW_OUTPUT="$scratch/blocked"
 export KW_GITHUB_REPOSITORY=example/kubewiser-fixture KW_GITHUB_PR=17
@@ -76,6 +77,22 @@ grep -qx 'review_code=1' "$GITHUB_OUTPUT"
 grep -Fq 'Candidate | failed | 1 | 1' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'https://github.com/example/kubewiser-fixture/actions/runs/442/attempts/1' "$GITHUB_STEP_SUMMARY"
 grep -Fq '"schema_version": "v2"' "$KW_OUTPUT/review.json"
+grep -Fq "Base: \`$KW_BASE_SHA\` · Head: \`$KW_HEAD_SHA\`" "$GITHUB_STEP_SUMMARY"
+checksum=(sha256sum)
+if ! command -v sha256sum >/dev/null; then checksum=(shasum -a 256); fi
+for input in profile gate; do
+  case "$input" in
+    profile) file=review-profile.json ;;
+    gate) file=ci-gate.json ;;
+  esac
+  base_hash="$("${checksum[@]}" -- "$base_files/$file")"
+  head_hash="$("${checksum[@]}" -- "$head_files/$file")"
+  grep -Fq "| \`$input\` | \`${base_hash%% *}\` |" "$GITHUB_STEP_SUMMARY"
+  if grep -Fq "${head_hash%% *}" "$GITHUB_STEP_SUMMARY"; then
+    echo "The review summary used the candidate's $input digest." >&2
+    exit 1
+  fi
+done
 grep -Fq '| 2 | `target_policy_block` |' "$GITHUB_STEP_SUMMARY"
 for lang in en ko; do
   grep -Fq 'href="#review-row-2"' "$KW_OUTPUT/review.$lang.html"
@@ -149,7 +166,10 @@ sed '/"fail_on"/s/\[.*\]/["target_observed_drop"]/' "$fixtures/ci-gate.json" >"$
 commit_all "$KW_BASE_ROOT" 'Update the trusted base policy'
 KW_BASE_SHA="$(git -C "$KW_BASE_ROOT" rev-parse HEAD)"
 KW_OUTPUT="$scratch/updated-base"
-bash "$runner" evaluate >/dev/null
+GITHUB_STEP_SUMMARY="$scratch/updated-base.md" bash "$runner" evaluate >/dev/null
 tail -n 1 "$GITHUB_OUTPUT" | grep -qx 'review_code=0'
+updated_gate_hash="$("${checksum[@]}" -- "$base_files/ci-gate.json")"
+grep -Fq "| \`gate\` | \`${updated_gate_hash%% *}\` |" "$scratch/updated-base.md"
+grep -Fq "Base: \`$KW_BASE_SHA\` · Head: \`$KW_HEAD_SHA\`" "$scratch/updated-base.md"
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
 printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, artifact recovery, trusted policy, and execution errors.\n'

@@ -3,9 +3,12 @@ package reviewbundle
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/uknowpro/kubewiser/internal/manifest"
 )
@@ -29,6 +32,26 @@ func (g GitHubRun) valid() bool {
 func validGitHubRepository(repository string) bool {
 	_, name, _ := strings.Cut(repository, "/")
 	return githubRepository.MatchString(repository) && name != "." && name != ".."
+}
+
+func (r Result) writeProvenanceSummary(out io.Writer) {
+	fmt.Fprint(out, "\n### Review provenance\n\n")
+	if r.GitHub == nil {
+		fmt.Fprint(out, "Checkout refs: provided by the local caller.\n\n")
+	} else {
+		fmt.Fprint(out, "Checkout refs: recorded for the linked GitHub Actions attempt. Compare them with the checkout log for that attempt.\n\n")
+	}
+	fmt.Fprintf(out, "Kubewiser version: `%s` · Build commit: `%s`\n\n", r.ToolVersion, r.ToolCommit)
+	fmt.Fprintf(out, "Gate evaluation time (UTC): `%s`\n\n", r.EvaluatedAt.UTC().Format(time.RFC3339Nano))
+	fmt.Fprint(out, "| Input role | SHA-256 |\n| --- | --- |\n")
+	for _, input := range r.Inputs {
+		if input.Role == "profile" || input.Role == "gate" {
+			fmt.Fprintf(out, "| `%s` | `%s` |\n", input.Role, input.SHA256)
+		}
+	}
+	if r.InputSetSHA256 != "" {
+		fmt.Fprintf(out, "\nInput set SHA-256: `%s`\n", r.InputSetSHA256)
+	}
 }
 
 func inputSetDigest(inputs []InputDigest) string {

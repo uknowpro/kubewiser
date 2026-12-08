@@ -252,6 +252,7 @@ func (r Result) summary() []byte {
 	}
 	writeEvidenceSummary(&summary, r.CandidateReport)
 	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Row numbers above are one-based in `candidate.json`. Review `baseline.json` for existing baseline findings.\n")
+	r.writeProvenanceSummary(&summary)
 	return summary.Bytes()
 }
 
