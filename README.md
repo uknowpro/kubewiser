@@ -39,7 +39,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 | Published `v0.3.0-alpha.3` | Offline inspection, upgrade planning and standalone network comparison with `plan upgrade --network-review`. [Release compatibility](docs/releases.md#pr-review-pilot-compatibility) |
 | Build the current `main` | The [single-repository PR review pilot](#pr-review-pilot), with bilingual HTML, verifiable ZIP bundles, local review history and reusable GitHub Actions checks. |
 
-The next milestone is acceptance on a live GitHub PR with team reviewers. Shared storage, team access controls and a hosted dashboard are later roadmap stages. [24-stage follow-up progress (Korean)](docs/platform-follow-up.md)
+Three synthetic GitHub PRs verified pass, block and invalid-input outcomes, ZIP integrity and candidate and base changes. Team reviewer acceptance is the next milestone. Shared storage, team access controls and a hosted dashboard are later roadmap stages. [GitHub results and 24-stage progress (Korean)](docs/platform-follow-up.md#github-합성-pr-실행-기록)
 
 | Feature | What you can do |
 | --- | --- |

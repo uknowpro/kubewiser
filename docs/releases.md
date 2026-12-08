@@ -34,6 +34,8 @@ Build from the checkout that contains the PR review pilot to use `review run` an
 
 ## GitHub release
 
+To rehearse packaging, open **Actions → Release draft → Run workflow** and select `main`. The run uses version `v0.0.0-release-rehearsal`. It builds and checks the same archive types on the same runners as the tag workflow and retains the packages as a GitHub Actions artifact. Draft creation runs only for a tag push.
+
 Commit and push the release preparation changes first. After reviewing CI:
 
 ```sh

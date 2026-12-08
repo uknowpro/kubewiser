@@ -39,7 +39,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 | 공개 `v0.3.0-alpha.3` | 오프라인 검사, 업그레이드 계획, `plan upgrade --network-review`를 이용한 독립 네트워크 비교. [릴리스 호환 범위](docs/releases.md#pr-review-pilot-compatibility) |
 | 현재 `main` 소스 빌드 | [단일 저장소 PR 검토 파일럿](#pr-review-pilot), 국문·영문 HTML, 검증 가능한 ZIP, 로컬 검토 이력, 재사용 GitHub Actions 검사. |
 
-다음 목표는 실제 GitHub PR에서 팀 리뷰어와 인수 검증을 마치는 것입니다. 공유 저장소, 팀별 권한, 서버형 대시보드는 후속 단계입니다. [24단계 후속 고도화 진행 기록](docs/platform-follow-up.md)
+실제 GitHub의 합성 PR 세 건에서 통과·차단·입력 오류, ZIP 무결성, 후보와 기준의 변경을 검증했습니다. 다음 목표는 팀 리뷰어의 인수입니다. 공유 저장소, 팀별 권한, 서버형 대시보드는 후속 단계입니다. [GitHub 검증 결과와 24단계 진행 기록](docs/platform-follow-up.md#github-합성-pr-실행-기록)
 
 | 기능 | 할 수 있는 일 |
 | --- | --- |
