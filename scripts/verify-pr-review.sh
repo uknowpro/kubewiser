@@ -249,18 +249,50 @@ KW_HEAD_SHA="$KW_BASE_SHA" expect_exit 2 bash "$runner" evaluate
 cp -- "$fixtures/review-profile.json" "$scratch/outside.json"
 KW_PROFILE=../outside.json expect_exit 2 bash "$runner" evaluate
 KW_BASE_ROOT="$scratch/missing" expect_exit 2 bash "$runner" evaluate
-printf 'bad manifest: [\n' >"$head_files/after.yaml"
-commit_all "$KW_HEAD_ROOT" 'Malformed candidate input'
-KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
-for mode in observe block; do
-  KW_MODE="$mode" expect_exit 2 bash "$runner" evaluate
-  test ! -e "$KW_OUTPUT"
-  test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+for invalid_input in missing malformed; do
+  if [[ "$invalid_input" == missing ]]; then
+    rm -- "$head_files/after.yaml"
+  else
+    printf 'bad manifest: [\n' >"$head_files/after.yaml"
+  fi
+  commit_all "$KW_HEAD_ROOT" "$invalid_input candidate input"
+  KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
+  for mode in observe block; do
+    summary="$scratch/$invalid_input-input-$mode.md"
+    GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" expect_exit 2 bash "$runner" evaluate
+    grep -Fq 'Kubewiser could not read or validate the review inputs.' "$summary"
+    test ! -e "$KW_OUTPUT"
+    test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+  done
 done
 
 cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
 commit_all "$KW_HEAD_ROOT" 'Restore the blocked candidate manifests'
 KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
+
+mkdir -- "$scratch/existing-output"
+GITHUB_STEP_SUMMARY="$scratch/bundle-creation-failure.md" KW_OUTPUT="$scratch/existing-output" \
+  expect_exit 2 bash "$runner" evaluate
+grep -Fq 'Kubewiser could not create the review bundle.' "$scratch/bundle-creation-failure.md"
+test ! -e "$scratch/existing-output/review.json"
+test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+
+cat >"$scratch/bin/review-verification-error" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1:$2" == review:verify ]]; then
+  echo 'Injected bundle integrity failure.' >&2
+  exit 2
+fi
+exec "$KW_FIXTURE_BINARY" "$@"
+BASH
+chmod +x "$scratch/bin/review-verification-error"
+KW_FIXTURE_BINARY="$KW_BINARY" KW_BINARY="$scratch/bin/review-verification-error" \
+  GITHUB_STEP_SUMMARY="$scratch/bundle-verification-failure.md" KW_OUTPUT="$scratch/unverified-bundle" \
+  expect_exit 2 bash "$runner" evaluate
+grep -Fq 'The saved review bundle failed verification.' "$scratch/bundle-verification-failure.md"
+test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+
 sed '/"fail_on"/s/\[.*\]/["target_observed_drop"]/' "$fixtures/ci-gate.json" >"$base_files/ci-gate.json"
 commit_all "$KW_BASE_ROOT" 'Update the trusted base policy'
 KW_BASE_SHA="$(git -C "$KW_BASE_ROOT" rev-parse HEAD)"

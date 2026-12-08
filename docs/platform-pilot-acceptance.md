@@ -154,8 +154,9 @@ kubewiser review verify --archive downloaded-review.zip --expect expected-review
 | --- | --- |
 | 기준 또는 후보 체크아웃 실패 | **Report an unavailable review checkout**의 실패한 쪽과 SHA를 확인하고 해당 checkout 단계의 가져오기 오류를 읽는다. |
 | PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Confirm the PR revisions and conclude the check**의 리비전 확인 결과와 Summary를 읽는다. 현재 PR의 실행과 대조한다. |
-| 입력, 타임아웃, 취소 | **Evaluate and verify the review**에서 역할별 입력 오류와 제한 시간 메시지를 확인한다. GitHub가 작업을 취소했으면 해당 시도의 완료 상태와 마지막 로그를 기록한다. |
+| 입력, 타임아웃, 취소 | **Evaluate and verify the review**의 Summary에서 입력 검증, 검토 제한 시간, 취소 중 해당 원인을 확인한다. 역할이나 입력 파일의 오류는 같은 단계의 로그에서 찾는다. GitHub가 먼저 작업을 종료했으면 실행 결론과 마지막 로그를 확인한다. |
 | 정책 차단 | **Confirm the PR revisions and conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 행과 근거 위치를 대조한다. |
+| CI 번들 생성·검증 실패 | **Evaluate and verify the review**의 Summary에서 생성 실패와 무결성 검증 실패를 대조한다. 같은 단계의 로그에서 저장 경로 또는 검증에 실패한 파일을 확인한다. |
 | 로컬 번들 저장·ZIP 작성·가져오기 실패 | CLI의 종료 코드 2와 쓰기 오류가 발생한 파일을 확인한다. `no space left on device`면 출력 볼륨의 여유 공간을 확보하고, `permission denied`면 해당 출력 경로의 쓰기 권한을 복구한다. 같은 입력으로 재실행한 뒤 `review verify`로 무결성을 확인한다. |
 | 산출물 업로드 실패 | **Report a bundle upload failure**에서 분석 판정과 전송 실패를 구별한다. **Upload the verified bundle**의 로그와 해당 시도의 Artifacts를 확인한다. 보관 사본을 검증하거나 두 SHA가 같을 때 기존 실행을 재시도한다. 관찰 집계에는 해당 실행·시도의 실패 유형을 `upload`로 기록한다. |
 

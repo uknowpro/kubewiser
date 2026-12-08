@@ -12,9 +12,16 @@ import (
 	"github.com/uknowpro/kubewiser/internal/reviewbundle"
 )
 
+const (
+	reviewInvalidInputExit   = 3
+	reviewBundleCreationExit = 4
+	reviewTimeoutExit        = 124
+	reviewCanceledExit       = 130
+)
+
 const reviewHelp = `Offline PR review
   review validate --profile FILE --before-root DIR --after-root DIR [--timeout DURATION]
-  review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION]
+  review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION] [--ci-exit-codes]
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP [--expect FILE]
   review pack --bundle DIR --output NEW_ZIP
@@ -23,24 +30,32 @@ const reviewHelp = `Offline PR review
   review observe --plan FILE [--results FILE]
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
   review operator --input SAVED_NETWORKREVIEW_JSON
-Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.`
+Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.
+With --ci-exit-codes, review run also returns 3 for invalid or unreadable inputs, 4 for bundle creation failure, 124 for a deadline and 130 for cancellation.`
 
 func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintln(out, reviewHelp)
 		return 0
 	}
-	fail := func(err error) int {
+	var ciExitCodes bool
+	failWithCode := func(err error, code int) int {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
 			fmt.Fprintln(errOut, "review timed out")
+			code = reviewTimeoutExit
 		case errors.Is(err, context.Canceled):
 			fmt.Fprintln(errOut, "review canceled")
+			code = reviewCanceledExit
 		default:
 			fmt.Fprintln(errOut, err)
 		}
+		if ciExitCodes {
+			return code
+		}
 		return 2
 	}
+	fail := func(err error) int { return failWithCode(err, 2) }
 	subcommand := args[0]
 	flags := flag.NewFlagSet("review "+subcommand, flag.ContinueOnError)
 	flags.SetOutput(errOut)
@@ -78,6 +93,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			output = flags.String("output", "", "new bundle directory")
 			beforeRef = flags.String("before-ref", "", "before commit SHA")
 			afterRef = flags.String("after-ref", "", "after commit SHA")
+			flags.BoolVar(&ciExitCodes, "ci-exit-codes", false, "distinguish input, bundle creation, deadline and cancellation failures")
 			flags.StringVar(&github.Repository, "github-repository", "", "GitHub owner/repository for CI provenance")
 			flags.Uint64Var(&github.PullRequest, "github-pr", 0, "GitHub pull request number")
 			flags.Uint64Var(&github.RunID, "github-run-id", 0, "GitHub Actions run ID")
@@ -104,7 +120,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 		prepared, err := reviewbundle.Prepare(ctx, *profile, *before, *after)
 		if err != nil {
-			return fail(err)
+			return failWithCode(err, reviewInvalidInputExit)
 		}
 		if err := reviewbundle.CheckContext(ctx); err != nil {
 			return fail(err)
@@ -141,7 +157,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 		metadata, err := result.SaveContext(ctx, *output, korean.Bytes(), english.Bytes())
 		if err != nil {
-			return fail(err)
+			return failWithCode(err, reviewBundleCreationExit)
 		}
 		return emit(out, errOut, metadata, "json", metadata.ExitCode)
 	case "verify":

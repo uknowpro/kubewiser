@@ -107,25 +107,34 @@ artifact_failure() {
   } >> "$GITHUB_STEP_SUMMARY"
 }
 
+review_execution_failure() {
+  local reason="$1"
+  printf '%s\n' "$reason" >&2
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '## Kubewiser review execution failed\n\n%s\n\n%s\n' "$reason" \
+      'See the Evaluate and verify the review step for details.' >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
 evaluate() {
   local base head profile result
   local -a provenance=()
   if ! base="$(realpath -e -- "$KW_BASE_ROOT")" || ! head="$(realpath -e -- "$KW_HEAD_ROOT")"; then
-    echo 'Both review checkouts must exist.' >&2
+    review_execution_failure 'Both review checkouts must exist.'
     return 2
   fi
   if [[ "$KW_PROFILE" = /* || -z "$KW_PROFILE" ]]; then
-    echo 'The profile must be a relative path in the base checkout.' >&2
+    review_execution_failure 'The profile must be a relative path in the base checkout.'
     return 2
   fi
-  profile="$(realpath -e -- "$base/$KW_PROFILE")" || return 2
-  if [[ "$profile" != "$base/"* || ! -f "$profile" ]]; then
-    echo 'The profile must resolve to a file inside the base checkout.' >&2
+  if ! profile="$(realpath -e -- "$base/$KW_PROFILE")" ||
+     [[ "$profile" != "$base/"* || ! -f "$profile" ]]; then
+    review_execution_failure 'The profile must resolve to a file inside the base checkout.'
     return 2
   fi
   if [[ "$(git -C "$base" rev-parse HEAD)" != "$KW_BASE_SHA" ||
         "$(git -C "$head" rev-parse HEAD)" != "$KW_HEAD_SHA" ]]; then
-    echo 'The review checkout SHAs do not match the pull request.' >&2
+    review_execution_failure 'The review checkout SHAs do not match the pull request.'
     return 2
   fi
 
@@ -135,13 +144,20 @@ evaluate() {
       --github-run-id "${KW_GITHUB_RUN_ID:-}" --github-run-attempt "${KW_GITHUB_RUN_ATTEMPT:-}")
   fi
   result=0
-  "$KW_BINARY" review run --profile "$profile" --before-root "$base" --after-root "$head" \
+  "$KW_BINARY" review run --ci-exit-codes --profile "$profile" --before-root "$base" --after-root "$head" \
     --before-ref "$KW_BASE_SHA" --after-ref "$KW_HEAD_SHA" --output "$KW_OUTPUT" "${provenance[@]}" || result=$?
-  if [[ "$result" != 0 && "$result" != 1 ]]; then
-    echo 'Kubewiser could not complete the review.' >&2
+  case "$result" in
+    0|1) ;;
+    3) review_execution_failure 'Kubewiser could not read or validate the review inputs.'; return 2 ;;
+    4) review_execution_failure 'Kubewiser could not create the review bundle.'; return 2 ;;
+    124) review_execution_failure 'Kubewiser reached its review deadline.'; return 2 ;;
+    130) review_execution_failure 'The review process was canceled.'; return 2 ;;
+    *) review_execution_failure 'Kubewiser could not complete the review.'; return 2 ;;
+  esac
+  if ! "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null; then
+    review_execution_failure 'The saved review bundle failed verification.'
     return 2
   fi
-  "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
   {
     cat -- "$KW_OUTPUT/summary.md"
     printf '\n%s\n' 'The workflow requests 14 days of artifact retention. If the upload was interrupted or the bundle expired, look for a verified team archive for the recorded run and attempt. Rerun the workflow if the original attempt is eligible and the PR revisions still match. Use a new review if either revision changed.'

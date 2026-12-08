@@ -295,6 +295,7 @@ func TestReviewPilotInvalidInputs(t *testing.T) {
 		output := filepath.Join(t.TempDir(), "output")
 		args := append(inputArgs, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", output)
 		pilotCommand(t, 2, append([]string{"run"}, args...)...)
+		pilotCommand(t, 3, append([]string{"run", "--ci-exit-codes"}, args...)...)
 		if _, err := os.Stat(output); !os.IsNotExist(err) {
 			t.Fatalf("failed run created a bundle: %v", err)
 		}
@@ -979,14 +980,17 @@ func TestReviewPilotCancellationAndDeadline(t *testing.T) {
 		ctx     context.Context
 		options []string
 		want    string
+		code    int
 	}{
-		{canceled, nil, "review canceled"},
-		{context.Background(), []string{"--timeout", "1ns"}, "review timed out"},
-		{context.Background(), []string{"--timeout", "-1s"}, "review timeout cannot be negative"},
+		{canceled, nil, "review canceled", 2},
+		{canceled, []string{"--ci-exit-codes"}, "review canceled", 130},
+		{context.Background(), []string{"--timeout", "1ns"}, "review timed out", 2},
+		{context.Background(), []string{"--ci-exit-codes", "--timeout", "1ns"}, "review timed out", 124},
+		{context.Background(), []string{"--timeout", "-1s"}, "review timeout cannot be negative", 2},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := RunContext(tc.ctx, append(slices.Clone(run), tc.options...), &stdout, &stderr)
-		if code != 2 || strings.TrimSpace(stderr.String()) != tc.want || stdout.Len() != 0 {
+		if code != tc.code || strings.TrimSpace(stderr.String()) != tc.want || stdout.Len() != 0 {
 			t.Fatalf("unexpected %s result (%d): %s %s", tc.want, code, stderr.String(), stdout.String())
 		}
 		if _, err := os.Stat(out); !os.IsNotExist(err) {
