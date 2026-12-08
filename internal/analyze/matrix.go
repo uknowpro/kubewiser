@@ -12,14 +12,15 @@ import (
 // MatrixRow separates inspection coverage from a compatibility verdict.
 // It intentionally contains no raw manifest values.
 type MatrixRow struct {
-	Topic    string `json:"topic"`
-	Resource string `json:"resource,omitempty"`
-	Current  string `json:"current"`
-	Target   string `json:"target"`
-	Status   string `json:"status"`
-	Evidence string `json:"evidence"`
-	Action   string `json:"action"`
-	Required bool   `json:"required,omitempty"`
+	Topic      string `json:"topic"`
+	Resource   string `json:"resource,omitempty"`
+	Current    string `json:"current"`
+	Target     string `json:"target"`
+	Status     string `json:"status"`
+	Evidence   string `json:"evidence"`
+	Action     string `json:"action"`
+	Required   bool   `json:"required,omitempty"`
+	NetworkRow int    `json:"network_row,omitempty"`
 }
 
 func BuildMatrix(p *Plan) {

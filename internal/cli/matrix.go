@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -42,6 +43,9 @@ var matrixLabels = map[string][2]string{
 	"policy_allow_unchanged":                   {"Policy allowance unchanged", "정책상 허용 유지"},
 	"needs_target_evidence":                    {"Target evidence required", "대상 근거 확인 필요"},
 	"partial_backend_block":                    {"Partial backend block", "일부 백엔드 차단"},
+	"target_policy_block":                      {"Target policy block", "대상 정책 차단"},
+	"target_evidence_missing":                  {"Target evidence missing", "대상 근거 누락"},
+	"target_observed_drop":                     {"Observed target drop", "대상 트래픽 드롭 관측"},
 	"target_only":                              {"Target only", "대상 환경에서만 확인"},
 	"current_only":                             {"Current only", "현재 환경에서만 확인"},
 	"required_missing":                         {"Required dependency missing", "필수 의존성 근거 없음"},
@@ -127,22 +131,50 @@ func matrixValue(value, lang string) string {
 	}
 	return value
 }
+func networkRowNumber(value any) int64 {
+	number, _ := value.(json.Number)
+	row, _ := number.Int64()
+	return row
+}
+
+func networkGateHTML(b *strings.Builder, root map[string]any, lang string) {
+	rows := list(root["gate_blocking_rows"])
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(b, `<section aria-labelledby="network-gate-heading"><h2 id="network-gate-heading">%s</h2><ul>`, tr(lang, "Blocking decisions", "차단 판정"))
+	for _, item := range rows {
+		decision := obj(item)
+		row := networkRowNumber(decision["row"])
+		if row > 0 {
+			fmt.Fprintf(b, `<li><a href="#review-row-%d">%s %d · %s</a></li>`, row,
+				tr(lang, "Candidate row", "후보 행"), row, htmlCell(matrixLabel(str(decision, "condition"), lang)))
+		}
+	}
+	b.WriteString("</ul></section>")
+}
+
 func matrixHTML(b *strings.Builder, root map[string]any, lang string) {
 	rows := groupedMatrix(root)
 	if len(rows) == 0 {
 		return
 	}
 	fmt.Fprintf(b, `<section><h2>%s</h2><p class="table-note">%s</p>`, tr(lang, "Manifest and environment review matrix", "Manifest · 환경 전체 검토 매트릭스"), tr(lang, "Grouped coverage review; merged cells share a topic group or resource, never a verdict. Missing evidence stays visible. Proposed manifests are not applied state; raw field values are omitted.", "그룹·리소스만 셀 병합하며 판정은 항목별로 유지합니다. 입력 부족도 표시합니다. 변경 후 manifest는 제안 상태이며 필드 원문 값은 생략합니다."))
-	b.WriteString(`<style>#review-matrix{table-layout:fixed;font-size:12px}#review-matrix th,#review-matrix td{padding:7px 8px;overflow-wrap:anywhere}#review-matrix thead th:nth-child(1){width:9%}#review-matrix thead th:nth-child(2){width:14%}#review-matrix thead th:nth-child(3){width:16%}#review-matrix thead th:nth-child(4){width:14%}#review-matrix thead th:nth-child(5){width:19%}#review-matrix thead th:nth-child(6){width:15%}#review-matrix thead th:nth-child(7){width:13%}#review-matrix .matrix-group{vertical-align:middle;background:#e6edf5;color:#23415c}#review-matrix .matrix-resource{vertical-align:middle;background:#f3f6fa;font-weight:400}#review-matrix .group-start>*{border-top:2px solid #a9b9ca}#review-matrix .resource{font-size:11px}#review-matrix .matrix-topic{font-weight:600}</style>`)
+	b.WriteString(`<style>#review-matrix{table-layout:fixed;font-size:12px}#review-matrix th,#review-matrix td{padding:7px 8px;overflow-wrap:anywhere}#review-matrix thead th:nth-child(1){width:9%}#review-matrix thead th:nth-child(2){width:14%}#review-matrix thead th:nth-child(3){width:16%}#review-matrix thead th:nth-child(4){width:14%}#review-matrix thead th:nth-child(5){width:19%}#review-matrix thead th:nth-child(6){width:15%}#review-matrix thead th:nth-child(7){width:13%}#review-matrix .matrix-group{vertical-align:middle;background:#e6edf5;color:#23415c}#review-matrix .matrix-resource{vertical-align:middle;background:#f3f6fa;font-weight:400}#review-matrix .group-start>*{border-top:2px solid #a9b9ca}#review-matrix .resource{font-size:11px}#review-matrix .matrix-topic{font-weight:600}#review-matrix tr:target>td{background:#fff0d1}#review-matrix tr:focus-visible{outline:2px solid #245eb0;outline-offset:-2px}</style>`)
+	showNetworkRows := len(list(root["gate_blocking_rows"])) > 0
 	tableHead(b, "review-matrix", []string{tr(lang, "Group", "그룹"), tr(lang, "Resource / pool", "리소스 / 노드풀"), tr(lang, "Topic / field", "항목 / 필드"), "As-Is", "To-Be", tr(lang, "Verdict", "판정"), tr(lang, "Details", "상세")})
 	for i, row := range rows {
 		r := row.value
 		newGroup := i == 0 || rows[i-1].group != row.group
+		networkRow := networkRowNumber(r["network_row"])
+		b.WriteString("<tr")
 		if newGroup {
-			b.WriteString(`<tr class="group-start">`)
-		} else {
-			b.WriteString(`<tr>`)
+			b.WriteString(` class="group-start"`)
 		}
+		if networkRow > 0 {
+			fmt.Fprintf(b, ` id="review-row-%d" tabindex="-1"`, networkRow)
+		}
+		b.WriteString(">")
 		if newGroup {
 			n := 1
 			for i+n < len(rows) && rows[i+n].group == row.group {
@@ -163,6 +195,9 @@ func matrixHTML(b *strings.Builder, root map[string]any, lang string) {
 			fmt.Fprintf(b, `<td class="matrix-resource" rowspan="%d"><span class="resource">%s</span></td>`, n, htmlCell(label))
 		}
 		fmt.Fprintf(b, `<td><span class="matrix-topic">%s</span>`, htmlCell(matrixTopic(r, lang)))
+		if networkRow > 0 && showNetworkRows {
+			fmt.Fprintf(b, `<div class="resource">%s %d</div>`, tr(lang, "Candidate row", "후보 행"), networkRow)
+		}
 		if row.field != "" {
 			fmt.Fprintf(b, `<div class="resource">%s</div>`, htmlCell(row.field))
 		}

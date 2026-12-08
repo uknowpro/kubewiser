@@ -1,6 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+freshness() {
+  local response
+  local -a current
+  if [[ ! "${KW_GITHUB_REPOSITORY:-}" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ||
+        ! "${KW_GITHUB_PR:-}" =~ ^[1-9][0-9]*$ || -z "${KW_BASE_BRANCH:-}" ||
+        ! "${KW_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ || ! "${KW_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Missing or invalid pull request identity.' >&2
+    return 2
+  fi
+  if ! response="$(gh api --hostname github.com "repos/$KW_GITHUB_REPOSITORY/pulls/$KW_GITHUB_PR" \
+      --jq '[.state, .base.ref, .base.sha, .head.sha] | .[]')"; then
+    echo 'Could not verify the current pull request. Check connectivity and contents: read for the workflow token.' >&2
+    return 2
+  fi
+  mapfile -t current <<< "$response"
+  if [[ "${#current[@]}" != 4 || ! "${current[2]}" =~ ^[0-9a-f]{40}$ ||
+        ! "${current[3]}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'GitHub did not return the current pull request revisions.' >&2
+    return 2
+  fi
+  if [[ "${current[0]}" != open ]]; then
+    echo 'The pull request is no longer open.' >&2
+    return 2
+  fi
+  if [[ "${current[1]}" != "$KW_BASE_BRANCH" || "${current[2]}" != "$KW_BASE_SHA" ]]; then
+    echo 'The base branch or commit changed. Update the pull request and start a review for the new revisions.' >&2
+    return 2
+  fi
+  if [[ "${current[3]}" != "$KW_HEAD_SHA" ]]; then
+    echo 'The candidate commit changed. Use the review run for the latest commit.' >&2
+    return 2
+  fi
+}
+
 evaluate() {
   local base head profile result
   local -a provenance=()
@@ -49,7 +83,8 @@ conclude() {
 }
 
 case "${1:-}" in
+  freshness) freshness ;;
   evaluate) evaluate ;;
   conclude) conclude ;;
-  *) echo 'Expected evaluate or conclude.' >&2; exit 2 ;;
+  *) echo 'Expected freshness, evaluate or conclude.' >&2; exit 2 ;;
 esac

@@ -79,7 +79,7 @@ func NetworkMatrix(report network.Comparison) []MatrixRow {
 			action += " · Verify target routing, firewall rules and CNI address translation"
 		}
 		rows = append(rows, MatrixRow{
-			Topic: "network-dependency", Resource: strings.TrimPrefix(ref.Workload.ID(), "/"),
+			Topic: "network-dependency", Resource: strings.TrimPrefix(ref.Workload.ID(), "/"), NetworkRow: index + 1,
 			Current: networkMatrixSide(row.Before, row.BeforeObservation), Target: networkMatrixSide(row.After, row.AfterObservation),
 			Status: row.Status, Evidence: strings.Join(details, " · "), Action: action, Required: row.Required,
 		})

@@ -83,6 +83,7 @@ mkdir -p reports
 name: Network change review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 permissions:
   contents: read
 jobs:
@@ -93,11 +94,21 @@ jobs:
       mode: observe
 ```
 
-`observe`에서는 정책 차단도 검토 결과로 기록하고, 실행 오류는 검사 실패로 처리한다. 기준안과 예상 차단안이 각각 의도대로 평가되고 팀이 파일럿 산출물을 확인한 뒤 `block`과 브랜치의 필수 검사를 구성한다. 정책·프로필·호출 워크플로 변경은 코드 소유자 검토를 받도록 지정한다. 기준 브랜치에 반영된 정책 변경은 다음 검토부터 사용한다. 이 예제는 PR의 기준·후보 커밋을 비교하며 병합 큐를 사용하는 저장소는 별도 `merge_group` 검사가 필요하다. [GitHub 재사용 워크플로](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub 필수 워크플로 규칙](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+`observe`에서는 정책 차단도 검토 결과로 기록하고, 실행 오류는 검사 실패로 처리한다. 기준안과 예상 차단안이 각각 의도대로 평가되고 팀이 파일럿 산출물을 확인한 뒤 `block`과 브랜치의 필수 검사를 구성한다. 기준 브랜치에 반영된 정책 변경은 다음 검토부터 사용한다. 이 예제는 PR의 기준·후보 커밋을 비교하며 병합 큐를 사용하는 저장소는 별도 `merge_group` 검사가 필요하다. [GitHub 재사용 워크플로](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [GitHub 필수 워크플로 규칙](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+
+기준 브랜치의 `.github/CODEOWNERS`에 실제 팀 계정과 프로젝트 경로를 지정한다. 브랜치 규칙에서 코드 소유자 승인을 요구하면 아래 파일을 수정하는 PR에 같은 검토 기준을 적용할 수 있다. [GitHub CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+
+```text
+/.github/workflows/network-review.yml @YOUR-ORG/network-reviewers
+/docs/examples/network-migration/review-profile.json @YOUR-ORG/network-reviewers
+/docs/examples/network-migration/ci-gate.json @YOUR-ORG/network-reviewers
+```
+
+워크플로는 기존 `contents: read` 권한으로 PR 상태와 기준 브랜치, 두 커밋을 분석 전과 검사 결론 직전에 확인한다. 조회에서 PR이 닫혔거나 기준·후보가 바뀐 경우 실행은 성공 처리되지 않는다. 후보가 바뀐 경우 최신 PR 실행을 확인하고, 기준 브랜치만 전진한 경우 PR 브랜치를 갱신해 새 실행을 만든다. 같은 PR에서 기준 브랜치·두 SHA·프로필·모드가 같은 실행끼리만 중복 실행을 취소한다. GH API 상태를 확인할 수 없는 경우 워크플로는 실행 오류로 처리한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
 검토가 끝나면 실행의 Summary에서 두 게이트를, Artifacts에서 `kubewiser-network-review`를 확인한다. 관찰·차단 모드 모두 완성된 번들을 업로드하고 보존일은 14일이다. 팀의 장기 보관이 필요하면 접근 권한을 설정한 저장소에 ZIP을 내려받아 보관한다.
 
-Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. 후보 차단 행은 `candidate.json`의 1부터 시작하는 행 번호로 찾는다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md)
+Summary는 필수 경로의 신규·유지·해결 차단 수를 표시한다. 다운로드한 국문·영문 HTML의 **차단 판정**에서 해당 후보 행으로 이동하고 **근거**를 펼쳐 다음 조치를 확인한다. 행 번호는 `candidate.json`의 1부터 시작하는 행 번호와 같다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md)
 
 ## 번들 및 이력
 

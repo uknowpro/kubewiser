@@ -76,10 +76,41 @@ grep -qx 'review_code=1' "$GITHUB_OUTPUT"
 grep -Fq 'Candidate | failed | 1 | 1' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'https://github.com/example/kubewiser-fixture/actions/runs/442/attempts/1' "$GITHUB_STEP_SUMMARY"
 grep -Fq '"schema_version": "v2"' "$KW_OUTPUT/review.json"
+grep -Fq '| 2 | `target_policy_block` |' "$GITHUB_STEP_SUMMARY"
+for lang in en ko; do
+  grep -Fq 'href="#review-row-2"' "$KW_OUTPUT/review.$lang.html"
+  grep -Fq 'id="review-row-2" tabindex="-1"' "$KW_OUTPUT/review.$lang.html"
+done
 KW_MODE=observe KW_REVIEW_CODE=1 expect_exit 0 bash "$runner" conclude
 KW_MODE=block KW_REVIEW_CODE=1 expect_exit 1 bash "$runner" conclude
 KW_MODE=unknown KW_REVIEW_CODE=1 expect_exit 2 bash "$runner" conclude
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
+
+# The CLI is stubbed at the API boundary so these cases never contact GitHub.
+export KW_BASE_BRANCH=main
+export KW_FIXTURE_PR="$scratch/pull-response"
+mkdir -- "$scratch/bin"
+cat >"$scratch/bin/gh" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" == 6 && "$1" == api && "$2" == --hostname && "$3" == github.com &&
+   "$4" == repos/example/kubewiser-fixture/pulls/17 && "$5" == --jq &&
+   "$6" == '[.state, .base.ref, .base.sha, .head.sha] | .[]' ]]
+cat -- "$KW_FIXTURE_PR"
+BASH
+chmod +x "$scratch/bin/gh"
+export PATH="$scratch/bin:$PATH"
+printf '%s\n' open main "$KW_BASE_SHA" "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
+bash "$runner" freshness
+KW_HEAD_SHA="$KW_BASE_SHA" expect_exit 2 bash "$runner" freshness
+KW_BASE_SHA="$KW_HEAD_SHA" expect_exit 2 bash "$runner" freshness
+KW_BASE_BRANCH=release expect_exit 2 bash "$runner" freshness
+printf '%s\n' closed main "$KW_BASE_SHA" "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
+expect_exit 2 bash "$runner" freshness
+printf '%s\n' open main null "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
+expect_exit 2 bash "$runner" freshness
+rm -- "$KW_FIXTURE_PR"
+expect_exit 2 bash "$runner" freshness
 
 KW_OUTPUT="$scratch/invalid"
 KW_HEAD_SHA="$KW_BASE_SHA" expect_exit 2 bash "$runner" evaluate
@@ -92,4 +123,15 @@ KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
 expect_exit 2 bash "$runner" evaluate
 test ! -e "$KW_OUTPUT"
 test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
-printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, trusted policy, and execution errors.\n'
+
+cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
+commit_all "$KW_HEAD_ROOT" 'Restore the blocked candidate manifests'
+KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
+sed '/"fail_on"/s/\[.*\]/["target_observed_drop"]/' "$fixtures/ci-gate.json" >"$base_files/ci-gate.json"
+commit_all "$KW_BASE_ROOT" 'Update the trusted base policy'
+KW_BASE_SHA="$(git -C "$KW_BASE_ROOT" rev-parse HEAD)"
+KW_OUTPUT="$scratch/updated-base"
+bash "$runner" evaluate >/dev/null
+tail -n 1 "$GITHUB_OUTPUT" | grep -qx 'review_code=0'
+"$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
+printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, trusted policy, and execution errors.\n'

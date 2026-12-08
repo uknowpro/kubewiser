@@ -18,6 +18,19 @@ jobs:
   network-review:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: >-
+        ${{ format('kubewiser-review:{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}',
+        github.workflow, github.repository_id, github.event.pull_request.number,
+        github.event.pull_request.base.ref, github.event.pull_request.base.sha,
+        github.event.pull_request.head.sha, inputs.profile, inputs.mode) }}
+      cancel-in-progress: true
+    env:
+      KW_GITHUB_REPOSITORY: ${{ github.repository }}
+      KW_GITHUB_PR: ${{ github.event.pull_request.number }}
+      KW_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      KW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      KW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Verify the event and workflow identity
         env:
@@ -39,6 +52,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: kubewiser-engine
           persist-credentials: false
+      - name: Check that the pull request still matches the event
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh freshness
       - uses: actions/setup-go@v6
         with:
           go-version-file: kubewiser-engine/.go-version
@@ -71,11 +88,7 @@ jobs:
           KW_OUTPUT: ${{ runner.temp }}/kubewiser-review-bundle
           KW_BASE_ROOT: ${{ github.workspace }}/review-base
           KW_HEAD_ROOT: ${{ github.workspace }}/review-head
-          KW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          KW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           KW_PROFILE: ${{ inputs.profile }}
-          KW_GITHUB_REPOSITORY: ${{ github.repository }}
-          KW_GITHUB_PR: ${{ github.event.pull_request.number }}
           KW_GITHUB_RUN_ID: ${{ github.run_id }}
           KW_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
@@ -86,6 +99,10 @@ jobs:
           path: ${{ runner.temp }}/kubewiser-review-bundle/
           if-no-files-found: error
           retention-days: 14
+      - name: Recheck pull request revisions before concluding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh freshness
       - name: Conclude the check
         env:
           KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}

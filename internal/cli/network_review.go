@@ -169,7 +169,21 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 			unchecked = append(unchecked, side.name+" · "+item)
 		}
 	}
-	return networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After)
+	view := networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After)
+	if report.Gate != nil && report.Gate.Blocking > 0 {
+		type gateRow struct {
+			Row       int    `json:"row"`
+			Condition string `json:"condition"`
+		}
+		rows := make([]gateRow, 0, report.Gate.Blocking)
+		for _, decision := range report.Gate.Decisions {
+			if decision.Decision == "blocking" || decision.Decision == "expired_exception" {
+				rows = append(rows, gateRow{Row: decision.Row, Condition: decision.Condition})
+			}
+		}
+		view["gate_blocking_rows"] = rows
+	}
+	return view
 }
 
 func networkReviewView(rows []analyze.MatrixRow, unchecked []string, before, after network.InputScope) map[string]any {
