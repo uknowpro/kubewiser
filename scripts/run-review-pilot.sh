@@ -117,8 +117,15 @@ review_execution_failure() {
 }
 
 evaluate() {
-  local base head profile result
+  local base head profile result artifact_name=""
   local -a provenance=()
+  if [[ -v KW_CHECK_RUN_ID ]]; then
+    if [[ ! "$KW_CHECK_RUN_ID" =~ ^[1-9][0-9]*$ || ! "${KW_GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]]; then
+      review_execution_failure 'The runner did not provide a valid check run ID and attempt for the bundle upload.'
+      return 2
+    fi
+    artifact_name="kubewiser-network-review-attempt-$KW_GITHUB_RUN_ATTEMPT-check-$KW_CHECK_RUN_ID"
+  fi
   if ! base="$(realpath -e -- "$KW_BASE_ROOT")" || ! head="$(realpath -e -- "$KW_HEAD_ROOT")"; then
     review_execution_failure 'Both review checkouts must exist.'
     return 2
@@ -160,9 +167,17 @@ evaluate() {
   fi
   {
     cat -- "$KW_OUTPUT/summary.md"
+    if [[ -n "$artifact_name" ]]; then
+      printf '\nArtifact name: `%s`\n' "$artifact_name"
+    fi
     printf '\n%s\n' 'The workflow requests 14 days of artifact retention. If the upload was interrupted or the bundle expired, look for a verified team archive for the recorded run and attempt. Rerun the workflow if the original attempt is eligible and the PR revisions still match. Use a new review if either revision changed.'
   } >> "$GITHUB_STEP_SUMMARY"
-  printf 'review_code=%s\n' "$result" >> "$GITHUB_OUTPUT"
+  {
+    printf 'review_code=%s\n' "$result"
+    if [[ -n "$artifact_name" ]]; then
+      printf 'artifact_name=%s\n' "$artifact_name"
+    fi
+  } >> "$GITHUB_OUTPUT"
 }
 
 conclude() {

@@ -104,12 +104,13 @@ jobs:
           KW_BASE_ROOT: ${{ github.workspace }}/review-base
           KW_HEAD_ROOT: ${{ github.workspace }}/review-head
           KW_PROFILE: ${{ inputs.profile }}
+          KW_CHECK_RUN_ID: ${{ job.check_run_id }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
       - name: Upload the verified bundle
         id: bundle
         uses: actions/upload-artifact@v7
         with:
-          name: kubewiser-network-review-attempt-${{ github.run_attempt }}
+          name: ${{ steps.review.outputs.artifact_name }}
           path: ${{ runner.temp }}/kubewiser-review-bundle/
           if-no-files-found: error
           retention-days: 14

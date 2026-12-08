@@ -73,8 +73,11 @@ KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
 KW_OUTPUT="$scratch/blocked"
 export KW_GITHUB_REPOSITORY=example/kubewiser-fixture KW_GITHUB_PR=17
 export KW_GITHUB_RUN_ID=442 KW_GITHUB_RUN_ATTEMPT=1
-bash "$runner" evaluate >/dev/null
+KW_CHECK_RUN_ID=51001 bash "$runner" evaluate >/dev/null
 grep -qx 'review_code=1' "$GITHUB_OUTPUT"
+grep -qx 'artifact_name=kubewiser-network-review-attempt-1-check-51001' "$GITHUB_OUTPUT"
+expected_outputs="$(cat -- "$GITHUB_OUTPUT")"
+grep -Fxq 'Artifact name: `kubewiser-network-review-attempt-1-check-51001`' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'Candidate | failed | 1 | 1' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'https://github.com/example/kubewiser-fixture/actions/runs/442/attempts/1' "$GITHUB_STEP_SUMMARY"
 grep -Fq '"schema_version": "v2"' "$KW_OUTPUT/review.json"
@@ -122,6 +125,52 @@ if [[ -n "$engine_commit" ]]; then
   grep -Fq "\"tool_commit\": \"$engine_commit\"" "$scratch/expected-review.json"
 fi
 
+# A different job in the same run and attempt keeps a separate, verifiable ZIP.
+other_check="$scratch/other-check"
+other_summary="$scratch/other-check.md"
+other_archive="$scratch/other-check.zip"
+KW_CHECK_RUN_ID=51002 KW_OUTPUT="$other_check" GITHUB_STEP_SUMMARY="$other_summary" \
+  GITHUB_OUTPUT="$scratch/other-check-outputs" bash "$runner" evaluate >/dev/null
+grep -qx 'review_code=1' "$scratch/other-check-outputs"
+grep -qx 'artifact_name=kubewiser-network-review-attempt-1-check-51002' "$scratch/other-check-outputs"
+grep -Fxq 'Artifact name: `kubewiser-network-review-attempt-1-check-51002`' "$other_summary"
+grep -Fxq "$(grep "^Input set SHA-256:" "$GITHUB_STEP_SUMMARY")" "$other_summary"
+"$KW_BINARY" review pack --bundle "$other_check" --output "$other_archive" >/dev/null
+other_digest="$("${checksum[@]}" -- "$other_archive")"
+other_digest="${other_digest%% *}"
+test "$other_digest" != "$artifact_digest"
+other_url=https://github.com/example/kubewiser-fixture/actions/runs/442/artifacts/23
+GITHUB_STEP_SUMMARY="$other_summary" KW_ARTIFACT_URL="$other_url" KW_ARTIFACT_DIGEST="$other_digest" \
+  KW_TOOL_COMMIT="$engine_commit" bash "$runner" artifact-link
+grep -Fq "[kubewiser-network-review]($other_url)" "$other_summary"
+sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$other_summary" >"$scratch/other-check.json"
+"$KW_BINARY" review verify --archive "$other_archive" --expect "$scratch/other-check.json" >/dev/null
+for pair in first second; do
+  wrong_zip="$archive"
+  wrong_expectation="$scratch/other-check.json"
+  if [[ "$pair" == second ]]; then
+    wrong_zip="$other_archive"
+    wrong_expectation="$scratch/expected-review.json"
+  fi
+  expect_exit 2 "$KW_BINARY" review verify --archive "$wrong_zip" --expect "$wrong_expectation" \
+    >"$scratch/wrong-check-output" 2>"$scratch/wrong-check-error"
+  test ! -s "$scratch/wrong-check-output"
+  grep -Fq 'ZIP SHA-256 differs' "$scratch/wrong-check-error"
+done
+
+# A missing runner identity cannot lead to an upload with an empty name.
+for bad_check in "" 0 bad-check; do
+  KW_CHECK_RUN_ID="$bad_check" KW_OUTPUT="$scratch/invalid-check" \
+    GITHUB_STEP_SUMMARY="$scratch/invalid-check.md" GITHUB_OUTPUT="$scratch/invalid-check-outputs" \
+    expect_exit 2 bash "$runner" evaluate
+done
+KW_CHECK_RUN_ID=51001 KW_GITHUB_RUN_ATTEMPT=0 KW_OUTPUT="$scratch/invalid-check" \
+  GITHUB_STEP_SUMMARY="$scratch/invalid-check.md" GITHUB_OUTPUT="$scratch/invalid-check-outputs" \
+  expect_exit 2 bash "$runner" evaluate
+test ! -e "$scratch/invalid-check"
+test ! -e "$scratch/invalid-check-outputs"
+grep -Fq 'did not provide a valid check run ID and attempt' "$scratch/invalid-check.md"
+
 KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" KW_GITHUB_RUN_ATTEMPT=2 \
   GITHUB_STEP_SUMMARY="$scratch/other-attempt.md" bash "$runner" artifact-link
 sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$scratch/other-attempt.md" >"$scratch/other-attempt.json"
@@ -159,9 +208,10 @@ KW_REVIEW_CODE=2 GITHUB_STEP_SUMMARY="$scratch/no-upload-failure.md" expect_exit
 test ! -e "$scratch/no-upload-failure.md"
 
 # Retry the same PR inputs in a new attempt without touching the first bundle.
-KW_GITHUB_RUN_ATTEMPT=2 GITHUB_STEP_SUMMARY="$scratch/retry.md" GITHUB_OUTPUT="$scratch/retry-outputs" \
-  KW_OUTPUT="$scratch/retry" bash "$runner" evaluate >/dev/null
+KW_GITHUB_RUN_ATTEMPT=2 KW_CHECK_RUN_ID=51003 GITHUB_STEP_SUMMARY="$scratch/retry.md" \
+  GITHUB_OUTPUT="$scratch/retry-outputs" KW_OUTPUT="$scratch/retry" bash "$runner" evaluate >/dev/null
 grep -qx 'review_code=1' "$scratch/retry-outputs"
+grep -qx 'artifact_name=kubewiser-network-review-attempt-2-check-51003' "$scratch/retry-outputs"
 grep -Fq '/actions/runs/442/attempts/2' "$scratch/retry.md"
 input_hash_line="$(grep '^Input set SHA-256:' "$GITHUB_STEP_SUMMARY")"
 grep -Fxq "$input_hash_line" "$scratch/retry.md"
@@ -217,13 +267,20 @@ bash "$runner" freshness
 
 for mode in observe block; do
   expected=0
-  if [[ "$mode" == block ]]; then expected=1; fi
+  url="$artifact_url"
+  digest="$artifact_digest"
+  if [[ "$mode" == block ]]; then
+    expected=1
+    url="$other_url"
+    digest="$other_digest"
+  fi
   summary="$scratch/final-$mode.md"
   GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" KW_REVIEW_CODE=1 \
-    KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" KW_TOOL_COMMIT="$engine_commit" \
+    KW_ARTIFACT_URL="$url" KW_ARTIFACT_DIGEST="$digest" KW_TOOL_COMMIT="$engine_commit" \
     expect_exit "$expected" bash "$runner" finalize
   grep -Fq "### Download the verified bundle" "$summary"
-  grep -Fq "$artifact_digest" "$summary"
+  grep -Fq "$url" "$summary"
+  grep -Fq "$digest" "$summary"
 done
 
 stale_summary="$scratch/final-stale.md"
@@ -268,7 +325,7 @@ for invalid_input in missing malformed; do
     GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" expect_exit 2 bash "$runner" evaluate
     grep -Fq 'Kubewiser could not read or validate the review inputs.' "$summary"
     test ! -e "$KW_OUTPUT"
-    test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+    test "$(cat -- "$GITHUB_OUTPUT")" = "$expected_outputs"
   done
 done
 
@@ -281,7 +338,7 @@ GITHUB_STEP_SUMMARY="$scratch/bundle-creation-failure.md" KW_OUTPUT="$scratch/ex
   expect_exit 2 bash "$runner" evaluate
 grep -Fq 'Kubewiser could not create the review bundle.' "$scratch/bundle-creation-failure.md"
 test ! -e "$scratch/existing-output/review.json"
-test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+test "$(cat -- "$GITHUB_OUTPUT")" = "$expected_outputs"
 
 cat >"$scratch/bin/review-verification-error" <<'BASH'
 #!/usr/bin/env bash
@@ -297,7 +354,7 @@ KW_FIXTURE_BINARY="$KW_BINARY" KW_BINARY="$scratch/bin/review-verification-error
   GITHUB_STEP_SUMMARY="$scratch/bundle-verification-failure.md" KW_OUTPUT="$scratch/unverified-bundle" \
   expect_exit 2 bash "$runner" evaluate
 grep -Fq 'The saved review bundle failed verification.' "$scratch/bundle-verification-failure.md"
-test "$(wc -l <"$GITHUB_OUTPUT")" -eq 2
+test "$(cat -- "$GITHUB_OUTPUT")" = "$expected_outputs"
 
 sed '/"fail_on"/s/\[.*\]/["target_observed_drop"]/' "$fixtures/ci-gate.json" >"$base_files/ci-gate.json"
 commit_all "$KW_BASE_ROOT" 'Update the trusted base policy'
@@ -309,4 +366,4 @@ updated_gate_hash="$("${checksum[@]}" -- "$base_files/ci-gate.json")"
 grep -Fq "| \`gate\` | \`${updated_gate_hash%% *}\` |" "$scratch/updated-base.md"
 grep -Fq "Base: \`$KW_BASE_SHA\` · Head: \`$KW_HEAD_SHA\`" "$scratch/updated-base.md"
 "$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
-printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, artifact recovery, trusted policy, and execution errors.\n'
+printf 'Verified passing and blocked bundles, observe and block modes, fixed SHAs, current PR revisions, distinct check artifacts, artifact recovery, trusted policy, and execution errors.\n'
