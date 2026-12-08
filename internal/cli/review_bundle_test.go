@@ -1028,8 +1028,13 @@ func TestReviewPilotSavedHubbleRecordEvidence(t *testing.T) {
 
 func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	after, profile, args := pilotInputs(t)
-	const afterFields = "\"after\": {\"flows\": \"observed.jsonl\","
-	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte("\"after\": {"), []byte(afterFields), 1))
+	const afterFields = `"after": {"flows": "observed.jsonl", "flow_capture": "observed.capture.json",`
+	pilotWrite(t, profile, bytes.Replace(pilotRead(t, profile), []byte(`"after": {`), []byte(afterFields), 1))
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	beforeCapture := filepath.Join(before, "capture.json")
+	afterCapture := filepath.Join(after, "observed.capture.json")
+	pilotWrite(t, beforeCapture, pilotRead(t, filepath.Join(pilotExample, "before.capture.json")))
+	pilotWrite(t, afterCapture, []byte(`{"source_namespace":"demo","since":"2026-11-25T09:00:00+09:00","until":"2026-11-25T00:00:20Z","denylist":[{"dns_query":["private-interval-filter.example"]}]}`))
 	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
 		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
 	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
@@ -1055,6 +1060,15 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatal(err)
 	}
+	if report.CaptureWindows != network.CaptureWindowsDisjoint || report.After.FlowCapture == nil ||
+		report.After.FlowCapture.Since != "2026-11-25T00:00:00Z" {
+		t.Fatalf("candidate report did not retain the requested capture windows: %+v", report)
+	}
+	var baseline network.Comparison
+	if err := json.Unmarshal(pilotRead(t, filepath.Join(out, "baseline.json")), &baseline); err != nil ||
+		baseline.CaptureWindows != network.CaptureWindowsSame {
+		t.Fatalf("baseline did not compare its own capture range: %q (%v)", baseline.CaptureWindows, err)
+	}
 	if report.Gate == nil || len(report.Gate.Decisions) != 1 || report.Gate.Decisions[0].Condition != "target_observed_drop" {
 		t.Fatalf("expected one stored drop gate decision: %+v", report.Gate)
 	}
@@ -1077,20 +1091,42 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	}
 	if report.After.FlowRecords == nil || report.After.FlowRecords.MissingTimestamp != 1 ||
 		report.After.FlowRecords.ReplyRecordsIgnored != 1 ||
-		bytes.Contains(raw, []byte("demo/api-0")) || bytes.Contains(raw, []byte("internal-api")) {
+		bytes.Contains(raw, []byte("demo/api-0")) || bytes.Contains(raw, []byte("internal-api")) ||
+		bytes.Contains(raw, []byte("private-interval-filter.example")) {
 		t.Fatalf("capture counts or redaction failed: %+v", report.After.FlowRecords)
 	}
 	for _, lang := range []string{"ko", "en"} {
 		html := pilotRead(t, filepath.Join(out, "review."+lang+".html"))
 		for _, want := range []string{"TO-BE stored Hubble FORWARDED", "TO-BE stored Hubble DROPPED",
-			"2026-11-25T00:00:00.005Z", "2026-11-25T00:00:07Z", "2/3 timestamped", "service_selector_and_target_port"} {
+			"2026-11-25T00:00:00.005Z", "2026-11-25T00:00:07Z", "2/3 timestamped", "service_selector_and_target_port",
+			tr(lang, "The requested Hubble capture windows do not overlap.", "요청한 Hubble 수집 기간이 서로 겹치지 않습니다.")} {
 			if !bytes.Contains(html, []byte(want)) {
 				t.Fatalf("%s report omitted %q", lang, want)
 			}
 		}
 	}
-	if summary := pilotRead(t, filepath.Join(out, "summary.md")); !bytes.Contains(summary, []byte("| Flow records without timestamps | 0 | 1 |")) {
-		t.Fatal("summary did not distinguish records without timestamps")
+	summary := pilotRead(t, filepath.Join(out, "summary.md"))
+	if !bytes.Contains(summary, []byte("| Flow records without timestamps | 0 | 1 |")) ||
+		!bytes.Contains(summary, []byte("The requested Hubble capture windows do not overlap.")) {
+		t.Fatal("summary did not distinguish missing timestamps and non-overlapping windows")
+	}
+
+	demo := filepath.Join("docs", "examples", "network-migration")
+	directArgs := []string{"compare", "network",
+		"--before-source", filepath.Join(before, demo, "before.yaml"),
+		"--after-source", filepath.Join(after, demo, "after.yaml"),
+		"--before-flows", filepath.Join(before, demo, "before.jsonl"), "--after-flows", filepath.Join(after, "observed.jsonl"),
+		"--before-flow-capture", beforeCapture, "--after-flow-capture", afterCapture,
+		"--before-namespace", "demo", "--after-namespace", "demo",
+		"--before-policy-inventory", "--after-policy-inventory", "--gate", gate, "--redact-addresses"}
+	var direct, errors bytes.Buffer
+	if code := Run(directArgs, &direct, &errors); code != 1 {
+		t.Fatalf("direct comparison gate exit %d: %s", code, errors.String())
+	}
+	var directReport network.Comparison
+	if err := json.Unmarshal(direct.Bytes(), &directReport); err != nil || directReport.CaptureWindows != report.CaptureWindows ||
+		!reflect.DeepEqual(directReport.Gate, report.Gate) {
+		t.Fatalf("direct comparison differs from the saved review: %v (%v)", directReport.Gate, err)
 	}
 }
 

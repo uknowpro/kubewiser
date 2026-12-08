@@ -161,6 +161,16 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 		unchecked = append(unchecked, fmt.Sprintf(tr(lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
 			report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
 	}
+	switch report.CaptureWindows {
+	case network.CaptureWindowsDisjoint:
+		unchecked = append(unchecked, tr(lang,
+			"The requested Hubble capture windows do not overlap. Review observation coverage for each side.",
+			"요청한 Hubble 수집 기간이 서로 겹치지 않습니다. 기준과 후보의 관측 범위를 각각 확인하세요."))
+	case network.CaptureWindowsUndetermined:
+		unchecked = append(unchecked, tr(lang,
+			"Hubble capture window overlap could not be determined from the declared time bounds.",
+			"기록된 수집 기간만으로는 Hubble 수집 범위가 겹치는지 판단할 수 없습니다."))
+	}
 	for _, side := range []struct {
 		name  string
 		items []string

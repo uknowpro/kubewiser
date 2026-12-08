@@ -25,6 +25,43 @@ type FlowCaptureScope struct {
 	RedactedFilters *FlowFilterCounts `json:"redacted_filters,omitempty"`
 }
 
+// CaptureWindowRelation compares the requested time bounds for saved Hubble captures.
+type CaptureWindowRelation string
+
+const (
+	CaptureWindowsSame         CaptureWindowRelation = "same"
+	CaptureWindowsOverlap      CaptureWindowRelation = "overlap"
+	CaptureWindowsDisjoint     CaptureWindowRelation = "disjoint"
+	CaptureWindowsUndetermined CaptureWindowRelation = "undetermined"
+)
+
+// compareCaptureWindows compares declared time bounds without using observed
+// record timestamps to fill missing request metadata.
+func compareCaptureWindows(before, after InputScope) CaptureWindowRelation {
+	if !before.FlowSupplied || !after.FlowSupplied {
+		return ""
+	}
+	a, b := before.FlowCapture, after.FlowCapture
+	if a == nil || b == nil {
+		return CaptureWindowsUndetermined
+	}
+	aStart, aStartErr := time.Parse(time.RFC3339Nano, a.Since)
+	aEnd, aEndErr := time.Parse(time.RFC3339Nano, a.Until)
+	bStart, bStartErr := time.Parse(time.RFC3339Nano, b.Since)
+	bEnd, bEndErr := time.Parse(time.RFC3339Nano, b.Until)
+	if (aEndErr == nil && bStartErr == nil && aEnd.Before(bStart)) ||
+		(bEndErr == nil && aStartErr == nil && bEnd.Before(aStart)) {
+		return CaptureWindowsDisjoint
+	}
+	if aStartErr != nil || aEndErr != nil || bStartErr != nil || bEndErr != nil {
+		return CaptureWindowsUndetermined
+	}
+	if aStart.Equal(bStart) && aEnd.Equal(bEnd) {
+		return CaptureWindowsSame
+	}
+	return CaptureWindowsOverlap
+}
+
 type FlowFilterCounts struct {
 	Allowlist int `json:"allowlist"`
 	Denylist  int `json:"denylist"`

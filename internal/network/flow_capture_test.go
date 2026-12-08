@@ -27,3 +27,37 @@ func TestFlowCaptureScopeValidation(t *testing.T) {
 		t.Fatalf("expected missing flow evidence error, got %v", err)
 	}
 }
+
+func TestCompareCaptureWindows(t *testing.T) {
+	window := func(since, until string) InputScope {
+		return InputScope{FlowSupplied: true, FlowCapture: &FlowCaptureScope{Since: since, Until: until}}
+	}
+	midnight := "2026-11-24T00:00:00Z"
+	one := "2026-11-24T00:00:01Z"
+	two := "2026-11-24T00:00:02Z"
+	three := "2026-11-24T00:00:03Z"
+	first := window(midnight, one)
+	for _, test := range []struct {
+		name   string
+		other  InputScope
+		expect CaptureWindowRelation
+	}{
+		{"same instant with offset", window("2026-11-24T09:00:00+09:00", "2026-11-24T09:00:01+09:00"), CaptureWindowsSame},
+		{"overlap", window("2026-11-24T00:00:00.5Z", two), CaptureWindowsOverlap},
+		{"shared endpoint", window(one, two), CaptureWindowsOverlap},
+		{"separated by a nanosecond", window("2026-11-24T00:00:01.000000001Z", three), CaptureWindowsDisjoint},
+		{"one bound proves separation", window(two, ""), CaptureWindowsDisjoint},
+		{"unbounded overlap cannot be established", window("", two), CaptureWindowsUndetermined},
+		{"record count has no time bounds", InputScope{FlowSupplied: true, FlowCapture: &FlowCaptureScope{Number: 10}}, CaptureWindowsUndetermined},
+		{"saved capture without metadata", InputScope{FlowSupplied: true}, CaptureWindowsUndetermined},
+		{"missing saved flows", InputScope{}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, pair := range [][2]InputScope{{first, test.other}, {test.other, first}} {
+				if got := compareCaptureWindows(pair[0], pair[1]); got != test.expect {
+					t.Fatalf("capture relation %q, want %q", got, test.expect)
+				}
+			}
+		})
+	}
+}

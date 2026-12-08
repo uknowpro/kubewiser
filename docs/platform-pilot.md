@@ -83,6 +83,8 @@ mkdir -p reports
 
 저장 흐름과 수집 정보를 함께 검토하려면 `review-profile-hubble.json`을 사용한다. 샘플은 `demo`에서 출발한 합성 흐름 두 건과 UTC 수집 요청 범위를 담고 있다. 요약은 전체 레코드, 흐름 레코드와 그룹, 제외한 응답, 수집 알림, 지원 포트가 없는 흐름을 구분한다. 한 그룹의 레코드 수는 반복 관측을 포함한다. 경로별 `before_observed_verdicts`와 `after_observed_verdicts`는 전달·드롭의 총 레코드 수, 시각을 가진 수, 최초·최종 UTC 시각을 보여 준다. 국문·영문 HTML의 경로 근거에도 같은 값이 표시된다. 시각이 없는 레코드는 관측 건수에 포함되며 Summary에서 별도로 집계한다. 정책 판정은 공급한 정책 인벤토리를 기준으로 하고, Hubble 시각은 저장 레코드가 관측된 시점이다. 유효한 마지막 줄에는 줄바꿈이 없어도 되며, 중간에서 잘린 JSON 레코드는 줄 위치와 처리 건수를 남기고 입력 오류가 된다. [샘플 프로필](examples/network-migration/review-profile-hubble.json) · [샘플 수집 범위](examples/network-migration/before.capture.json) · [Hubble FlowFilter 정의](https://github.com/cilium/cilium/blob/main/api/v1/flow/flow.proto)
 
+양쪽에 저장 흐름이 있으면 `flow_capture_window_relation`에서 명시한 수집 기간을 대조한다. `same`은 시작·종료 시각이 같은 범위, `overlap`은 두 범위가 겹치는 경우, `disjoint`는 분리된 범위를 뜻한다. 끝 시각과 다른 쪽의 시작 시각이 같으면 겹치는 것으로 처리한다. 분리 여부를 판단할 시간 경계가 부족하면 `undetermined`를 표시한다. 분리되거나 판단할 수 없는 경우 Summary와 국문·영문 HTML에 안내가 나온다. 수집 기간은 요청 범위이며 저장 흐름의 관측 시각, 필터, 손실 상태는 각각 따로 확인한다.
+
 ### 게이트 조건 식별자
 
 검토 기록에서는 사람이 읽는 설명과 함께 아래 조건 ID를 사용한다. ID와 게이트 SHA-256으로 적용 규칙을 찾고, 도구 빌드 커밋으로 해당 조건의 평가 코드를 확인한다.

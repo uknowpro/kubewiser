@@ -8,16 +8,18 @@ import (
 )
 
 func TestEvidenceSummaryDistinguishesCoverage(t *testing.T) {
-	report := network.Comparison{
-		Before: network.InputScope{
-			FlowSupplied: true,
-			FlowCapture:  &network.FlowCaptureScope{Until: "2026-11-24T23:59:59Z"},
-			FlowCoverage: &network.FlowCoverage{LossNotices: 1, ReportedLostEvents: 3, RelayGapNotices: 2},
-		},
-		After: network.InputScope{
-			FlowSupplied: true,
-			FlowCapture:  &network.FlowCaptureScope{Since: "2026-11-25T00:00:00Z"},
-		},
+	before := network.EvaluatedEnvironment{Scope: network.InputScope{
+		FlowSupplied: true,
+		FlowCapture:  &network.FlowCaptureScope{Until: "2026-11-24T23:59:59Z"},
+		FlowCoverage: &network.FlowCoverage{LossNotices: 1, ReportedLostEvents: 3, RelayGapNotices: 2},
+	}}
+	after := network.EvaluatedEnvironment{Scope: network.InputScope{
+		FlowSupplied: true,
+		FlowCapture:  &network.FlowCaptureScope{Since: "2026-11-25T00:00:00Z"},
+	}}
+	report, err := network.CompareInventory(before, after, network.CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	var summary strings.Builder
 	writeEvidenceSummary(&summary, report)

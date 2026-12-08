@@ -92,6 +92,7 @@ type Comparison struct {
 	Version               string                  `json:"schema_version"`
 	Before                InputScope              `json:"before_scope"`
 	After                 InputScope              `json:"after_scope"`
+	CaptureWindows        CaptureWindowRelation   `json:"flow_capture_window_relation,omitempty"`
 	BeforeUnchecked       []string                `json:"before_unchecked"`
 	AfterUnchecked        []string                `json:"after_unchecked"`
 	BeforeUnresolved      []UnresolvedDestination `json:"before_unresolved_destinations,omitempty"`
@@ -161,6 +162,7 @@ func CompareInventory(before, after EvaluatedEnvironment, options CompareOptions
 func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Comparison, error) {
 	result := Comparison{
 		Version: DependencyReportVersion, Before: before.Scope, After: after.Scope,
+		CaptureWindows:  compareCaptureWindows(before.Scope, after.Scope),
 		BeforeUnchecked: before.Unchecked, AfterUnchecked: after.Unchecked,
 		BeforeUnresolved: before.Unresolved, AfterUnresolved: after.Unresolved,
 		BeforeUnassignedFlows: before.UnassignedFlows, AfterUnassignedFlows: after.UnassignedFlows,

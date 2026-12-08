@@ -3,7 +3,6 @@ package reviewbundle
 import (
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/uknowpro/kubewiser/internal/network"
 )
@@ -36,8 +35,11 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 			countEvidence(report.After, func(c network.FlowRecordCounts) int { return c.MissingTransport }))
 	}
 	fmt.Fprintf(w, "| Unassigned groups | %d | %d |\n", report.BeforeUnassignedFlows, report.AfterUnassignedFlows)
-	if disjointCaptureWindows(report.Before.FlowCapture, report.After.FlowCapture) {
+	switch report.CaptureWindows {
+	case network.CaptureWindowsDisjoint:
 		fmt.Fprint(w, "\nThe requested Hubble capture windows do not overlap. Review observation coverage for each side.\n")
+	case network.CaptureWindowsUndetermined:
+		fmt.Fprint(w, "\nHubble capture window overlap could not be determined from the declared time bounds.\n")
 	}
 	fmt.Fprint(w, "\nDNS, routing and end-to-end connectivity require target environment evidence.\n")
 }
@@ -103,16 +105,4 @@ func observedInterval(scope network.InputScope) string {
 		return "—"
 	}
 	return scope.FirstObserved + " – " + scope.LastObserved
-}
-
-func disjointCaptureWindows(before, after *network.FlowCaptureScope) bool {
-	if before == nil || after == nil {
-		return false
-	}
-	earlier := func(end, start string) bool {
-		last, err1 := time.Parse(time.RFC3339Nano, end)
-		first, err2 := time.Parse(time.RFC3339Nano, start)
-		return err1 == nil && err2 == nil && last.Before(first)
-	}
-	return earlier(before.Until, after.Since) || earlier(after.Until, before.Since)
 }
