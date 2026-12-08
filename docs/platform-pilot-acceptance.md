@@ -28,6 +28,15 @@
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
 
+Windows에서 줄바꿈이 변환된 체크아웃은 같은 커밋에서도 파일 해시가 달라질 수 있다. 호스팅 기록을 재현할 때는 기준·후보 SHA에서 입력을 아카이브로 내보내고, 압축을 푼 파일의 바이트를 번들과 대조한다. 아래는 합성 입력 폴더의 예시다.
+
+```sh
+git -c core.autocrlf=false -c core.eol=lf archive --format=zip \
+  --output=review-base.zip "$BASE_SHA" -- docs/examples/network-migration
+git -c core.autocrlf=false -c core.eol=lf archive --format=zip \
+  --output=review-head.zip "$HEAD_SHA" -- docs/examples/network-migration
+```
+
 ## 관찰 표본 등록과 집계
 
 관찰 기간과 승인 담당자를 정하고, 검토 전에 통과·차단·실행 오류를 기대하는 대표 표본을 계획 파일에 등록한다. PR 번호를 알고 있으면 표본에 함께 기록한다. 아래 예제의 프로젝트, 저장소, 날짜와 PR 번호는 실제 파일럿 값으로 바꾼다.

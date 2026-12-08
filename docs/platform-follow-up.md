@@ -11,9 +11,9 @@
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
-| 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
+| 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [실제 PR 정책 변경 재현](#보관된-pr의-차단-경로와-정책-변경-대조) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [리뷰 인수 사본 검증](#브랜치-정리-뒤-인수-사본) | 팀의 장기 보관 정책 |
-| 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
+| 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) · [실제 PR의 차단 경로 비교](#보관된-pr의-차단-경로와-정책-변경-대조) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
 | 11 성능과 실패 복구 | [합성 벤치마크](../internal/cli/review_benchmark_test.go) · [검토 제한 시간과 취소](../internal/cli/review_bundle.go) · [보관 이력 검증 측정](#보관-이력-조회-측정) | 실제 팀 입력의 시간·메모리·재시도 실측 |
 | 12 CLI와 CI 회귀 | [CI 매트릭스](../.github/workflows/ci.yml) · [실제 Git 체크아웃 회귀](../internal/cli/review_checkout_test.go) · [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) | macOS 네이티브, 후속 커밋의 GitHub CI와 실제 호출 워크플로 |
 | 13 여러 저장소 도입 | [로컬 프로필·호출 예제](platform-pilot.md#pr에-적용) | 첫 파일럿의 전환 승인과 두 번째 팀의 실제 첫 검토 |
@@ -85,6 +85,12 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 합성 PR 세 건을 닫고 시험 브랜치를 삭제한 뒤 새 공개 Git 체크아웃에서 `refs/pull/1/head`, `refs/pull/2/head`, `refs/pull/3/head`와 과거 기준·후보 SHA를 가져왔다. 과거 기준 두 커밋의 게이트 해시는 위 실행 기록과 일치했다. 닫힌 PR의 Actions 실행에서 ZIP 열 개를 다시 내려받아 GitHub API의 SHA-256과 대조했다. 이 실행들의 아티팩트 만료일은 GitHub API 기준 2026-12-23 한국 시간이다. [최초 통과 실행](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) · [기준 전환 실행](https://github.com/uknowpro/kubewiser/actions/runs/48172280410)
 
 별도 인수 사본 `kubewiser-pilot-evidence-20261209.zip`에는 원본 ZIP, 검사별 검증 JSON, 관찰 계획·결과·집계와 GitHub 실행 정보를 담았다. 외부 ZIP의 SHA-256은 `f03b970672ada32d26cca7e56a36e4a1d7b262f89f64a2c8a7759e4e6ad06f64`이다. [검증된 패키지](#github-actions-패키지-예행연습)의 CLI로 원본 ZIP 열 개를 풀어 국문·영문 HTML과 검사·실행 정보를 확인했다. 같은 사본에서 PR #2의 마지막 시험 리비전 결과 두 개와 이전 결과 여섯 개를 구분했고, 최초 표본의 관찰 집계를 그대로 재현했다. 팀 리뷰어의 다운로드 권한과 인수 기록은 대상 팀에서 확인한다.
+
+### 보관된 PR의 차단 경로와 정책 변경 대조
+
+검증된 ZIP을 `review diff`로 비교했다. 최초 통과 PR에서 최초 차단 PR로 비교하면 동일 게이트에서 신규 차단 1건이었다. PR #2에서 매니페스트 주석만 추가한 두 후보 실행을 비교하면 유지 차단 1건이었다. 두 비교 모두 `baseline_reuse.status=compatible`였다. 같은 후보의 기준 정책을 바꾼 두 실행의 비교는 `aggregate_only`를 반환했다. 후보 판정은 차단에서 통과로 바뀌었고, 기준 재사용 검사는 기준 커밋과 게이트가 달라졌음을 기록했다. [최초 통과](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) · [최초 차단](https://github.com/uknowpro/kubewiser/actions/runs/48170752984) · [기준 전환](https://github.com/uknowpro/kubewiser/actions/runs/48172280410)
+
+같은 후보의 고정 SHA와 두 기준 커밋에서 파일을 줄바꿈 변환 없이 내보냈다. 각 실행에서 프로필·게이트·기준 매니페스트·저장 흐름·후보 매니페스트의 SHA-256을 검증된 ZIP과 대조했다. 그 입력으로 `review preview-gate`를 실행하자 실제 두 ZIP과 같은 게이트 해시와 후보 판정이 나왔고, 해소된 차단 한 건을 표시했다. [입력 해시 대조 절차](platform-pilot-acceptance.md#실행별-증거)
 
 ## 릴리스 준비 검증
 
