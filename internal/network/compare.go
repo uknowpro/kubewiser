@@ -151,6 +151,11 @@ func CompareEnvironments(ctx context.Context, before, after EnvironmentInput, op
 	return compareEvaluated(a, b, options)
 }
 
+// CompareInventory compares environments already evaluated by Inspect.
+func CompareInventory(before, after EvaluatedEnvironment, options CompareOptions) (Comparison, error) {
+	return compareEvaluated(before, after, options)
+}
+
 func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Comparison, error) {
 	result := Comparison{
 		Version: DependencyReportVersion, Before: before.Scope, After: after.Scope,

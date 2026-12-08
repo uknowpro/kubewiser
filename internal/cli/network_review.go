@@ -152,9 +152,13 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 	if *format == "json" {
 		return emit(out, errOut, report, *format, code, *lang)
 	}
+	return emit(out, errOut, comparisonReviewView(report, *lang), *format, code, *lang)
+}
+
+func comparisonReviewView(report network.Comparison, lang string) map[string]any {
 	var unchecked []string
 	if report.Gate != nil {
-		unchecked = append(unchecked, fmt.Sprintf(tr(*lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
+		unchecked = append(unchecked, fmt.Sprintf(tr(lang, "CI gate · %s · %d blocking decisions · %d required paths", "CI 판정 · %s · 차단 판정 %d건 · 필수 경로 %d개"),
 			report.Gate.Status, report.Gate.Blocking, report.Gate.RequiredRows))
 	}
 	for _, side := range []struct {
@@ -165,7 +169,7 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 			unchecked = append(unchecked, side.name+" · "+item)
 		}
 	}
-	return emit(out, errOut, networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After), *format, code, *lang)
+	return networkReviewView(analyze.NetworkMatrix(report), unchecked, report.Before, report.After)
 }
 
 func networkReviewView(rows []analyze.MatrixRow, unchecked []string, before, after network.InputScope) map[string]any {

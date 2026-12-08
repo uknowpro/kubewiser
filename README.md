@@ -33,6 +33,8 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 **Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. See the [network review and demo](docs/network-review.md), [optional operator](docs/operator.md), and [14-stage implementation scope](docs/workload-assurance-roadmap.md).
 
+**PR review pilot** runs the existing network gate on baseline and candidate commits and saves verifiable report bundles with a static review history. [PR setup and local demo (Korean)](docs/platform-pilot.md)
+
 | Feature | What you can do |
 | --- | --- |
 | 🔍 Manifest & API inspection | Find schema errors and deprecated/removed APIs using official Kubernetes 1.16–1.37 `.0` schemas, selected exact patches and supplied local CRDs. |

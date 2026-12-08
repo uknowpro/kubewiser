@@ -1,0 +1,89 @@
+name: Kubewiser PR review
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: Path to the review profile in the PR base commit
+        required: true
+        type: string
+      mode:
+        description: observe or block
+        type: string
+        default: observe
+
+permissions:
+  contents: read
+
+jobs:
+  network-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify the event and workflow identity
+        env:
+          ENGINE_REPO: ${{ job.workflow_repository }}
+          ENGINE_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "Call this workflow from a pull_request event." >&2
+            exit 2
+          fi
+          if [[ ! "$ENGINE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || ! "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "The runner did not provide the reusable workflow identity." >&2
+            exit 2
+          fi
+      - name: Check out Kubewiser at this reusable workflow's commit
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: kubewiser-engine
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: kubewiser-engine/.go-version
+          cache: false
+      - name: Build the pinned analysis engine
+        working-directory: kubewiser-engine
+        env:
+          ENGINE_SHA: ${{ job.workflow_sha }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -mod=readonly -trimpath \
+            -ldflags "-X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$ENGINE_SHA" \
+            -o "$RUNNER_TEMP/kubewiser-review" ./cmd/kubewiser
+      - name: Check out the base commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: review-base
+          persist-credentials: false
+      - name: Check out the candidate commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: review-head
+          persist-credentials: false
+      - name: Evaluate and verify the review
+        id: review
+        env:
+          KW_BINARY: ${{ runner.temp }}/kubewiser-review
+          KW_OUTPUT: ${{ runner.temp }}/kubewiser-review-bundle
+          KW_BASE_ROOT: ${{ github.workspace }}/review-base
+          KW_HEAD_ROOT: ${{ github.workspace }}/review-head
+          KW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KW_PROFILE: ${{ inputs.profile }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
+      - name: Upload the verified bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: kubewiser-network-review
+          path: ${{ runner.temp }}/kubewiser-review-bundle/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Conclude the check
+        env:
+          KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
+          KW_MODE: ${{ inputs.mode }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh conclude

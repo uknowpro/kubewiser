@@ -1,0 +1,15 @@
+{
+  "schema_version": "v1",
+  "project": "demo-app",
+  "namespace": "demo",
+  "before": {
+    "manifest": "docs/examples/network-migration/before.yaml",
+    "flows": "docs/examples/network-migration/before.jsonl",
+    "policy_inventory_complete": true
+  },
+  "after": {
+    "manifest": "docs/examples/network-migration/after.yaml",
+    "policy_inventory_complete": true
+  },
+  "gate": "ci-gate.json"
+}

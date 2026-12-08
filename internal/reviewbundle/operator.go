@@ -1,0 +1,92 @@
+package reviewbundle
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/uknowpro/kubewiser/internal/manifest"
+)
+
+var objectNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+type OperatorStatus struct {
+	Namespace          string `json:"namespace"`
+	Name               string `json:"name"`
+	Generation         int64  `json:"generation"`
+	ObservedGeneration int64  `json:"observed_generation"`
+	State              string `json:"state"`
+	Reason             string `json:"reason,omitempty"`
+	GateBlocking       *int   `json:"gate_blocking,omitempty"`
+}
+
+func ReadOperatorStatus(filename string) (OperatorStatus, error) {
+	var result OperatorStatus
+	root, err := os.OpenRoot(filepath.Dir(filename))
+	if err != nil {
+		return result, fmt.Errorf("open saved NetworkReview directory")
+	}
+	defer root.Close()
+	data, err := readRegular(root, filepath.Base(filename), manifest.MaxFile)
+	if err != nil {
+		return result, fmt.Errorf("read saved NetworkReview JSON")
+	}
+	var object struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Namespace  string `json:"namespace"`
+			Name       string `json:"name"`
+			Generation int64  `json:"generation"`
+		} `json:"metadata"`
+		Status struct {
+			ObservedGeneration  int64  `json:"observedGeneration"`
+			GateResourceVersion string `json:"gateResourceVersion"`
+			GateBlocking        int    `json:"gateBlocking"`
+			Conditions          []struct {
+				Type               string `json:"type"`
+				Status             string `json:"status"`
+				Reason             string `json:"reason"`
+				ObservedGeneration int64  `json:"observedGeneration"`
+			} `json:"conditions"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(data, &object) != nil || object.APIVersion != "assurance.kubewiser.io/v1alpha1" ||
+		object.Kind != "NetworkReview" || !labelPattern.MatchString(object.Metadata.Namespace) ||
+		len(object.Metadata.Name) > 253 || !objectNamePattern.MatchString(object.Metadata.Name) ||
+		object.Metadata.Generation < 1 || object.Status.ObservedGeneration < 0 ||
+		object.Status.ObservedGeneration > object.Metadata.Generation || object.Status.GateBlocking < 0 {
+		return result, fmt.Errorf("invalid saved assurance.kubewiser.io/v1alpha1 NetworkReview")
+	}
+	result = OperatorStatus{Namespace: object.Metadata.Namespace, Name: object.Metadata.Name, Generation: object.Metadata.Generation,
+		ObservedGeneration: object.Status.ObservedGeneration, State: "pending"}
+	if result.ObservedGeneration == 0 {
+		return result, nil
+	}
+	if result.ObservedGeneration != result.Generation {
+		result.State = "stale"
+		return result, nil
+	}
+	for _, condition := range object.Status.Conditions {
+		if condition.Type != "Ready" || condition.ObservedGeneration != result.Generation {
+			continue
+		}
+		switch {
+		case condition.Status == "True" && condition.Reason == "ReviewComplete":
+			result.State, result.Reason = "ready", condition.Reason
+			if object.Status.GateResourceVersion != "" {
+				result.GateBlocking = &object.Status.GateBlocking
+			}
+		case condition.Status == "False" && condition.Reason == "EvidenceMissing":
+			result.State, result.Reason = "missing_evidence", condition.Reason
+		case condition.Status == "False" && (condition.Reason == "InvalidSpec" || condition.Reason == "ReviewFailed"):
+			result.State, result.Reason = "failed", condition.Reason
+		default:
+			result.State = "unknown"
+		}
+		break
+	}
+	return result, nil
+}

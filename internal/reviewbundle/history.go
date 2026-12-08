@@ -1,0 +1,128 @@
+package reviewbundle
+
+import (
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+type HistoryEntry struct {
+	Directory string `json:"directory"`
+	Report    string `json:"report"`
+	ID        string `json:"id"`
+	Project   string `json:"project"`
+	Time      string `json:"evaluated_at"`
+	Baseline  string `json:"baseline"`
+	Candidate string `json:"candidate"`
+	Status    string `json:"status"`
+}
+
+type History struct {
+	SchemaVersion string         `json:"schema_version"`
+	Entries       []HistoryEntry `json:"entries"`
+	Invalid       []string       `json:"invalid"`
+}
+
+func List(dirname, project, status string, limit int) (History, error) {
+	history := History{SchemaVersion: SchemaVersion, Entries: []HistoryEntry{}, Invalid: []string{}}
+	if limit < 1 || limit > 100 || project != "" && !labelPattern.MatchString(project) ||
+		status != "" && status != "passed" && status != "failed" {
+		return history, fmt.Errorf("history accepts a valid project, status passed|failed and limit 1–100")
+	}
+	root, err := os.OpenRoot(dirname)
+	if err != nil {
+		return history, err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return history, err
+	}
+	const maxEntries = 2000
+	entries, err := dir.ReadDir(maxEntries + 1)
+	_ = dir.Close()
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxEntries {
+		return history, fmt.Errorf("history root must be readable and contain at most %d entries", maxEntries)
+	}
+	type review struct {
+		HistoryEntry
+		evaluated time.Time
+	}
+	var reviews []review
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		bundle, err := root.OpenRoot(name)
+		if err != nil {
+			history.Invalid = append(history.Invalid, name)
+			continue
+		}
+		_, err = bundle.Lstat(metadataFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			bundle.Close()
+			continue
+		}
+		m, err := verify(bundle)
+		bundle.Close()
+		if err != nil || !relativePath(name) {
+			history.Invalid = append(history.Invalid, name)
+			continue
+		}
+		result := "passed"
+		if m.ExitCode == 1 {
+			result = "failed"
+		}
+		if project != "" && m.Project != project || status != "" && result != status {
+			continue
+		}
+		link := url.URL{Path: "./" + name + "/review.ko.html"}
+		reviews = append(reviews, review{
+			HistoryEntry: HistoryEntry{
+				Directory: name, Report: link.String(), ID: m.ID, Project: m.Project,
+				Time: m.EvaluatedAt.Format(time.RFC3339Nano), Baseline: m.Baseline.Status,
+				Candidate: m.Candidate.Status, Status: result,
+			},
+			evaluated: m.EvaluatedAt,
+		})
+	}
+	slices.SortFunc(reviews, func(a, b review) int {
+		if byTime := b.evaluated.Compare(a.evaluated); byTime != 0 {
+			return byTime
+		}
+		if byID := strings.Compare(a.ID, b.ID); byID != 0 {
+			return byID
+		}
+		return strings.Compare(a.Directory, b.Directory)
+	})
+	for _, review := range reviews[:min(limit, len(reviews))] {
+		history.Entries = append(history.Entries, review.HistoryEntry)
+	}
+	slices.Sort(history.Invalid)
+	return history, nil
+}
+
+var historyHTML = template.Must(template.New("history").Parse(`<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Kubewiser 검토 이력</title>
+<style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:64rem;padding:1.5rem;margin:auto}section{overflow:auto}table{border-collapse:collapse;width:100%}th,td{padding:.7rem;text-align:left;border-bottom:1px solid #8888;white-space:nowrap}</style>
+</head><body><main><h1>Kubewiser 검토 이력</h1>
+{{if .Entries}}<section><table><thead><tr><th scope="col">UTC 시각</th><th scope="col">프로젝트</th><th scope="col">기준</th><th scope="col">후보</th><th scope="col">보고서</th></tr></thead>
+<tbody>{{range .Entries}}<tr><td><time datetime="{{.Time}}">{{.Time}}</time></td><td>{{.Project}}</td><td>{{.Baseline}}</td><td>{{.Candidate}}</td><td><a href="{{.Report}}">{{.ID}}</a></td></tr>{{end}}</tbody></table></section>
+{{else}}<p>조건에 맞는 검토 결과가 없습니다.</p>{{end}}
+{{if .Invalid}}<h2>검증에 실패한 번들</h2><ul>{{range .Invalid}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</main></body></html>
+`))
+
+func (h History) WriteHTML(w io.Writer) error {
+	return historyHTML.Execute(w, h)
+}

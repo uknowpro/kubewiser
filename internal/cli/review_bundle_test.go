@@ -1,0 +1,251 @@
+package cli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/uknowpro/kubewiser/internal/reviewbundle"
+)
+
+const pilotExample = "../../docs/examples/network-migration"
+
+func TestReviewPilotBundles(t *testing.T) {
+	output := t.TempDir()
+	after, profile, inputArgs := pilotInputs(t)
+	manifestFile := filepath.Join(after, "docs", "examples", "network-migration", "after.yaml")
+	beforeRef, afterRef := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	runArgs := append(inputArgs, "--before-ref", beforeRef, "--after-ref", afterRef)
+	pilotCommand(t, 0, append([]string{"validate"}, inputArgs...)...)
+	run := func(code int, name string) (reviewbundle.Metadata, string) {
+		t.Helper()
+		bundle := filepath.Join(output, name)
+		raw := pilotCommand(t, code, append([]string{"run"}, append(runArgs, "--output", bundle)...)...)
+		var metadata reviewbundle.Metadata
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			t.Fatal(err)
+		}
+		verified := pilotCommand(t, 0, "verify", "--bundle", bundle)
+		if !bytes.Equal(raw, verified) || metadata.BeforeRef != beforeRef || metadata.AfterRef != afterRef ||
+			metadata.Baseline.Status != "passed" || metadata.ID == "" || metadata.ExitCode != code {
+			t.Fatalf("incorrect review metadata: %s", raw)
+		}
+		for _, artifact := range metadata.Artifacts {
+			data := pilotRead(t, filepath.Join(bundle, artifact.Name))
+			for _, hidden := range []string{"external.example", "internal-api", "internal-cache", "raw-input-secret", "private-filter.example", after, profile} {
+				if bytes.Contains(data, []byte(hidden)) {
+					t.Fatalf("%s disclosed %q", artifact.Name, hidden)
+				}
+			}
+			if len(data) != artifact.Bytes || fmt.Sprintf("%x", sha256.Sum256(data)) != artifact.SHA256 {
+				t.Fatalf("incorrect hash or size for %s", artifact.Name)
+			}
+		}
+		for role, source := range map[string]string{
+			"profile": profile, "after.manifest": manifestFile, "before.flow_capture": filepath.Join(filepath.Dir(after), "기준 입력", "capture.json"),
+		} {
+			want := fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, source)))
+			if !slices.Contains(metadata.Inputs, reviewbundle.InputDigest{Role: role, SHA256: want}) {
+				t.Fatalf("missing digest for %s", role)
+			}
+		}
+		return metadata, bundle
+	}
+
+	blocked, blockedDir := run(1, "차단 결과")
+	if blocked.Candidate.Status != "failed" || blocked.Candidate.Blocking != 1 || len(blocked.Artifacts) != 5 {
+		t.Fatalf("unexpected blocked comparison: %+v", blocked)
+	}
+	asIs := pilotRead(t, filepath.Join(pilotExample, "before.yaml"))
+	pilotWrite(t, manifestFile, asIs)
+	passed, passedDir := run(0, "통과 결과")
+	if passed.Candidate.Status != "passed" || passed.ID == blocked.ID || len(passed.Artifacts) != len(blocked.Artifacts) {
+		t.Fatalf("unexpected passed comparison: %+v", passed)
+	}
+	pilotCommand(t, 2, append([]string{"run"}, append(runArgs, "--output", passedDir)...)...)
+	pilotCommand(t, 0, "verify", "--bundle", passedDir)
+
+	partial := filepath.Join(output, "incomplete")
+	pilotWrite(t, filepath.Join(partial, "baseline.json"), []byte("{}"))
+	historyRaw := pilotCommand(t, 0, "list", "--root", output, "--project", "demo-app", "--status", "failed", "--limit", "1")
+	var history reviewbundle.History
+	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Entries) != 1 ||
+		history.Entries[0].ID != blocked.ID || len(history.Invalid) != 0 {
+		t.Fatalf("unexpected review history: %s", historyRaw)
+	}
+	link, err := url.Parse(history.Entries[0].Report)
+	if err != nil || link.IsAbs() || filepath.Join(output, filepath.FromSlash(link.Path)) != filepath.Join(blockedDir, "review.ko.html") {
+		t.Fatalf("history link %q does not reach the saved report", history.Entries[0].Report)
+	}
+	page := pilotCommand(t, 0, "list", "--root", output, "--format", "html")
+	if !bytes.Contains(page, []byte(`href="`+history.Entries[0].Report+`"`)) || bytes.Contains(page, []byte("<script")) {
+		t.Fatalf("unexpected static history link")
+	}
+
+	summaryFile := filepath.Join(blockedDir, "summary.md")
+	summary := pilotRead(t, summaryFile)
+	changed := bytes.Clone(summary)
+	changed[0] ^= 1
+	pilotWrite(t, summaryFile, changed)
+	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
+	historyRaw = pilotCommand(t, 0, "list", "--root", output)
+	if err := json.Unmarshal(historyRaw, &history); err != nil || len(history.Entries) != 1 ||
+		history.Entries[0].ID != passed.ID || !slices.Equal(history.Invalid, []string{"차단 결과"}) {
+		t.Fatalf("corrupt bundle in review history: %s", historyRaw)
+	}
+	if err := os.Remove(summaryFile); err != nil {
+		t.Fatal(err)
+	}
+	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
+	pilotWrite(t, summaryFile, summary)
+	pilotWrite(t, filepath.Join(blockedDir, "unexpected.txt"), []byte("unexpected"))
+	pilotCommand(t, 2, "verify", "--bundle", blockedDir)
+
+	candidateFile := filepath.Join(passedDir, "candidate.json")
+	unchanged := pilotRead(t, candidateFile)
+	altered := bytes.Replace(unchanged, []byte(`"status": "passed"`), []byte(`"status": "other!"`), 1)
+	pilotWrite(t, candidateFile, altered)
+	metadataFile := filepath.Join(passedDir, "review.json")
+	metadata := pilotRead(t, metadataFile)
+	metadata = bytes.Replace(metadata, []byte(fmt.Sprintf("%x", sha256.Sum256(unchanged))), []byte(fmt.Sprintf("%x", sha256.Sum256(altered))), 1)
+	pilotWrite(t, metadataFile, metadata)
+	pilotCommand(t, 2, "verify", "--bundle", passedDir)
+}
+
+func TestReviewPilotInvalidInputs(t *testing.T) {
+	after, profile, inputArgs := pilotInputs(t)
+	valid := string(pilotRead(t, profile))
+	for _, tc := range []struct{ name, body string }{
+		{"unsupported version", strings.Replace(valid, `"v1"`, `"v2"`, 1)},
+		{"invalid namespace", strings.Replace(valid, `"demo"`, `"DEMO"`, 1)},
+		{"unknown field", `{"unexpected": 1,` + valid[1:]},
+		{"trailing JSON", valid + `{}`},
+		{"upward gate", strings.Replace(valid, "ci-gate.json", "../ci-gate.json", 1)},
+		{"drive path", strings.Replace(valid, "ci-gate.json", "C:/ci-gate.json", 1)},
+		{"backslash path", strings.Replace(valid, "ci-gate.json", `path\\ci-gate.json`, 1)},
+		{"oversize profile", valid + strings.Repeat(" ", 64<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pilotWrite(t, profile, []byte(tc.body))
+			pilotCommand(t, 2, append([]string{"validate"}, inputArgs...)...)
+		})
+	}
+	pilotWrite(t, profile, []byte(valid))
+	bad := filepath.Join(after, "docs", "examples", "network-migration", "after.yaml")
+	t.Run("malformed candidate leaves no bundle", func(t *testing.T) {
+		pilotWrite(t, bad, []byte("private-input: ["))
+		output := filepath.Join(t.TempDir(), "output")
+		args := append(inputArgs, "--before-ref", strings.Repeat("a", 40), "--after-ref", strings.Repeat("b", 40), "--output", output)
+		pilotCommand(t, 2, append([]string{"run"}, args...)...)
+		if _, err := os.Stat(output); !os.IsNotExist(err) {
+			t.Fatalf("failed run created a bundle: %v", err)
+		}
+	})
+	t.Run("escaping symlink", func(t *testing.T) {
+		if err := os.Remove(bad); err != nil {
+			t.Fatal(err)
+		}
+		external := filepath.Join(t.TempDir(), "outside.yaml")
+		pilotWrite(t, external, pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
+		if err := os.Symlink(external, bad); err != nil {
+			const windowsPrivilegeNotHeld = syscall.Errno(1314)
+			if os.IsPermission(err) || runtime.GOOS == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
+				t.Skipf("symbolic link privileges unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		pilotCommand(t, 2, append([]string{"validate"}, inputArgs...)...)
+	})
+}
+
+func TestReviewPilotOperatorStatus(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "status.json")
+	initial := string(pilotRead(t, filepath.Join(pilotExample, "operator-status.json")))
+	for _, tc := range []struct {
+		name, body, state string
+		blocking          int
+	}{
+		{"completed and blocked", initial, "ready", 1},
+		{"completed and passed", strings.Replace(initial, `"gateBlocking": 1,`, "", 1), "ready", 0},
+		{"completed without gate", strings.Replace(strings.Replace(initial, `"gateResourceVersion": "34",`, "", 1), `"gateBlocking": 1,`, "", 1), "ready", -1},
+		{"stale generation", strings.Replace(initial, `"generation": 1`, `"generation": 2`, 1), "stale", -1},
+		{"missing evidence", strings.ReplaceAll(strings.ReplaceAll(initial, "ReviewComplete", "EvidenceMissing"), `"True"`, `"False"`), "missing_evidence", -1},
+		{"failed review", strings.ReplaceAll(strings.ReplaceAll(initial, "ReviewComplete", "ReviewFailed"), `"True"`, `"False"`), "failed", -1},
+		{"other resource", strings.Replace(initial, "NetworkReview", "Secret", 1), "", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pilotWrite(t, input, []byte(tc.body))
+			if tc.state == "" {
+				pilotCommand(t, 2, "operator", "--input", input)
+				return
+			}
+			var status reviewbundle.OperatorStatus
+			out := pilotCommand(t, 0, "operator", "--input", input)
+			if err := json.Unmarshal(out, &status); err != nil || status.State != tc.state ||
+				status.Namespace != "demo" || status.Name != "demo-app" ||
+				(status.GateBlocking != nil) != (tc.blocking >= 0) ||
+				status.GateBlocking != nil && *status.GateBlocking != tc.blocking || bytes.Contains(out, []byte("Analysis completed")) {
+				t.Fatalf("unexpected Operator summary: %s", out)
+			}
+		})
+	}
+}
+
+func pilotInputs(t *testing.T) (after, profile string, args []string) {
+	t.Helper()
+	root := t.TempDir()
+	before := filepath.Join(root, "기준 입력")
+	after = filepath.Join(root, "후보 입력")
+	profile = filepath.Join(root, "리뷰 프로필", "profile.json")
+	const fixtures = "docs/examples/network-migration"
+	for _, file := range []string{"before.yaml", "before.jsonl"} {
+		pilotWrite(t, filepath.Join(before, fixtures, file), pilotRead(t, filepath.Join(pilotExample, file)))
+	}
+	body := pilotRead(t, filepath.Join(pilotExample, "after.yaml"))
+	pilotWrite(t, filepath.Join(after, fixtures, "after.yaml"), append(body, []byte("\n# raw-input-secret\n")...))
+	pilotWrite(t, filepath.Join(before, "capture.json"), []byte(`{"number":10,"allowlist":[{"dns_query":["private-filter.example"]}]}`))
+	config := string(pilotRead(t, filepath.Join(pilotExample, "review-profile.json")))
+	config = strings.Replace(config, `"flows":`, `"flow_capture": "capture.json", "flows":`, 1)
+	pilotWrite(t, profile, []byte(config))
+	pilotWrite(t, filepath.Join(filepath.Dir(profile), "ci-gate.json"), pilotRead(t, filepath.Join(pilotExample, "ci-gate.json")))
+	return after, profile, []string{"--profile", profile, "--before-root", before, "--after-root", after}
+}
+
+func pilotCommand(t *testing.T, want int, args ...string) []byte {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	code := Run(append([]string{"review"}, args...), &out, &stderr)
+	if code != want || strings.Contains(stderr.String(), "private-input") {
+		t.Fatalf("review %s returned %d, want %d: %s\n%s", args[0], code, want, stderr.String(), out.String())
+	}
+	return out.Bytes()
+}
+
+func pilotRead(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func pilotWrite(t *testing.T, name string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

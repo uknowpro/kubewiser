@@ -33,6 +33,7 @@ const help = `Commands: kubewiser or kubewise
   scan network --snapshot FILE [--flows HUBBLE.jsonl]
   scan dependencies --source PATH [--flows HUBBLE.jsonl] [--policy-inventory] [--redact-addresses]
   compare network --before-source PATH --after-source PATH [--before-flows HUBBLE.jsonl] [--before-flow-capture JSON] [--redact-addresses]
+  review --help
   scan path --source PATH --source-pod NS/NAME --destination-pod NS/NAME --port PORT [--protocol TCP]
   scan cgroup [--source PATH] [--dockerfile FILE] [--cgroup-evidence FILE] [--target-version VERSION]
   scan lifecycle --source PATH [--profile FILE] [--format html]
@@ -78,6 +79,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return emit(out, errOut, schema.Sources(), *format, 0, *lang)
 	}
 	cmd := args[0]
+	if cmd == "review" {
+		return runReviewBundle(ctx, args[1:], out, errOut)
+	}
 	if len(args) >= 2 {
 		if cmd == "scan" && args[1] == "dependencies" {
 			return runNetworkReview(ctx, args[2:], false, out, errOut)

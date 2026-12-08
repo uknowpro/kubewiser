@@ -1,0 +1,273 @@
+package reviewbundle
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/uknowpro/kubewiser/internal/buildinfo"
+	"github.com/uknowpro/kubewiser/internal/manifest"
+	"github.com/uknowpro/kubewiser/internal/network"
+)
+
+const metadataFile = "review.json"
+
+var reportNames = []string{"baseline.json", "candidate.json", "review.ko.html", "review.en.html", "summary.md"}
+
+type Outcome struct {
+	Status   string `json:"status"`
+	Blocking int    `json:"blocking"`
+	Required int    `json:"required"`
+}
+
+type Artifact struct {
+	Name   string `json:"name"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+type Metadata struct {
+	SchemaVersion string        `json:"schema_version"`
+	ID            string        `json:"id"`
+	EvaluatedAt   time.Time     `json:"evaluated_at"`
+	Project       string        `json:"project"`
+	Namespace     string        `json:"namespace"`
+	BeforeRef     string        `json:"before_ref"`
+	AfterRef      string        `json:"after_ref"`
+	ToolVersion   string        `json:"tool_version"`
+	ToolCommit    string        `json:"tool_commit"`
+	Baseline      Outcome       `json:"baseline"`
+	Candidate     Outcome       `json:"candidate"`
+	ExitCode      int           `json:"exit_code"`
+	Inputs        []InputDigest `json:"inputs"`
+	Artifacts     []Artifact    `json:"artifacts"`
+}
+
+type Result struct {
+	Metadata
+	BaselineReport  network.Comparison
+	CandidateReport network.Comparison
+}
+
+func newResult(run Prepared, beforeRef, afterRef string, now time.Time, baseline, candidate network.Comparison) Result {
+	return Result{
+		Metadata: Metadata{
+			SchemaVersion: SchemaVersion, ID: strings.ToLower(rand.Text()), EvaluatedAt: now,
+			Project: run.profile.Project, Namespace: run.profile.Namespace,
+			BeforeRef: beforeRef, AfterRef: afterRef, ToolVersion: buildinfo.Version, ToolCommit: buildinfo.Commit,
+			Baseline: outcome(baseline.Gate), Candidate: outcome(candidate.Gate),
+			ExitCode: exitCode(baseline.Gate.Blocking, candidate.Gate.Blocking),
+			Inputs:   slices.Clone(run.inputs),
+		},
+		BaselineReport: baseline, CandidateReport: candidate,
+	}
+}
+
+func outcome(gate *network.GateReport) Outcome {
+	return Outcome{Status: gate.Status, Blocking: gate.Blocking, Required: gate.RequiredRows}
+}
+
+func exitCode(baseline, candidate int) int {
+	if baseline > 0 || candidate > 0 {
+		return 1
+	}
+	return 0
+}
+
+func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, error) {
+	m := r.Metadata
+	baseline, err := encodeJSON(r.BaselineReport)
+	if err != nil {
+		return m, err
+	}
+	candidate, err := encodeJSON(r.CandidateReport)
+	if err != nil {
+		return m, err
+	}
+	payloads := [][]byte{baseline, candidate, koreanHTML, englishHTML, r.summary()}
+	for i, payload := range payloads {
+		m.Artifacts = append(m.Artifacts, Artifact{Name: reportNames[i], Bytes: len(payload), SHA256: digest(payload)})
+	}
+	if err := m.validate(); err != nil {
+		return m, err
+	}
+	data, err := encodeJSON(m)
+	if err != nil {
+		return m, err
+	}
+	if err := os.Mkdir(dirname, 0700); err != nil {
+		return m, fmt.Errorf("create a new output directory: %w", err)
+	}
+	root, err := os.OpenRoot(dirname)
+	if err != nil {
+		_ = os.Remove(dirname)
+		return m, err
+	}
+	const pending = ".review.pending"
+	created := make([]string, 0, len(reportNames)+1)
+	complete := false
+	defer func() {
+		if !complete {
+			for _, name := range created {
+				_ = root.Remove(name)
+			}
+		}
+		_ = root.Close()
+		if !complete {
+			_ = os.Remove(dirname)
+		}
+	}()
+	write := func(name string, data []byte) error {
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		created = append(created, name)
+		_, err = f.Write(data)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		return closeErr
+	}
+	for i, payload := range payloads {
+		if err := write(reportNames[i], payload); err != nil {
+			return m, err
+		}
+	}
+	if err := write(pending, data); err != nil {
+		return m, err
+	}
+	if err := root.Rename(pending, metadataFile); err != nil {
+		return m, err
+	}
+	complete = true
+	return m, nil
+}
+
+func encodeJSON(value any) ([]byte, error) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	return append(data, '\n'), err
+}
+
+func (r Result) summary() []byte {
+	return fmt.Appendf(nil, "## Kubewiser network review\n\nProject: `%s` · Review: `%s`\n\nBase: `%s` · Head: `%s`\n\n| Comparison | Gate | Blocking | Required |\n| --- | --- | ---: | ---: |\n| Baseline | %s | %d | %d |\n| Candidate | %s | %d | %d |\n",
+		r.Project, r.ID, r.BeforeRef, r.AfterRef,
+		r.Baseline.Status, r.Baseline.Blocking, r.Baseline.Required,
+		r.Candidate.Status, r.Candidate.Blocking, r.Candidate.Required)
+}
+
+func Verify(dirname string) (Metadata, error) {
+	root, err := os.OpenRoot(dirname)
+	if err != nil {
+		return Metadata{}, err
+	}
+	defer root.Close()
+	return verify(root)
+}
+
+func verify(root *os.Root) (Metadata, error) {
+	var m Metadata
+	raw, err := readBundleFile(root, metadataFile, maxSettings)
+	if err != nil || strictJSON(raw, &m) != nil {
+		return m, fmt.Errorf("missing or invalid review metadata")
+	}
+	if err := m.validate(); err != nil {
+		return m, err
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return m, err
+	}
+	entries, err := dir.ReadDir(len(reportNames) + 2)
+	_ = dir.Close()
+	if err != nil || len(entries) != len(reportNames)+1 {
+		return m, fmt.Errorf("unexpected directory contents or missing review artifact")
+	}
+	for _, artifact := range m.Artifacts {
+		raw, err := readBundleFile(root, artifact.Name, artifact.Bytes)
+		if err != nil || len(raw) != artifact.Bytes || digest(raw) != artifact.SHA256 {
+			return m, fmt.Errorf("missing or modified review artifact %s", artifact.Name)
+		}
+		switch artifact.Name {
+		case "baseline.json":
+			err = m.checkReport(raw, m.Baseline, "before")
+		case "candidate.json":
+			err = m.checkReport(raw, m.Candidate, "after")
+		}
+		if err != nil {
+			return m, fmt.Errorf("report metadata mismatch in %s", artifact.Name)
+		}
+	}
+	return m, nil
+}
+
+func readBundleFile(root *os.Root, name string, limit int) ([]byte, error) {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid bundle file")
+	}
+	return readRegular(root, filepath.FromSlash(name), limit)
+}
+
+func (m Metadata) checkReport(raw []byte, want Outcome, target string) error {
+	var report struct {
+		Version string              `json:"schema_version"`
+		Before  network.InputScope  `json:"before_scope"`
+		After   network.InputScope  `json:"after_scope"`
+		Gate    *network.GateReport `json:"gate"`
+	}
+	if json.Unmarshal(raw, &report) != nil || report.Version != network.DependencyReportVersion ||
+		report.Gate == nil || outcome(report.Gate) != want ||
+		report.Before.Project != m.Project || report.After.Project != m.Project ||
+		report.Before.Namespace != m.Namespace || report.After.Namespace != m.Namespace ||
+		report.Before.Environment != "before" || report.After.Environment != target {
+		return fmt.Errorf("report differs from metadata")
+	}
+	return nil
+}
+
+func (m Metadata) validate() error {
+	_, offset := m.EvaluatedAt.Zone()
+	if m.SchemaVersion != SchemaVersion || len(m.ID) != 26 || !labelPattern.MatchString(m.ID) ||
+		m.EvaluatedAt.IsZero() || offset != 0 || !labelPattern.MatchString(m.Project) || !labelPattern.MatchString(m.Namespace) ||
+		!refPattern.MatchString(m.BeforeRef) || !refPattern.MatchString(m.AfterRef) ||
+		len(m.ToolVersion) == 0 || len(m.ToolVersion) > 128 || (m.ToolCommit != "unknown" && !refPattern.MatchString(m.ToolCommit)) ||
+		!m.Baseline.valid() || !m.Candidate.valid() || m.ExitCode != exitCode(m.Baseline.Blocking, m.Candidate.Blocking) {
+		return fmt.Errorf("invalid review metadata fields")
+	}
+	allowed := []string{"profile", "gate", "before.manifest", "after.manifest", "before.flows", "after.flows", "before.flow_capture", "after.flow_capture"}
+	seen := map[string]bool{}
+	for _, input := range m.Inputs {
+		if !slices.Contains(allowed, input.Role) || seen[input.Role] || !validDigest(input.SHA256) {
+			return fmt.Errorf("invalid review input digests")
+		}
+		seen[input.Role] = true
+	}
+	if !seen["profile"] || !seen["gate"] || !seen["before.manifest"] || !seen["after.manifest"] ||
+		seen["before.flow_capture"] && !seen["before.flows"] || seen["after.flow_capture"] && !seen["after.flows"] {
+		return fmt.Errorf("missing review input digests")
+	}
+	if len(m.Artifacts) != len(reportNames) {
+		return fmt.Errorf("invalid review artifact list")
+	}
+	for i, artifact := range m.Artifacts {
+		if artifact.Name != reportNames[i] || artifact.Bytes <= 0 || artifact.Bytes > manifest.MaxTotal || !validDigest(artifact.SHA256) {
+			return fmt.Errorf("invalid review artifact metadata or artifact exceeds size limit")
+		}
+	}
+	return nil
+}
+
+func (o Outcome) valid() bool {
+	return o.Required > 0 && (o.Status == "passed" && o.Blocking == 0 || o.Status == "failed" && o.Blocking > 0)
+}
+
+func validDigest(s string) bool {
+	return len(s) == 64 && refPattern.MatchString(s)
+}
