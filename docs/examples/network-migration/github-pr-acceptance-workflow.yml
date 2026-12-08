@@ -1,0 +1,18 @@
+name: Kubewiser PR acceptance
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    name: Kubewiser acceptance (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [observe, block]
+    # Replace KUBEWISER_COMMIT_SHA with the full SHA accessible to the pilot repository.
+    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@KUBEWISER_COMMIT_SHA
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: ${{ matrix.mode }}

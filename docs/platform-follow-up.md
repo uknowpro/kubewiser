@@ -122,6 +122,7 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 
 | 작업 | 회귀에서 확인한 증거 |
 | --- | --- |
+| 003–007·013 | 인수용 YAML에서 전체 엔진 SHA 한 곳과 같은 프로필을 관찰·차단 검사에 사용한다. 한 검사의 실패가 다른 검사를 취소하지 않도록 설정했다. 공개 기준 SHA를 채운 예제가 actionlint를 통과했다. Windows amd64와 격리 Linux amd64·arm64의 셸 회귀에서 YAML 주석만 추가한 별도 후보 커밋이 두 모드에서 통과했고, 검증된 번들의 기준·후보 SHA가 각 체크아웃과 일치했다. 차단·입력 오류 사례도 같은 회귀에서 통과했다. 실제 GitHub 검사 결론과 ZIP 다운로드는 승인된 저장소에서 확인한다. [인수용 호출 예제](examples/network-migration/github-pr-acceptance-workflow.yml) |
 | 011–013·018 | 합성 PR 조회로 기준 브랜치·기준 SHA·후보 SHA 변경, 닫힌 PR, 조회 오류를 구분한다. 실제 임시 Git 체크아웃에서 기준 정책 변경 후 후보안을 다시 평가했다. GitHub의 실행 순서와 실제 PR 체크는 인수 대상에 남아 있다. |
 | 014 | 임시 기준 저장소의 일반 브랜치에는 fork 후보를 두지 않고 `refs/pull/17/head`와 합성 `refs/pull/17/merge`를 만들었다. 프로토콜 v2의 깊이 1 fetch로 받은 후보 SHA를 기준 커밋의 정책으로 검토했다. 같은 매니페스트를 가진 합성 병합 SHA는 평가 전에 거부됐고 번들 및 업로드용 출력이 생성되지 않았다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 공개 fork에 대한 GitHub 실행 승인·권한 확인은 호스팅 인수 대상이다. [워크플로 재현](../scripts/verify-pr-review.sh) · [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거) |
 | 015 | 기준과 후보 체크아웃의 실패 요약을 각각 실행해 체크아웃 SHA와 재실행 안내를 대조했다. 실제 runner에서의 실패 단계 연결은 PR 인수에서 확인한다. |

@@ -57,13 +57,18 @@ commit_all "$KW_BASE_ROOT" 'Passing baseline'
 git -c core.autocrlf=false clone -q "$KW_BASE_ROOT" "$KW_HEAD_ROOT"
 git -C "$KW_HEAD_ROOT" config core.autocrlf false
 KW_BASE_SHA="$(git -C "$KW_BASE_ROOT" rev-parse HEAD)"
-KW_HEAD_SHA="$KW_BASE_SHA"
+printf '\n# Kubewiser pilot pass candidate\n' >>"$head_files/after.yaml"
+commit_all "$KW_HEAD_ROOT" 'Passing candidate with unchanged workload objects'
+KW_HEAD_SHA="$(git -C "$KW_HEAD_ROOT" rev-parse HEAD)"
+test "$KW_BASE_SHA" != "$KW_HEAD_SHA"
 KW_OUTPUT="$scratch/pass"
 bash "$runner" evaluate >/dev/null
 grep -qx 'review_code=0' "$GITHUB_OUTPUT"
 KW_MODE=block KW_REVIEW_CODE=0 expect_exit 0 bash "$runner" conclude
 KW_MODE=observe KW_REVIEW_CODE=0 expect_exit 0 bash "$runner" conclude
-"$KW_BINARY" review verify --bundle "$KW_OUTPUT" >/dev/null
+pass_metadata="$("$KW_BINARY" review verify --bundle "$KW_OUTPUT")"
+grep -Fq "\"before_ref\": \"$KW_BASE_SHA\"" <<< "$pass_metadata"
+grep -Fq "\"after_ref\": \"$KW_HEAD_SHA\"" <<< "$pass_metadata"
 
 cp -- "$fixtures/after.yaml" "$head_files/after.yaml"
 printf 'This candidate policy is deliberately invalid.\n' >"$head_files/ci-gate.json"
