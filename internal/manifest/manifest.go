@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"io"
@@ -19,6 +20,9 @@ import (
 const MaxFile = 16 << 20
 const MaxTotal = 64 << 20
 const MaxResources = 10000
+
+var ErrDocumentLimit = errors.New("document limit exceeded")
+var ErrResourceLimit = errors.New("resource limit exceeded")
 
 type Resource struct {
 	Object    map[string]any `json:"object"`
@@ -157,6 +161,12 @@ func Load(ctx context.Context, path string) (Set, error) {
 	return s, nil
 }
 func Decode(ctx context.Context, b []byte, file string) (Set, error) {
+	return DecodeWithResourceLimit(ctx, b, file, MaxResources)
+}
+
+// DecodeWithResourceLimit bounds the number of decoded resources, including List items.
+func DecodeWithResourceLimit(ctx context.Context, b []byte, file string, limit int) (Set, error) {
+	limit = min(limit, MaxResources)
 	s := Set{Resources: []Resource{}, Issues: []Issue{}, Inputs: []Input{{file, fmt.Sprintf("%x", sha256.Sum256(b))}}}
 	if len(b) > MaxFile {
 		return s, fmt.Errorf("input size limit exceeded")
@@ -176,7 +186,7 @@ func Decode(ctx context.Context, b []byte, file string) (Set, error) {
 			break
 		}
 		if doc > MaxResources {
-			return s, fmt.Errorf("document limit exceeded")
+			return s, ErrDocumentLimit
 		}
 		if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
 			continue
@@ -200,9 +210,8 @@ func Decode(ctx context.Context, b []byte, file string) (Set, error) {
 		if e = json.Unmarshal(raw, &obj); e != nil {
 			return s, e
 		}
-		flatten(&s, Resource{obj, file, doc, v.Line, loc}, 0)
-		if len(s.Resources) > MaxResources {
-			return s, fmt.Errorf("resource limit exceeded")
+		if err := flatten(&s, Resource{obj, file, doc, v.Line, loc}, 0, limit); err != nil {
+			return s, err
 		}
 	}
 	return s, nil
@@ -230,19 +239,22 @@ func walk(n *yaml.Node, path string, depth int, loc map[string]int) bool {
 	}
 	return true
 }
-func flatten(s *Set, r Resource, depth int) {
+func flatten(s *Set, r Resource, depth, limit int) error {
 	if depth > 50 {
 		s.Issues = append(s.Issues, Issue{r.File, r.Document, r.Line, "list_depth_limit"})
-		return
+		return nil
 	}
 	if String(r.Object, "kind") != "List" {
+		if len(s.Resources) >= limit {
+			return ErrResourceLimit
+		}
 		s.Resources = append(s.Resources, r)
-		return
+		return nil
 	}
 	items, ok := r.Object["items"].([]any)
 	if !ok {
 		s.Issues = append(s.Issues, Issue{r.File, r.Document, r.Line, "list_items_required"})
-		return
+		return nil
 	}
 	locationsByItem := make(map[string]map[string]int, len(items))
 	for path, line := range r.Locations {
@@ -268,6 +280,9 @@ func flatten(s *Set, r Resource, depth int) {
 		if loc == nil {
 			loc = map[string]int{}
 		}
-		flatten(s, Resource{m, r.File, r.Document, loc[""], loc}, depth+1)
+		if err := flatten(s, Resource{m, r.File, r.Document, loc[""], loc}, depth+1, limit); err != nil {
+			return err
+		}
 	}
+	return nil
 }

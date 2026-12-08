@@ -142,7 +142,7 @@ func TestReviewPilotGitCheckoutPortability(t *testing.T) {
 	}
 	gitRun(candidate, "checkout", "--detach", "-q", errorSHA)
 	failed := filepath.Join(scratch, "다시 실행할 결과")
-	pilotFailure(t, "after.manifest is empty, malformed or exceeds analysis limits", "run", "--profile", filepath.Join(base, profileFile),
+	pilotFailure(t, "after.manifest is malformed at document 1 (yaml_syntax)", "run", "--profile", filepath.Join(base, profileFile),
 		"--before-root", base, "--after-root", candidate, "--before-ref", baseSHA, "--after-ref", errorSHA, "--output", failed)
 	if _, err := os.Stat(failed); !os.IsNotExist(err) {
 		t.Fatalf("invalid checkout exposed output: %v", err)

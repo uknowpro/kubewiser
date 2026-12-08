@@ -9,7 +9,7 @@
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [HTML에서 차단 행 이동](../internal/cli/matrix.go) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
 | 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) | 실제 Actions 실행 정보와 산출물 대조 |
-| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
+| 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록과 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) | 실제 GitHub 다운로드와 장기 보관 정책 |
@@ -38,6 +38,7 @@
 | 029 | Edge 158에서 빈 비교, 근거 부족 1건, 정책 차단 3건의 국문·영문 HTML을 각각 열었다. Tab과 Enter로 링크에서 해당 행으로 이동하고 근거를 펼쳤다. 빈 보고서는 원본 근거를 열었다. |
 | 033–035·039 | 계획 파일을 별도로 읽고 ZIP·디렉터리 번들과 실행 오류를 대조한다. 합성 표본에서 근거 부족, 예상 밖 차단, 예외 적용, 대기 상태를 구별했다. 입력한 60초와 5초를 집계했으며 실제 팀의 지연 측정과 승인 기록은 파일럿 인수에 남아 있다. |
 | 048 | 기존 로컬 검증기가 새 v1 번들을 검증했다. 현재 검증기는 경로 인덱스가 없는 기존 번들과 새 번들을 모두 읽는다. |
+| 054·055 | 파일 수 64개와 리소스 수 10,000개의 경계 및 초과를 확인했다. 단일 파일 크기와 목록의 남은 바이트 한도, YAML 문서 수, 중첩 List 제한을 별도로 검증했다. 기본 네임스페이스를 적용한 중복은 두 선언 위치를 표시한다. Windows amd64·386과 격리 Linux amd64·arm64를 통과했다. [한도 회귀](../internal/reviewbundle/manifests_test.go) · [중첩 List 회귀](../internal/manifest/manifest_test.go) |
 | 057·058 | 빠진 로컬 의존성, 호환 버전 부재, 여러 사본, 잠금 버전 차이를 구분한다. 별칭을 사용하는 하위 차트의 CRD·사용자 리소스는 실제 경로를 보존하고, 네트워크 증거는 후보 JSON과 두 HTML에 같은 템플릿 위치를 표시한다. Windows amd64·386과 격리 Linux amd64·arm64에서 검증했다. [렌더러 회귀](../internal/render/helm_test.go) · [파일럿 회귀](../internal/cli/review_bundle_test.go) |
 | 059 | 외부 렌더러와 버전, 인자·출력 해시가 번들에 남고 인자 원문은 번들 파일에 포함되지 않는다. |
 | 061–066·068·069 | 저장 샘플의 출발 네임스페이스·시간·필터를 기록한다. 빈 캡처·누락·손실·잘린 레코드를 구분하고, 레코드 순서와 주소 가림이 관측 그룹·게이트 판정을 바꾸지 않는지 확인했다. |

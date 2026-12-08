@@ -181,6 +181,9 @@ func (run *Prepared) readInput(root *os.Root, path, role string, limit int) ([]b
 		return nil, fmt.Errorf("%s requires a relative file inside its input root", role)
 	}
 	data, err := readRegular(root, filepath.FromSlash(path), limit)
+	if errors.Is(err, errRegularSizeLimit) {
+		return nil, fmt.Errorf("%s exceeds the %d-byte read limit: %w", role, limit, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s must be a readable regular file within the input root and at most %d bytes", role, limit)
 	}
@@ -193,10 +196,15 @@ func relativePath(path string) bool {
 		!strings.ContainsAny(path, `<>:"\|?*`) && strings.IndexFunc(path, unicode.IsControl) == -1
 }
 
+var errRegularSizeLimit = errors.New("file size limit exceeded")
+
 func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 	info, err := root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("invalid file")
+	}
+	if info.Size() > int64(limit) {
+		return nil, errRegularSizeLimit
 	}
 	f, err := root.Open(name)
 	if err != nil {
@@ -207,9 +215,15 @@ func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("invalid open file")
 	}
+	if info.Size() > int64(limit) {
+		return nil, errRegularSizeLimit
+	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
-	if err != nil || len(data) > limit {
-		return nil, fmt.Errorf("invalid file size or read error")
+	if err != nil {
+		return nil, fmt.Errorf("file read error")
+	}
+	if len(data) > limit {
+		return nil, errRegularSizeLimit
 	}
 	return data, nil
 }

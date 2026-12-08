@@ -592,8 +592,12 @@ func TestReviewPilotManifestList(t *testing.T) {
 	pilotWrite(t, profile, []byte(strings.Replace(config, "/z.yaml", "/A.yaml", 1)))
 	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
 	pilotWrite(t, profile, []byte(config))
-	pilotWrite(t, filepath.Join(after, base, "z.yaml"), first)
-	pilotCommand(t, 2, append([]string{"validate"}, inputs...)...)
+	withoutNamespace := bytes.Replace(first, []byte("namespace: demo, "), nil, 1)
+	if bytes.Equal(withoutNamespace, first) {
+		t.Fatal("fixture must declare a namespace to exercise defaulting")
+	}
+	pilotWrite(t, filepath.Join(after, base, "z.yaml"), withoutNamespace)
+	pilotFailure(t, "first declared in after.manifest.1 document 1", append([]string{"validate"}, inputs...)...)
 }
 
 func TestReviewPilotGatePreview(t *testing.T) {

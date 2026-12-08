@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"strings"
 	"testing"
@@ -58,5 +59,18 @@ func TestAliasesAndCancellation(t *testing.T) {
 	}
 	if _, e = Decode(context.Background(), []byte(strings.Repeat("a", MaxFile+1)), "x"); e == nil {
 		t.Fatal("size limit ignored")
+	}
+}
+
+func TestDecodeWithResourceLimitStopsInsideNestedLists(t *testing.T) {
+	const body = "apiVersion: v1\nkind: List\nitems:\n" +
+		"- kind: List\n  items:\n" +
+		"  - {apiVersion: v1, kind: Pod, metadata: {name: first}}\n" +
+		"  - {apiVersion: v1, kind: Pod, metadata: {name: second}}\n" +
+		"- {apiVersion: v1, kind: Pod, metadata: {name: third}}\n"
+	set, err := DecodeWithResourceLimit(t.Context(), []byte(body), "list.yaml", 2)
+	if !errors.Is(err, ErrResourceLimit) || len(set.Resources) != 2 ||
+		set.Resources[0].Line != 6 || set.Resources[1].Line != 7 {
+		t.Fatalf("flattened set exceeded the limit or lost line locations: %+v (%v)", set, err)
 	}
 }
