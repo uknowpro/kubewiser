@@ -4,9 +4,14 @@ set -euo pipefail
 export LC_ALL=C
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+require_native=0
+if [[ "${1:-}" == --require-native ]]; then
+  require_native=1
+  shift
+fi
 version="${1:-}"
 if [[ $# -gt 2 || ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-  printf 'usage: bash scripts/verify-release.sh TAG [ASSET_DIR]\n' >&2
+  printf 'usage: bash scripts/verify-release.sh [--require-native] TAG [ASSET_DIR]\n' >&2
   exit 2
 fi
 commit="$(git -C "$root" rev-parse HEAD)"
@@ -129,7 +134,8 @@ verify_packaged_cli() {
   )
 }
 
-case "$(uname -s)/$(uname -m)" in
+host="$(uname -s)/$(uname -m)"
+case "$host" in
   Linux/x86_64) verify_packaged_cli linux amd64 ;;
   Linux/aarch64) verify_packaged_cli linux arm64 ;;
   Darwin/x86_64) verify_packaged_cli darwin amd64 ;;
@@ -139,6 +145,12 @@ case "$(uname -s)/$(uname -m)" in
     verify_packaged_cli windows 386
     ;;
   MINGW*/i686|MSYS*/i686) verify_packaged_cli windows 386 ;;
+  *)
+    if [[ "$require_native" == 1 ]]; then
+      printf 'No packaged CLI can be verified on host %s.\n' "$host" >&2
+      exit 2
+    fi
+    ;;
 esac
 
 printf 'Release archives and metadata verified for %s (%s).\n' "$version" "$commit"
