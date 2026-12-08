@@ -164,8 +164,8 @@ func (run *Prepared) inspect(ctx context.Context, dirname, role string, src sour
 	}
 	report, err := network.Inspect(ctx, input)
 	if err != nil {
-		if ctx.Err() != nil {
-			return empty, ctx.Err()
+		if err := CheckContext(ctx); err != nil {
+			return empty, err
 		}
 		var flowErr *network.FlowInputError
 		if errors.As(err, &flowErr) {

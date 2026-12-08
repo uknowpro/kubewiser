@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestPersistBundleCleansPartialWrites(t *testing.T) {
@@ -110,5 +111,34 @@ func TestPersistBundleCanceledBeforePublication(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("partial canceled output still exists: %v", err)
+	}
+}
+
+type deadlineWithoutSignal struct {
+	context.Context
+	deadline time.Time
+}
+
+func (ctx *deadlineWithoutSignal) Deadline() (time.Time, bool) {
+	return ctx.deadline, true
+}
+
+func TestPersistBundleDeadlineBeforePublication(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "expired")
+	ctx := &deadlineWithoutSignal{Context: context.Background(), deadline: time.Now().Add(time.Hour)}
+	payloads := make([][]byte, len(reportNames))
+	calls := 0
+	err := persistBundle(ctx, dir, payloads, []byte("complete"), func(file *os.File, data []byte) error {
+		calls++
+		if calls == len(payloads)+1 {
+			ctx.deadline = time.Now().Add(-time.Second)
+		}
+		return testWrite(file, data)
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired review unexpectedly published: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("partial expired output still exists: %v", err)
 	}
 }

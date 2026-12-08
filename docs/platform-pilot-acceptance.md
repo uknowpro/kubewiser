@@ -20,9 +20,68 @@
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
 
+## 관찰 표본 등록과 집계
+
+관찰 기간과 승인 담당자를 정하고, 검토 전에 통과·차단·실행 오류를 기대하는 대표 표본을 계획 파일에 등록한다. PR 번호를 알고 있으면 표본에 함께 기록한다. 아래 예제의 프로젝트, 저장소, 날짜와 PR 번호는 실제 파일럿 값으로 바꾼다.
+
+`observation-plan.json` 예제
+
+```json
+{
+  "schema_version": "v1",
+  "project": "demo-app",
+  "repository": "owner/repo",
+  "starts_at": "2026-12-01T00:00:00Z",
+  "ends_at": "2026-12-15T00:00:00Z",
+  "cases": [
+    {"id": "unchanged", "expected": "passed", "pull_request": 17},
+    {"id": "policy-deny", "expected": "blocked", "pull_request": 18},
+    {"id": "invalid-yaml", "expected": "execution_error", "pull_request": 19}
+  ]
+}
+```
+
+먼저 계획만 확인하고, 실행별 증거를 수집한 뒤 같은 계획으로 집계한다.
+
+```sh
+kubewiser review observe --plan observation-plan.json
+kubewiser review observe --plan observation-plan.json --results evidence/observation-results.json
+```
+
+`evidence/observation-results.json` 예제
+
+```json
+{
+  "schema_version": "v1",
+  "cases": [
+    {
+      "id": "unchanged",
+      "bundle": "pr-17.zip",
+      "pr_opened_at": "2026-12-08T09:00:00Z",
+      "result_available_at": "2026-12-08T09:02:00Z",
+      "artifact_search_started_at": "2026-12-08T09:05:00Z",
+      "artifact_opened_at": "2026-12-08T09:05:08Z"
+    },
+    {"id": "policy-deny", "bundle": "pr-18"},
+    {
+      "id": "invalid-yaml",
+      "failure": {
+        "kind": "input",
+        "at": "2026-12-08T09:10:00Z",
+        "github": {"repository": "owner/repo", "pull_request": 19, "run_id": 103, "run_attempt": 1}
+      }
+    }
+  ]
+}
+```
+
+`bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남으며 같은 번들이나 GitHub 시도를 여러 표본에 넣으면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다.
+
+출력은 검토 통과·차단, 실행 오류, 예상과 다른 결과, 근거 부족, 예상 밖 네트워크 차단, 적용된 예외를 표본별로 구분한다. 예상 밖 네트워크 차단은 팀이 오탐 여부를 검토할 대상이다. 한 표본에 근거 부족과 네트워크 차단이 함께 있을 수 있다. 기록한 시각이 있으면 결과가 보이기까지 걸린 시간과 번들을 찾는 데 걸린 시간을 초로 표시한다. 실패 분류와 시각은 팀이 실제 실행 기록에서 옮긴 값이다. 번들에 적용된 게이트와 프로필은 각 표본의 해시로 확인한다. 종료 코드 0은 집계가 완료됐다는 뜻이다.
+
 ## 관찰 모드에서 차단 모드로 전환
 
-리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 운영 중 예상한 결론과 실제 결론이 어긋날 경우 팀이 결정한 절차로 관찰 모드로 복귀한다.
+리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 전환 전에는 집계에서 예상과 다른 판정과 근거가 부족한 사례를 검토하고, 기존 기준안 차단의 담당자와 조치 시점을 기록한다. 운영 중 예상 밖 실패가 생기면 지정한 담당자가 호출 워크플로를 `observe`로 돌리고 팀의 브랜치 보호 규칙을 확인한다. 프로필·게이트·수집 범위가 바뀌면 해당 표본을 다시 관찰하고 이전 결과의 해시와 대조한다. 파일럿 종료 시 도구 결함, 설정 오류, 근거 데이터 부족, 운영 절차 문제를 각각 기록한다.
 
 ## 보고서 키보드 확인
 

@@ -1,0 +1,331 @@
+package reviewbundle
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type observationPlan struct {
+	SchemaVersion string            `json:"schema_version"`
+	Project       string            `json:"project"`
+	Repository    string            `json:"repository,omitempty"`
+	StartsAt      time.Time         `json:"starts_at"`
+	EndsAt        time.Time         `json:"ends_at"`
+	Cases         []observationCase `json:"cases"`
+}
+
+type observationCase struct {
+	ID          string `json:"id"`
+	Expected    string `json:"expected"`
+	PullRequest uint64 `json:"pull_request,omitempty"`
+}
+
+type observationRecord struct {
+	ID          string              `json:"id"`
+	Bundle      string              `json:"bundle,omitempty"`
+	Failure     *ObservationFailure `json:"failure,omitempty"`
+	OpenedAt    *time.Time          `json:"pr_opened_at,omitempty"`
+	AvailableAt *time.Time          `json:"result_available_at,omitempty"`
+	SearchAt    *time.Time          `json:"artifact_search_started_at,omitempty"`
+	AccessAt    *time.Time          `json:"artifact_opened_at,omitempty"`
+}
+
+type ObservationFailure struct {
+	Kind   string    `json:"kind"`
+	At     time.Time `json:"at"`
+	GitHub GitHubRun `json:"github"`
+}
+
+type ObservedCase struct {
+	ID                     string              `json:"id"`
+	Expected               string              `json:"expected"`
+	Actual                 string              `json:"actual"`
+	Expectation            string              `json:"expectation"`
+	Review                 *ReviewSnapshot     `json:"review,omitempty"`
+	Failure                *ObservationFailure `json:"failure,omitempty"`
+	PlannedPullRequest     uint64              `json:"planned_pull_request,omitempty"`
+	BaselineBlocking       int                 `json:"baseline_blocking,omitempty"`
+	EvidenceGap            bool                `json:"evidence_gap,omitempty"`
+	UnexpectedNetworkBlock bool                `json:"unexpected_network_block,omitempty"`
+	AcceptedException      bool                `json:"accepted_exception,omitempty"`
+	ResultSeconds          *float64            `json:"pr_to_result_seconds,omitempty"`
+	ArtifactSearchSeconds  *float64            `json:"artifact_search_seconds,omitempty"`
+}
+
+type ObservationReport struct {
+	SchemaVersion           string         `json:"schema_version"`
+	Project                 string         `json:"project"`
+	Repository              string         `json:"repository,omitempty"`
+	PlanSHA256              string         `json:"plan_sha256"`
+	ResultsSHA256           string         `json:"results_sha256,omitempty"`
+	StartsAt                time.Time      `json:"starts_at"`
+	EndsAt                  time.Time      `json:"ends_at"`
+	Cases                   []ObservedCase `json:"cases"`
+	Pending                 int            `json:"pending"`
+	Passed                  int            `json:"passed"`
+	Blocked                 int            `json:"blocked"`
+	ExecutionErrors         int            `json:"execution_errors"`
+	ExpectationMismatches   int            `json:"expectation_mismatches"`
+	EvidenceGapCases        int            `json:"evidence_gap_cases"`
+	UnexpectedNetworkBlocks int            `json:"unexpected_network_blocks"`
+	AcceptedExceptionCases  int            `json:"accepted_exception_cases"`
+}
+
+func Observe(ctx context.Context, planFile, resultsFile string) (ObservationReport, error) {
+	if err := CheckContext(ctx); err != nil {
+		return ObservationReport{}, err
+	}
+	plan, planHash, err := readObservationPlan(planFile)
+	if err != nil {
+		return ObservationReport{}, fmt.Errorf("observation plan: %w", err)
+	}
+	if plan.SchemaVersion != SchemaVersion || !labelPattern.MatchString(plan.Project) ||
+		plan.Repository != "" && !validGitHubRepository(plan.Repository) ||
+		plan.StartsAt.IsZero() || !plan.EndsAt.After(plan.StartsAt) || len(plan.Cases) == 0 || len(plan.Cases) > 100 {
+		return ObservationReport{}, fmt.Errorf("observation plan requires v1, a project, a valid time window and 1–100 cases")
+	}
+	report := ObservationReport{SchemaVersion: SchemaVersion, Project: plan.Project, Repository: plan.Repository,
+		PlanSHA256: planHash, StartsAt: plan.StartsAt.UTC(), EndsAt: plan.EndsAt.UTC(), Cases: make([]ObservedCase, len(plan.Cases))}
+	positions := make(map[string]int, len(plan.Cases))
+	for i, item := range plan.Cases {
+		if !labelPattern.MatchString(item.ID) {
+			return ObservationReport{}, fmt.Errorf("invalid observation case ID at cases[%d]", i)
+		}
+		if _, exists := positions[item.ID]; exists {
+			return ObservationReport{}, fmt.Errorf("duplicate observation case %q", item.ID)
+		}
+		switch item.Expected {
+		case "passed", "blocked", "execution_error":
+		default:
+			return ObservationReport{}, fmt.Errorf("invalid expected outcome for %q", item.ID)
+		}
+		positions[item.ID] = i
+		report.Cases[i] = ObservedCase{ID: item.ID, Expected: item.Expected, PlannedPullRequest: item.PullRequest,
+			Actual: "pending", Expectation: "pending"}
+	}
+	report.Pending = len(report.Cases)
+	if resultsFile == "" {
+		return report, nil
+	}
+	root, err := os.OpenRoot(filepath.Dir(resultsFile))
+	if err != nil {
+		return ObservationReport{}, fmt.Errorf("open observation results directory: %w", err)
+	}
+	defer root.Close()
+	var results struct {
+		SchemaVersion string              `json:"schema_version"`
+		Cases         []observationRecord `json:"cases"`
+	}
+	raw, err := readRegular(root, filepath.Base(resultsFile), maxSettings)
+	if err != nil || strictJSON(raw, &results) != nil || results.SchemaVersion != SchemaVersion {
+		return ObservationReport{}, fmt.Errorf("invalid v1 observation results JSON")
+	}
+	report.ResultsSHA256 = digest(raw)
+	type attempt struct {
+		repository  string
+		run, number uint64
+	}
+	runIDs := make(map[attempt]bool)
+	reviewIDs := make(map[string]bool)
+	for _, record := range results.Cases {
+		if err := CheckContext(ctx); err != nil {
+			return ObservationReport{}, err
+		}
+		i, found := positions[record.ID]
+		if !found || report.Cases[i].Actual != "pending" {
+			return ObservationReport{}, fmt.Errorf("unknown or repeated observation case %q", record.ID)
+		}
+		item := &report.Cases[i]
+		run, err := item.record(plan, root, record)
+		if err != nil {
+			return ObservationReport{}, fmt.Errorf("observation case %q: %w", item.ID, err)
+		}
+		if item.PlannedPullRequest != 0 && (run == nil || run.PullRequest != item.PlannedPullRequest) {
+			return ObservationReport{}, fmt.Errorf("observation case %q belongs to a different pull request", item.ID)
+		}
+		if run != nil {
+			key := attempt{repository: strings.ToLower(run.Repository), run: run.RunID, number: run.RunAttempt}
+			if runIDs[key] {
+				return ObservationReport{}, fmt.Errorf("observation case %q repeats a GitHub attempt", item.ID)
+			}
+			runIDs[key] = true
+		}
+		if item.Review != nil {
+			if reviewIDs[item.Review.ID] {
+				return ObservationReport{}, fmt.Errorf("observation case %q repeats a review bundle", item.ID)
+			}
+			reviewIDs[item.Review.ID] = true
+		}
+		report.count(item)
+	}
+	if err := CheckContext(ctx); err != nil {
+		return ObservationReport{}, err
+	}
+	return report, nil
+}
+
+func (item *ObservedCase) record(plan observationPlan, root *os.Root, record observationRecord) (*GitHubRun, error) {
+	if (record.Bundle == "") == (record.Failure == nil) {
+		return nil, fmt.Errorf("provide one verified bundle or one execution failure")
+	}
+	var run *GitHubRun
+	var at time.Time
+	if record.Failure != nil {
+		failure := *record.Failure
+		switch failure.Kind {
+		case "checkout", "input", "timeout", "canceled", "upload", "other":
+		default:
+			return nil, fmt.Errorf("invalid execution failure kind")
+		}
+		if !failure.GitHub.valid() {
+			return nil, fmt.Errorf("execution failure requires a GitHub run and attempt")
+		}
+		failure.At = failure.At.UTC()
+		item.Actual, item.Failure = "execution_error", &failure
+		run, at = &failure.GitHub, failure.At
+	} else {
+		review, err := openObservationBundle(root, record.Bundle)
+		if err != nil {
+			return nil, fmt.Errorf("verify bundle: %w", err)
+		}
+		if review.Project != plan.Project {
+			return nil, fmt.Errorf("bundle project differs from the plan")
+		}
+		item.addReview(review)
+		run, at = review.GitHub, review.EvaluatedAt
+	}
+	if plan.Repository != "" && (run == nil || !strings.EqualFold(run.Repository, plan.Repository)) {
+		return nil, fmt.Errorf("GitHub repository differs from the plan")
+	}
+	if at.Before(plan.StartsAt) || !at.Before(plan.EndsAt) {
+		return nil, fmt.Errorf("execution is outside the observation window")
+	}
+	if item.Review == nil && (record.SearchAt != nil || record.AccessAt != nil) {
+		return nil, fmt.Errorf("artifact search timing requires a review bundle")
+	}
+	if record.AvailableAt != nil && record.AvailableAt.Before(at) ||
+		record.SearchAt != nil && record.AvailableAt != nil && record.SearchAt.Before(*record.AvailableAt) {
+		return nil, fmt.Errorf("result or artifact timing precedes the relevant event")
+	}
+	var err error
+	item.ResultSeconds, err = observationSeconds(record.OpenedAt, record.AvailableAt)
+	if err != nil {
+		return nil, fmt.Errorf("PR to result timing: %w", err)
+	}
+	item.ArtifactSearchSeconds, err = observationSeconds(record.SearchAt, record.AccessAt)
+	if err != nil {
+		return nil, fmt.Errorf("artifact search timing: %w", err)
+	}
+	item.Expectation = "matched"
+	if item.Actual != item.Expected {
+		item.Expectation = "mismatch"
+	}
+	return run, nil
+}
+
+func (item *ObservedCase) addReview(review verifiedReview) {
+	snapshot := review.reviewSnapshot()
+	item.Review = &snapshot
+	item.Actual = "passed"
+	if review.ExitCode == 1 {
+		item.Actual = "blocked"
+	}
+	item.BaselineBlocking = review.Baseline.Blocking
+	for _, gate := range review.gates {
+		for _, decision := range gate.Decisions {
+			item.AcceptedException = item.AcceptedException || decision.Decision == "accepted_exception"
+			switch decision.Condition {
+			case "cannot_compare", "target_evidence_missing":
+				item.EvidenceGap = true
+			case "target_policy_block", "partial_backend_block", "target_observed_drop":
+				if blocks(decision) && item.Expected == "passed" {
+					item.UnexpectedNetworkBlock = true
+				}
+			}
+		}
+	}
+}
+
+func (report *ObservationReport) count(item *ObservedCase) {
+	report.Pending--
+	switch item.Actual {
+	case "passed":
+		report.Passed++
+	case "blocked":
+		report.Blocked++
+	case "execution_error":
+		report.ExecutionErrors++
+	}
+	if item.Expectation == "mismatch" {
+		report.ExpectationMismatches++
+	}
+	if item.EvidenceGap {
+		report.EvidenceGapCases++
+	}
+	if item.UnexpectedNetworkBlock {
+		report.UnexpectedNetworkBlocks++
+	}
+	if item.AcceptedException {
+		report.AcceptedExceptionCases++
+	}
+}
+
+func observationSeconds(start, end *time.Time) (*float64, error) {
+	if start == nil && end == nil {
+		return nil, nil
+	}
+	if start == nil || end == nil || start.IsZero() || end.Before(*start) {
+		return nil, fmt.Errorf("both timestamps must be supplied in order")
+	}
+	seconds := end.Sub(*start).Seconds()
+	return &seconds, nil
+}
+
+func readObservationPlan(filename string) (observationPlan, string, error) {
+	var plan observationPlan
+	root, err := os.OpenRoot(filepath.Dir(filename))
+	if err != nil {
+		return plan, "", err
+	}
+	defer root.Close()
+	raw, err := readRegular(root, filepath.Base(filename), maxSettings)
+	if err != nil {
+		return plan, "", err
+	}
+	if err := strictJSON(raw, &plan); err != nil {
+		return plan, "", err
+	}
+	return plan, digest(raw), nil
+}
+
+func openObservationBundle(root *os.Root, name string) (verifiedReview, error) {
+	if !relativePath(name) {
+		return verifiedReview{}, fmt.Errorf("use a relative bundle path inside the results directory")
+	}
+	name = filepath.FromSlash(name)
+	info, err := root.Stat(name)
+	if err != nil {
+		return verifiedReview{}, err
+	}
+	if info.IsDir() {
+		bundle, err := root.OpenRoot(name)
+		if err != nil {
+			return verifiedReview{}, err
+		}
+		defer bundle.Close()
+		return verify(bundle)
+	}
+	if !info.Mode().IsRegular() {
+		return verifiedReview{}, fmt.Errorf("bundle must be a directory or a regular ZIP file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return verifiedReview{}, err
+	}
+	defer file.Close()
+	return verifyArchiveFile(file)
+}

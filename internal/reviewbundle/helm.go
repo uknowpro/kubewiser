@@ -57,8 +57,8 @@ func (run *Prepared) readHelm(ctx context.Context, root *os.Root, role string, s
 		Release: source.Release, Target: source.Target, Namespace: run.profile.Namespace,
 	}, values)
 	if err != nil {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+		if err := CheckContext(ctx); err != nil {
+			return result, err
 		}
 		return result, fmt.Errorf("%s Helm rendering failed: %w", role, err)
 	}

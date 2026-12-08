@@ -18,6 +18,7 @@ const reviewHelp = `Offline PR review
   review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
+  review observe --plan FILE [--results FILE]
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
   review operator --input SAVED_NETWORKREVIEW_JSON
 Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.`
@@ -96,14 +97,14 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			ctx, cancel = context.WithTimeout(ctx, *timeout)
 			defer cancel()
 		}
-		if err := ctx.Err(); err != nil {
+		if err := reviewbundle.CheckContext(ctx); err != nil {
 			return fail(err)
 		}
 		prepared, err := reviewbundle.Prepare(ctx, *profile, *before, *after)
 		if err != nil {
 			return fail(err)
 		}
-		if err := ctx.Err(); err != nil {
+		if err := reviewbundle.CheckContext(ctx); err != nil {
 			return fail(err)
 		}
 		if subcommand == "validate" {
@@ -114,7 +115,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			if err != nil {
 				return fail(err)
 			}
-			if err := ctx.Err(); err != nil {
+			if err := reviewbundle.CheckContext(ctx); err != nil {
 				return fail(err)
 			}
 			return emit(out, errOut, result, "json", 0)
@@ -123,7 +124,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err != nil {
 			return fail(err)
 		}
-		if err := ctx.Err(); err != nil {
+		if err := reviewbundle.CheckContext(ctx); err != nil {
 			return fail(err)
 		}
 		var korean, english bytes.Buffer
@@ -133,7 +134,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		if err := writeHTML(&english, comparisonReviewView(result.CandidateReport, "en"), "en"); err != nil {
 			return fail(err)
 		}
-		if err := ctx.Err(); err != nil {
+		if err := reviewbundle.CheckContext(ctx); err != nil {
 			return fail(err)
 		}
 		metadata, err := result.SaveContext(ctx, *output, korean.Bytes(), english.Bytes())
@@ -172,6 +173,17 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return fail(err)
 		}
 		return emit(out, errOut, result, "json", 0)
+	case "observe":
+		plan := flags.String("plan", "", "observation plan JSON with expected outcomes")
+		results := flags.String("results", "", "observation results JSON with bundle paths and execution failures")
+		if err := parse(plan); err != nil {
+			return parseResult(err)
+		}
+		report, err := reviewbundle.Observe(ctx, *plan, *results)
+		if err != nil {
+			return fail(err)
+		}
+		return emit(out, errOut, report, "json", 0)
 	case "list":
 		root := flags.String("root", "", "directory containing saved bundles")
 		var filter reviewbundle.HistoryFilter

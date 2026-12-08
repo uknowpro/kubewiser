@@ -106,7 +106,7 @@ func (r Result) Save(dirname string, koreanHTML, englishHTML []byte) (Metadata, 
 
 func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, englishHTML []byte) (Metadata, error) {
 	m := r.Metadata
-	if err := ctx.Err(); err != nil {
+	if err := CheckContext(ctx); err != nil {
 		return m, err
 	}
 	baseline, err := encodeJSON(r.BaselineReport)
@@ -138,7 +138,7 @@ func (r Result) SaveContext(ctx context.Context, dirname string, koreanHTML, eng
 }
 
 func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metadata []byte, writePayload func(*os.File, []byte) error) error {
-	if err := ctx.Err(); err != nil {
+	if err := CheckContext(ctx); err != nil {
 		return err
 	}
 	if err := os.Mkdir(dirname, 0700); err != nil {
@@ -163,7 +163,7 @@ func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metad
 		}
 	}()
 	write := func(name string, data []byte) error {
-		if err := ctx.Err(); err != nil {
+		if err := CheckContext(ctx); err != nil {
 			return err
 		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -186,7 +186,7 @@ func persistBundle(ctx context.Context, dirname string, payloads [][]byte, metad
 	if err := write(pendingMetadataFile, metadata); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := CheckContext(ctx); err != nil {
 		return err
 	}
 	if err := root.Rename(pendingMetadataFile, metadataFile); err != nil {
@@ -284,6 +284,7 @@ func checkBundleDirectory(root *os.Root) error {
 type verifiedReview struct {
 	Metadata
 	paths []verifiedPath
+	gates [2]*network.GateReport
 }
 
 func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout func() error) (verifiedReview, error) {
@@ -325,9 +326,9 @@ func verifyFiles(read func(name string, limit int) ([]byte, error), checkLayout 
 		}
 		switch artifact.Name {
 		case "baseline.json":
-			_, err = review.checkReport(raw, review.Baseline, "before")
+			_, review.gates[0], err = review.checkReport(raw, review.Baseline, "before")
 		case "candidate.json":
-			review.paths, err = review.checkReport(raw, review.Candidate, "after")
+			review.paths, review.gates[1], err = review.checkReport(raw, review.Candidate, "after")
 		}
 		if err != nil {
 			return review, fmt.Errorf("report metadata mismatch in %s: %w", artifact.Name, err)
@@ -361,7 +362,7 @@ func readBundleFile(root *os.Root, name string, limit int) ([]byte, error) {
 	return readRegular(root, filepath.FromSlash(name), limit)
 }
 
-func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifiedPath, error) {
+func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifiedPath, *network.GateReport, error) {
 	var report bundleReport
 	if json.Unmarshal(raw, &report) != nil || report.Version != network.DependencyReportVersion ||
 		report.Gate == nil || outcome(report.Gate) != want ||
@@ -369,9 +370,10 @@ func (m Metadata) checkReport(raw []byte, want Outcome, target string) ([]verifi
 		report.Before.Namespace != m.Namespace || report.After.Namespace != m.Namespace ||
 		report.Before.Environment != "before" || report.After.Environment != target ||
 		report.Before.InputKind != m.inputKind("before") || report.After.InputKind != m.inputKind(target) {
-		return nil, fmt.Errorf("report differs from metadata")
+		return nil, nil, fmt.Errorf("report differs from metadata")
 	}
-	return report.verifiedPaths()
+	paths, err := report.verifiedPaths()
+	return paths, report.Gate, err
 }
 
 func (m Metadata) inputKind(side string) string {

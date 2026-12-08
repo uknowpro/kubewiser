@@ -27,9 +27,13 @@ func verifyArchive(filename string) (verifiedReview, error) {
 		return verifiedReview{}, fmt.Errorf("open review ZIP archive: %w", err)
 	}
 	defer file.Close()
+	return verifyArchiveFile(file)
+}
+
+func verifyArchiveFile(file *os.File) (verifiedReview, error) {
 	const directoryReadLimit = 1 << 20
 	maxSize := int64(len(reportNames))*manifest.MaxTotal + maxSettings + directoryReadLimit
-	info, err = file.Stat()
+	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSize {
 		return verifiedReview{}, fmt.Errorf("invalid review ZIP archive size")
 	}

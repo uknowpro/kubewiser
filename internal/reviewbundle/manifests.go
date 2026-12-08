@@ -30,7 +30,7 @@ func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role stri
 	seenResources := map[[4]string]bool{}
 	total := 0
 	for index, filename := range files {
-		if err := ctx.Err(); err != nil {
+		if err := CheckContext(ctx); err != nil {
 			return set, err
 		}
 		inputRole := role + ".manifest"
@@ -55,8 +55,8 @@ func (run *Prepared) readManifests(ctx context.Context, root *os.Root, role stri
 		part, err := manifest.Decode(ctx, raw, inputRole)
 		if err != nil || len(part.Resources) == 0 || len(part.Issues) != 0 ||
 			len(set.Resources)+len(part.Resources) > manifest.MaxResources {
-			if ctx.Err() != nil {
-				return set, ctx.Err()
+			if err := CheckContext(ctx); err != nil {
+				return set, err
 			}
 			return set, fmt.Errorf("%s is empty, malformed or exceeds analysis limits", inputRole)
 		}
