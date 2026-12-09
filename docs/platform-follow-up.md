@@ -135,6 +135,12 @@ Windows amd64 CI에서 두 검토가 같은 시각으로 기록돼 이력 테스
 
 ### 현재 후보 패키지 검증
 
+#### 후보 `fc0f241`
+
+커밋 `fc0f24125e846883c7242aac8ceaaa507916cdef`에서 일반 CI 여섯 작업과 릴리스 예행연습이 모두 통과했다. 빌드한 아카이브를 Linux amd64·arm64, macOS Intel·Apple Silicon, Windows amd64·386에서 실행해 CLI 버전과 PR 검토 ZIP을 검증했다. [일반 CI](https://github.com/uknowpro/kubewiser/actions/runs/48190293845) · [릴리스 예행연습](https://github.com/uknowpro/kubewiser/actions/runs/48190352836)
+
+아티팩트 `16231912255`를 다시 내려받아 SHA-256 `442d3ca04f8b0b204f2bd994b74022bfa26aefd8714c2518161386d1067c70e8`을 대조했다. 플랫폼 아카이브 6개, Helm 차트, 데모 ZIP의 체크섬과 라이선스를 검사했고 Windows 두 아키텍처의 CLI와 검토 ZIP을 다시 검증했다. Helm `v3.19.0`에서 패키지 차트와 소스 차트의 렌더링이 일치했고, 다이제스트 이미지 참조와 세 경보 규칙, 모니터링이 꺼진 기본값을 확인했다. 실제 배포용 태그 실행과 공개 배포 파일의 다운로드 검증은 최종 릴리스 인수에 남아 있다. [패키지 아티팩트](https://github.com/uknowpro/kubewiser/actions/runs/48190352836/artifacts/16231912255)
+
 #### 후보 `c4edb43`
 
 작업 233–237의 검증용 버전 `v0.0.0-stage24.c4edb43`을 깨끗한 체크아웃에서 빌드했다. 배포 파일 8개와 두 라이선스, 앱 데모의 내부 체크섬을 대조했다. Windows amd64·386과 격리 Linux amd64·arm64에서 아카이브를 풀어 CLI 버전과 PR 워크플로를 검증했다. 이력의 기준·후보 SHA 구분과 검사 ID가 틀린 ZIP의 가져오기 거부를 재현했다. Windows 두 아키텍처는 전체 Go 테스트와 vet도 통과했다. Linux 두 아키텍처에서는 AKS·CEL·지원 수명·cgroup 검사 중 네트워크 시스템 호출이 없음을 확인했고 10,000개 리소스의 스키마 검사도 통과했다. macOS Intel·Apple Silicon은 Mach-O 아키텍처, 빌드 정보, 별칭의 바이트를 대조했다. macOS 실행은 호스팅 인수에 남아 있다. [배포 검증](../scripts/verify-release.sh)
