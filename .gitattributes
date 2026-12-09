@@ -5,3 +5,4 @@
 /scripts/run-review-pilot.sh text eol=lf
 /scripts/verify-pr-review.sh text eol=lf
 /scripts/verify-release.sh text eol=lf
+/scripts/verify-uploaded-release.sh text eol=lf

@@ -170,8 +170,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft] | @tsv' |
+            awk -F '\t' -v tag="$RELEASE_TAG" '$1 == tag { print $2 }')"
+          case "$existing" in
+            true)
+              printf 'Verifying the existing draft for %s.\n' "$RELEASE_TAG"
+              exit 0
+              ;;
+            '') ;;
+            *)
+              printf 'Expected one draft or no release for %s.\n' "$RELEASE_TAG" >&2
+              exit 1
+              ;;
+          esac
           cd "dist/$RELEASE_TAG"
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
           gh release create "$RELEASE_TAG" ./*.tar.gz ./*.zip checksums.txt build-info.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --notes-file "$GITHUB_WORKSPACE/docs/release-notes/$RELEASE_TAG.md" "${args[@]}"
+      - name: Verify uploaded draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-uploaded-release.sh "$GITHUB_REPOSITORY" "$RELEASE_TAG" "dist/$RELEASE_TAG"
