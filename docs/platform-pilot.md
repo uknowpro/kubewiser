@@ -144,7 +144,7 @@ Hubble 흐름의 UUID가 유효하면 캡처별로 UUID가 있는 흐름 레코�
 
 기준 또는 후보 체크아웃이 실패하면 Summary에 실패한 쪽과 SHA를 표시한다. 해당 체크아웃 로그에서 저장소 접근 권한과 가져오기 오류를 확인한다. 체크아웃 가능한 상태로 복구했고 PR의 두 SHA가 같으면 재실행한다. SHA가 바뀌었으면 현재 PR의 새 검토를 확인한다.
 
-마지막 PR 리비전 확인이 통과하면 실행 Summary에서 다운로드 링크와 검증용 JSON을 확인할 수 있다. 확인에 실패한 실행의 Summary에는 원인이 표시된다. 먼저 업로드된 ZIP은 Artifacts에서 찾을 수 있으며, ZIP에 기록된 리비전의 검토 근거로 사용한다. Summary의 **Artifact name**과 Artifacts의 `kubewiser-network-review-attempt-<시도 번호>-check-<검사 ID>`를 대조한다. 같은 실행에서 여러 검사가 번들을 만들더라도 각 검사 ID로 ZIP을 구별할 수 있다. 관찰·차단 모드 모두 완성된 번들을 업로드하며 요청하는 보존 기간은 14일이다. 같은 실행을 다시 돌리면 실행 번호를 유지하고 시도 번호와 아티팩트 이름이 바뀐다. [GitHub 실행 및 시도 번호](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context) · [GitHub 검사 ID](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
+ZIP이 업로드되면 **Record the uploaded bundle for the recorded revisions**에서 다운로드 링크와 검증용 JSON을 Summary에 기록한다. 마지막 PR 리비전 확인은 별도로 처리한다. 확인에 실패하면 같은 Summary에 원인이 표시되고, 앞서 기록된 ZIP은 저장된 두 SHA의 검토 근거로 사용할 수 있다. Summary의 **Artifact name**과 Artifacts의 `kubewiser-network-review-attempt-<시도 번호>-check-<검사 ID>`를 대조한다. 같은 실행에서 여러 검사가 번들을 만들더라도 각 검사 ID로 ZIP을 구별할 수 있다. 관찰·차단 모드 모두 완성된 번들을 업로드하며 요청하는 보존 기간은 14일이다. 같은 실행을 다시 돌리면 실행 번호를 유지하고 시도 번호와 아티팩트 이름이 바뀐다. [GitHub 실행 및 시도 번호](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context) · [GitHub 검사 ID](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
 
 Summary는 필수 경로의 신규·유지·해결 차단 수와 **Required path changes**를 표시한다. 표는 게이트의 `required` 목록 순서로 처음 여덟 건의 변화를 보여 주고, 기준안 행 번호는 `baseline.json`, 후보안 행 번호는 `candidate.json`에서 찾는다. 차단 해소는 후보 게이트에서 해당 경로의 차단이 사라졌다는 뜻이다. 다운로드한 국문·영문 HTML의 첫머리에서 후보 게이트 판정과 필수 경로 수를 확인한다. 기준안과 전체 판정은 Summary에서 확인한다. **차단 판정**에서 차단된 후보 행으로 이동하고 **근거**를 펼쳐 다음 조치를 확인한다. 행 번호는 1부터 시작한다. 같은 후보 비교의 As-Is와 To-Be에서 `[address 2]`처럼 같은 별칭을 따라가면 같은 종류의 주소를 대조할 수 있다. 별칭은 비교마다 다시 매겨진다. 서로 다른 번들의 경로는 별칭 대신 게이트 경로와 근거 위치로 대조한다. 저장된 Hubble 입력과 관측 기간도 확인할 수 있다. 데이터 없음, 요청 관측 0건, 손실 또는 릴레이 누락이 확인된 부분 수집을 구별한다. 호스팅된 PR의 인수에 필요한 실행 기록과 차단 모드 전환 조건은 인수 절차에서 확인한다. [PR 파일럿 인수 절차](platform-pilot-acceptance.md) · [관찰 표본과 결과 집계](platform-pilot-acceptance.md#관찰-표본-등록과-집계)
 
@@ -154,7 +154,7 @@ Summary는 필수 경로의 신규·유지·해결 차단 수와 **Required path
 | --- | --- |
 | 업로드가 완료됨 | 실행의 Summary 또는 Artifacts에서 ZIP을 받는다. 장기 보관이 필요한 팀은 `kubewiser review verify --archive FILE`이 통과한 ZIP을 승인된 보관 위치에 저장한다. |
 | 아티팩트가 만료되거나 삭제됨 | 팀 보관 위치에서 실행 번호·시도 번호·두 Git SHA가 일치하는 ZIP을 찾는다. 파일을 받은 뒤 같은 검증 명령으로 무결성을 확인한다. |
-| 작업이 취소됨 | 해당 실행의 Artifacts에서 업로드 완료 여부를 확인한다. 완료된 번들이 있으면 검증하고, 없으면 팀 보관 위치와 현재 PR의 실행을 확인한다. |
+| 작업이 취소됨 | 실행의 Summary와 Artifacts에서 업로드 완료 여부를 확인한다. 업로드 기록과 검증용 JSON을 찾았으면 해당 리비전의 ZIP을 검증한다. 완료된 ZIP이 없으면 팀 보관 위치와 현재 PR의 실행을 확인한다. |
 | 검증할 사본이 없음 | PR의 두 SHA가 같고 GitHub에서 원래 실행을 다시 돌릴 수 있으면 재실행한다. 이미 SHA가 바뀌었거나 재실행 기간이 끝났으면 현재 PR에서 새 검토를 시작한다. 새 번들의 실행·시도 번호를 기록한다. |
 
 보관 기간 만료나 강제 종료 후 정리가 필요하면 진행 중인 검토·전송 작업을 먼저 확인한다. `review list`의 미완성·손상·미지원 항목과 팀 보관 목록을 대조하고, 정리할 ZIP 또는 디렉터리 경로와 검토 ID를 목록에 적는다. 강제 종료로 남은 `.kubewiser-pack-*.tmp` 파일은 해당 내보내기가 종료됐는지 확인한다. 팀의 보존 기준에 따라 승인된 대상만 정리하고 대상과 결과를 기록한다.

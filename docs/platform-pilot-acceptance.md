@@ -23,7 +23,7 @@
 - 후보가 프로필이나 게이트를 수정한 경우에도 실행이 기준 정책을 사용했는지 대조한다. 실행 Summary의 **Review provenance**와 검증 명령이 출력한 `review.json`의 `inputs`에서 `profile`과 `gate` 해시를 찾는다. 같은 기준 SHA로 체크아웃한 두 파일의 실제 바이트를 `sha256sum`, `shasum -a 256` 또는 `Get-FileHash`로 계산해 대조한다. 다음 PR에서 기준 파일이 바뀌면 새 기준 SHA와 새 해시를 기록한다.
 - Summary의 도구 버전, 빌드 커밋과 UTC 평가 시각을 `review.json`과 대조한다. **Network review ruleset**은 `baseline.json`과 `candidate.json`의 `analysis_ruleset`과 대조한다. 적용한 프로젝트 정책은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 실행 Summary에서 차단 행의 선언 리소스, 근거 위치, 차단으로 평가된 경로에 적용된 정책과 다음 확인 항목을 찾는다. 후보안의 국문·영문 HTML에서 해당 행을 열고 `candidate.json`의 근거와 대조한다. 기준안 차단은 `baseline.json`의 같은 번호 행에서 확인한다.
-- 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 해당 ZIP은 Artifacts에서 이전 리비전의 근거로 찾을 수 있다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다. 내려받은 번들을 같은 폴더에 풀고 `review list --root DIR --repository OWNER/REPO --pr NUMBER --current-head HEAD_SHA --current-base BASE_SHA`로 조회한다. 현재 리비전으로 표시된 행의 실행·시도·검사 ID를 GitHub 기록과 대조한다. 이전 후보를 더 늦게 재실행했거나 후보 SHA가 그대로인 동안 기준 브랜치가 전진한 경우에도 해당 행이 현재 리비전에서 제외되는지 확인한다.
+- 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 앞서 업로드된 ZIP의 링크와 검증용 JSON은 같은 Summary에서 확인할 수 있다. 이 ZIP은 기록된 두 SHA의 근거로 사용한다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다. 내려받은 번들을 같은 폴더에 풀고 `review list --root DIR --repository OWNER/REPO --pr NUMBER --current-head HEAD_SHA --current-base BASE_SHA`로 조회한다. 현재 리비전으로 표시된 행의 실행·시도·검사 ID를 GitHub 기록과 대조한다. 이전 후보를 더 늦게 재실행했거나 후보 SHA가 그대로인 동안 기준 브랜치가 전진한 경우에도 해당 행이 현재 리비전에서 제외되는지 확인한다.
 - 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받는다. 별도 PC에서 실행 요약의 검증용 JSON을 지정해 `review unpack --expect`를 실행한 뒤 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.
@@ -184,7 +184,7 @@ kubewiser review unpack --archive downloaded-review.zip --expect expected-review
 | 실행 화면 | 확인할 로그와 데이터 |
 | --- | --- |
 | 기준 또는 후보 체크아웃 실패 | **Report an unavailable review checkout**의 실패한 쪽과 SHA를 확인하고 해당 checkout 단계의 가져오기 오류를 읽는다. |
-| PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Confirm the PR revisions and conclude the check**의 리비전 확인 결과와 Summary를 읽는다. 현재 PR의 실행과 대조한다. |
+| PR이 변경되거나 닫힘 | **Check that the pull request still matches the event** 또는 **Confirm the PR revisions and conclude the check**의 리비전 확인 결과와 Summary를 읽는다. 이미 업로드된 ZIP의 검증 기록은 **Record the uploaded bundle for the recorded revisions**에서 찾는다. 현재 PR의 실행과 대조한다. |
 | 입력, 타임아웃, 취소 | **Evaluate and verify the review**의 Summary에서 입력 검증, 검토 제한 시간, 취소 중 해당 원인을 확인한다. 역할이나 입력 파일의 오류는 같은 단계의 로그에서 찾는다. GitHub가 먼저 작업을 종료했으면 실행 결론과 마지막 로그를 확인한다. |
 | 정책 차단 | **Confirm the PR revisions and conclude the check**의 결론과 Summary의 두 게이트를 확인한다. ZIP에서 후보 행과 근거 위치를 대조한다. |
 | CI 번들 생성·검증 실패 | **Evaluate and verify the review**의 Summary에서 생성 실패와 무결성 검증 실패를 대조한다. 같은 단계의 로그에서 저장 경로 또는 검증에 실패한 파일을 확인한다. |

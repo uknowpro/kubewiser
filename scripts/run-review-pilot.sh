@@ -72,7 +72,8 @@ artifact_link() {
   local base="${KW_BASE_SHA:-}" head="${KW_HEAD_SHA:-}" engine="${KW_TOOL_COMMIT:-}"
   digest="${digest#sha256:}"
   {
-    printf '### Download the verified bundle\n\n[kubewiser-network-review](%s)\n' "$url"
+    printf '### Download the bundle for the recorded revisions\n\n[kubewiser-network-review](%s)\n' "$url"
+    printf '\nThis bundle describes the base and candidate recorded by this attempt. Check the PR revision result before using it for the current change.\n'
     if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
       if [[ "$pr" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ &&
@@ -198,7 +199,7 @@ conclude() {
 }
 
 finalize() {
-  freshness && artifact_link && conclude
+  freshness && conclude
 }
 
 case "${1:-}" in

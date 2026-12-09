@@ -376,27 +376,35 @@ for mode in observe block; do
     check_run=51002
   fi
   summary="$scratch/final-$mode.md"
+  GITHUB_STEP_SUMMARY="$summary" KW_ARTIFACT_URL="$url" KW_ARTIFACT_DIGEST="$digest" KW_TOOL_COMMIT="$engine_commit" \
+    KW_CHECK_RUN_ID="$check_run" bash "$runner" artifact-link
   GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" KW_REVIEW_CODE=1 \
-    KW_ARTIFACT_URL="$url" KW_ARTIFACT_DIGEST="$digest" KW_TOOL_COMMIT="$engine_commit" \
-    KW_CHECK_RUN_ID="$check_run" expect_exit "$expected" bash "$runner" finalize
-  grep -Fq "### Download the verified bundle" "$summary"
+    expect_exit "$expected" bash "$runner" finalize
+  grep -Fq '### Download the bundle for the recorded revisions' "$summary"
   grep -Fq "$url" "$summary"
   grep -Fq "$digest" "$summary"
   grep -Fq "\"check_run_id\": $check_run" "$summary"
 done
 
 stale_summary="$scratch/final-stale.md"
+GITHUB_STEP_SUMMARY="$stale_summary" KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" \
+  KW_TOOL_COMMIT="$engine_commit" KW_CHECK_RUN_ID=51001 bash "$runner" artifact-link
 printf '%s\n' open main "$KW_BASE_SHA" "$KW_BASE_SHA" >"$KW_FIXTURE_PR"
 GITHUB_STEP_SUMMARY="$stale_summary" KW_MODE=observe KW_REVIEW_CODE=1 \
-  KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" \
   expect_exit 2 bash "$runner" finalize
 grep -Fq '## Kubewiser PR revision check failed' "$stale_summary"
 grep -Fq 'The candidate commit changed.' "$stale_summary"
-if grep -Fq 'Download the verified bundle' "$stale_summary"; then
-  echo 'The stale attempt advertised its bundle as the current review.' >&2
-  exit 1
-fi
-"$KW_BINARY" review verify --archive "$archive" --expect "$scratch/expected-review.json" >/dev/null
+grep -Fq '### Download the bundle for the recorded revisions' "$stale_summary"
+grep -Fq 'Check the PR revision result before using it for the current change.' "$stale_summary"
+grep -Fq "$artifact_url" "$stale_summary"
+sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$stale_summary" >"$scratch/stale-expected-review.json"
+"$KW_BINARY" review verify --archive "$archive" --expect "$scratch/stale-expected-review.json" >/dev/null
+before_finalize="$scratch/receipt-before-finalize.md"
+GITHUB_STEP_SUMMARY="$before_finalize" KW_ARTIFACT_URL="$artifact_url" KW_ARTIFACT_DIGEST="$artifact_digest" \
+  KW_TOOL_COMMIT="$engine_commit" KW_CHECK_RUN_ID=51001 bash "$runner" artifact-link
+sed -n '/^```json$/,/^```$/{ /^```/d; p; }' "$before_finalize" >"$scratch/receipt-expected-review.json"
+cmp "$scratch/stale-expected-review.json" "$scratch/receipt-expected-review.json"
+"$KW_BINARY" review verify --archive "$archive" --expect "$scratch/receipt-expected-review.json" >/dev/null
 printf '%s\n' open main "$KW_BASE_SHA" "$KW_HEAD_SHA" >"$KW_FIXTURE_PR"
 
 KW_HEAD_SHA="$KW_BASE_SHA" expect_exit 2 bash "$runner" freshness

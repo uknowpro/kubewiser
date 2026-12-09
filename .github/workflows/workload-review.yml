@@ -119,13 +119,17 @@ jobs:
         env:
           KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-failure
-      - name: Confirm the PR revisions and conclude the check
+      - name: Record the uploaded bundle for the recorded revisions
+        if: ${{ always() && steps.bundle.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
           KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
           KW_ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
           KW_TOOL_COMMIT: ${{ job.workflow_sha }}
           KW_CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-link
+      - name: Confirm the PR revisions and conclude the check
+        env:
+          GH_TOKEN: ${{ github.token }}
           KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
           KW_MODE: ${{ inputs.mode }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh finalize
