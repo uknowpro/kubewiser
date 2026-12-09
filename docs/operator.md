@@ -75,6 +75,19 @@ For a restore rehearsal, use an isolated test cluster and keep the original name
 
 Before upgrading, record the current Helm revision and save a completed review. After the upgrade, confirm that the new Operator processes the same resource and that reports still open. To roll back, use `helm rollback RELEASE REVISION -n NAMESPACE --wait`. Verify the running image and settings, then wait for the restored version to complete a review and compare the gate result with the saved result. Keep the saved reports for audit. [Helm rollback reference](https://helm.sh/docs/helm/helm_rollback/)
 
+## Prometheus Operator monitoring
+
+Enable the chart's ServiceMonitor with `monitoring.enabled=true` and include the rules with `monitoring.alertsEnabled=true`. A Prometheus instance managed by Prometheus Operator selects these objects through its ServiceMonitor and rule selectors. This example selects them in the Prometheus instance's own namespace and uses Kubernetes EndpointSlice discovery.
+
+```yaml
+spec:
+  serviceDiscoveryRole: EndpointSlice
+  serviceMonitorSelector: {}
+  ruleSelector: {}
+```
+
+These empty selectors match all ServiceMonitors and PrometheusRules in the selected namespace. For this example, give the Prometheus service account `get`, `list` and `watch` on Services, Pods and EndpointSlices in that namespace. Check Prometheus **Targets** for the release's ServiceMonitor job and **Rules** for its workload assurance group. [Prometheus Operator discovery configuration](https://prometheus-operator.dev/docs/platform/troubleshooting/) · [Kubernetes verification](platform-follow-up.md#prometheus-operator의-자동-수집-검증)
+
 ## OpenShift monitoring
 
 With User Workload Monitoring enabled, set `monitoring.enabled=true` for the namespaced Service and ServiceMonitor. Set `monitoring.alertsEnabled=true` for PrometheusRule resources. The controller exposes aggregate metrics for pending requests, missing ConfigMaps, missing path evidence, blocking gate decisions, attempts and failures, and oldest and latest successful reviews. Metrics have no workload or destination labels. Set `spec.gateConfigMap` to a local ConfigMap containing `gate.json` to monitor checks for required paths. Use a staleness threshold above the expected reconciliation interval.

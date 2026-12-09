@@ -274,6 +274,14 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 
 루프백 수신 기록에서 차단·누락·반복 실패·만료의 발생과 해제가 각 한 건씩 순서대로 도착했다. 8건의 알림에서 `demo` 네임스페이스와 `kubewiser-metrics` Service 레이블을 대조했다. 팀의 수집 설정과 승인된 수신처 인수 기준은 단계 22에 기록했다. [Helm 경보 규칙](../charts/kubewiser/templates/monitoring.yaml)
 
+### Prometheus Operator의 자동 수집 검증
+
+작업 216·217에서 격리 K3s `v1.35.0+k3s1`에 공식 Prometheus Operator `v0.87.1`과 Prometheus `v3.5.1`을 설치했다. 공식 CRD가 Helm의 `ServiceMonitor`와 `PrometheusRule`을 수락했다. Prometheus와 설정 갱신기는 Prometheus Operator가 만든 StatefulSet에서 실행됐다. 공식 이미지의 Linux amd64 매니페스트와 레이어를 대조한 뒤 격리 시험의 레지스트리에서 사용했다. VM의 이미지 저장공간은 별도 tmpfs와 overlayfs로 구성하고 설정 갱신기의 CPU 제한은 200m로 시험했다. [Prometheus Operator v0.87.1](https://github.com/prometheus-operator/prometheus-operator/releases/tag/v0.87.1) · [Prometheus v3.5.1](https://github.com/prometheus/prometheus/releases/tag/v3.5.1)
+
+Helm의 기본 수집 주기 30초와 경보 대기 시간 10분·5분·10분을 먼저 대조했다. 시험에서는 수집 주기를 3초, 수집 시간 제한을 2초로 설정했다. Prometheus가 자동으로 생성된 `serviceMonitor/demo/kubewiser/0`에서 `EndpointSlice`로 실제 Pod를 발견했다. 로드된 설정에는 정적 대상과 Pod IP가 없었다. `namespace=demo`, `service=kubewiser-metrics`, Pod 레이블이 붙은 차단 지표 1과 경보 규칙 세 개를 Prometheus API에서 확인했다. 기본 `for: 10m`에서 차단 경보는 `pending`이었다. [Helm 모니터링 리소스](../charts/kubewiser/templates/monitoring.yaml)
+
+시험의 차단 경보 `for`만 2초로 바꾸자 기존 Prometheus Pod에서 새 규칙이 로드돼 경보가 `firing`이 됐다. Kubewiser Operator를 중지하자 수집 대상이 사라졌다. 통과하는 입력을 지정하고 재시작하자 Prometheus는 같은 수집 설정으로 새 Kubewiser Pod 주소 `10.42.0.5`를 발견했다. 이전 주소는 `10.42.0.3`이었다. 같은 검토의 관측 세대 2에서 차단 지표는 0, 경보는 `inactive`가 됐고 Prometheus Pod UID는 유지됐다. [일반 Kubernetes 설정 예제](operator.md#prometheus-operator-monitoring)
+
 ## Operator 배포 복구 검증
 
 작업 221의 배포 방식은 팀이 실행하는 검토 흐름에 따라 정한다.
