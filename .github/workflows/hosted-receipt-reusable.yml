@@ -1,0 +1,139 @@
+name: Kubewiser PR review
+on:
+  workflow_call:
+    inputs:
+      profile:
+        description: Path to the review profile in the PR base commit
+        required: true
+        type: string
+      mode:
+        description: observe or block
+        type: string
+        default: observe
+
+permissions:
+  contents: read
+
+jobs:
+  network-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: >-
+        ${{ format('kubewiser-review:{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}',
+        github.workflow, github.repository_id, github.event.pull_request.number,
+        github.event.pull_request.base.ref, github.event.pull_request.base.sha,
+        github.event.pull_request.head.sha, inputs.profile, inputs.mode) }}
+      cancel-in-progress: true
+    env:
+      KW_GITHUB_REPOSITORY: ${{ github.repository }}
+      KW_GITHUB_PR: ${{ github.event.pull_request.number }}
+      KW_GITHUB_RUN_ID: ${{ github.run_id }}
+      KW_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+      KW_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      KW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      KW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Verify the event and workflow identity
+        env:
+          ENGINE_REPO: ${{ job.workflow_repository }}
+          ENGINE_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo "Call this workflow from a pull_request event." >&2
+            exit 2
+          fi
+          if [[ ! "$ENGINE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ || ! "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "The runner did not provide the reusable workflow identity." >&2
+            exit 2
+          fi
+      - name: Check out Kubewiser at this reusable workflow's commit
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: kubewiser-engine
+          persist-credentials: false
+      - name: Check that the pull request still matches the event
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh freshness
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: kubewiser-engine/.go-version
+          cache: false
+      - name: Build the pinned analysis engine
+        working-directory: kubewiser-engine
+        env:
+          ENGINE_SHA: ${{ job.workflow_sha }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -mod=readonly -trimpath \
+            -ldflags "-X github.com/uknowpro/kubewiser/internal/buildinfo.Commit=$ENGINE_SHA" \
+            -o "$RUNNER_TEMP/kubewiser-review" ./cmd/kubewiser
+      - name: Check out the base commit
+        id: checkout-base
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: review-base
+          persist-credentials: false
+      - name: Check out the candidate commit
+        id: checkout-head
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: review-head
+          persist-credentials: false
+      - name: Report an unavailable review checkout
+        if: ${{ failure() && (steps.checkout-base.outcome == 'failure' || steps.checkout-head.outcome == 'failure') }}
+        env:
+          KW_BASE_CHECKOUT_OUTCOME: ${{ steps.checkout-base.outcome }}
+          KW_HEAD_CHECKOUT_OUTCOME: ${{ steps.checkout-head.outcome }}
+        run: |
+          if [[ "$KW_BASE_CHECKOUT_OUTCOME" == failure ]]; then
+            bash kubewiser-engine/scripts/run-review-pilot.sh checkout-failure base "$KW_BASE_SHA"
+          else
+            bash kubewiser-engine/scripts/run-review-pilot.sh checkout-failure candidate "$KW_HEAD_SHA"
+          fi
+      - name: Evaluate and verify the review
+        id: review
+        env:
+          KW_BINARY: ${{ runner.temp }}/kubewiser-review
+          KW_OUTPUT: ${{ runner.temp }}/kubewiser-review-bundle
+          KW_BASE_ROOT: ${{ github.workspace }}/review-base
+          KW_HEAD_ROOT: ${{ github.workspace }}/review-head
+          KW_PROFILE: ${{ inputs.profile }}
+          KW_CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh evaluate
+      - name: Upload the verified bundle
+        id: bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.review.outputs.artifact_name }}
+          path: ${{ runner.temp }}/kubewiser-review-bundle/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report a bundle upload failure
+        if: ${{ failure() && steps.review.outcome == 'success' && steps.bundle.outcome == 'failure' }}
+        env:
+          KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-failure
+      - name: Record the uploaded bundle for the recorded revisions
+        if: ${{ always() && steps.bundle.outcome == 'success' }}
+        env:
+          KW_ARTIFACT_URL: ${{ steps.bundle.outputs.artifact-url }}
+          KW_ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+          KW_TOOL_COMMIT: ${{ job.workflow_sha }}
+          KW_CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: |
+          bash kubewiser-engine/scripts/run-review-pilot.sh artifact-link
+          cat -- "$GITHUB_STEP_SUMMARY"
+      - name: Hold after recording the uploaded bundle
+        run: sleep 150
+      - name: Confirm the PR revisions and conclude the check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KW_REVIEW_CODE: ${{ steps.review.outputs.review_code }}
+          KW_MODE: ${{ inputs.mode }}
+        run: bash kubewiser-engine/scripts/run-review-pilot.sh finalize

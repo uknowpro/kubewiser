@@ -1,0 +1,16 @@
+name: Kubewiser upload receipt rehearsal
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: ["codex/hosted-receipt-26b63c9/base"]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Kubewiser receipt rehearsal
+    uses: ./.github/workflows/hosted-receipt-reusable.yml
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: observe
