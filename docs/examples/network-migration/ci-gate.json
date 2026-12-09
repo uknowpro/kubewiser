@@ -1,9 +1,47 @@
 {
   "required": [
     {
-      "workload": {"kind": "Pod", "namespace": "demo", "name": "demo-app"},
-      "destination": {"kind": "service", "namespace": "demo", "name": "internal-api", "port": 80, "protocol": "TCP"}
+      "workload": {
+        "kind": "Pod",
+        "namespace": "demo",
+        "name": "demo-app"
+      },
+      "destination": {
+        "kind": "service",
+        "namespace": "demo",
+        "name": "internal-api",
+        "port": 80,
+        "protocol": "TCP"
+      }
     }
   ],
-  "fail_on": ["target_policy_block", "partial_backend_block", "target_evidence_missing", "cannot_compare"]
+  "fail_on": [
+    "target_policy_block",
+    "partial_backend_block",
+    "target_evidence_missing",
+    "cannot_compare"
+  ],
+  "exceptions": [
+    {
+      "owner": "synthetic-exception-owner",
+      "condition": "target_policy_block",
+      "starts_on": "2026-12-08",
+      "expires_on": "2026-12-10",
+      "path": {
+        "workload": {
+          "kind": "Pod",
+          "namespace": "demo",
+          "name": "demo-app"
+        },
+        "destination": {
+          "kind": "service",
+          "namespace": "demo",
+          "name": "internal-api",
+          "port": 80,
+          "protocol": "TCP"
+        }
+      },
+      "reason": "synthetic-reviewer-rehearsal-reason"
+    }
+  ]
 }

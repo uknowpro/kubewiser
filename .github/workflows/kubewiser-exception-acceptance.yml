@@ -1,0 +1,25 @@
+name: Kubewiser exception acceptance
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: ['codex/hosted-exception-3a97140/base']
+permissions:
+  contents: read
+concurrency:
+  group: >-
+    ${{ format('kubewiser-pr-event:{0}:{1}:{2}', github.workflow,
+    github.event.pull_request.number,
+    github.run_attempt == '1' && 'automatic' || github.run_id) }}
+  cancel-in-progress: true
+jobs:
+  acceptance:
+    name: Kubewiser acceptance (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [observe, block]
+    # Replace ebbb3485cc4e9f87868edf077c6cec2c22f2767a with the full SHA accessible to the pilot repository.
+    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@ebbb3485cc4e9f87868edf077c6cec2c22f2767a
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: ${{ matrix.mode }}
