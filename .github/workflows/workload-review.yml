@@ -127,6 +127,9 @@ jobs:
           KW_TOOL_COMMIT: ${{ job.workflow_sha }}
           KW_CHECK_RUN_ID: ${{ job.check_run_id }}
         run: bash kubewiser-engine/scripts/run-review-pilot.sh artifact-link
+      - name: Hold after publishing the bundle for the concurrency test
+        if: ${{ github.run_attempt == '1' }}
+        run: sleep 210
       - name: Confirm the PR revisions and conclude the check
         env:
           GH_TOKEN: ${{ github.token }}
