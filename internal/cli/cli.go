@@ -620,6 +620,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 					}
 					p.Network = &result
 					p.Matrix = append(p.Matrix, analyze.NetworkMatrix(result)...)
+					if *format != "json" {
+						p.Unchecked = append(p.Unchecked, captureScopeDifferenceNotes(result, *lang)...)
+					}
 					if *impactEvidence != "" {
 						var evidence analyze.ImpactEvidence
 						if err := workloadreview.ReadJSON(*impactEvidence, "impact evidence", &evidence); err != nil {

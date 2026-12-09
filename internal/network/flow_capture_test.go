@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +35,47 @@ func TestFlowScopeMismatchWithoutDeclaredPath(t *testing.T) {
 	state, verdicts := observationState(scope, nil)
 	if state != "flow_source_scope_mismatch" || verdicts != nil {
 		t.Fatalf("missing path with conflicting flow scope: %q, %+v", state, verdicts)
+	}
+}
+
+func TestCompareCaptureScopeDifferences(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		want                []CaptureScopeDifference
+	}{
+		{"different known identities", `{"cluster_id":"inventory/a","source_namespace":"one"}`,
+			`{"source_namespace":"two","cluster_id":"inventory/b"}`, []CaptureScopeDifference{CaptureClusterChanged, CaptureSourceNamespaceChanged}},
+		{"unordered filter objects, keys and duplicates", `{"allowlist":[{"a":1,"b":2},{"c":[3,4]}]}`,
+			`{"allowlist":[{"c":[3,4]},{"b":2,"a":1},{"c":[3,4]}]}`, nil},
+		{"same-sized but different filters", `{"allowlist":[{"a":[1,2]}],"denylist":[{"b":true}]}`,
+			`{"allowlist":[{"a":[2,1]}],"denylist":[{"b":false}]}`, []CaptureScopeDifference{CaptureAllowlistChanged, CaptureDenylistChanged}},
+		{"declared empty and declared nonempty", `{"allowlist":[]}`, `{"allowlist":[{}]}`, []CaptureScopeDifference{CaptureAllowlistChanged}},
+		{"unknown metadata does not establish a difference", `{}`,
+			`{"source_namespace":"demo","cluster_id":"inventory/demo","number":5,"allowlist":[],"denylist":[{}]}`, nil},
+		{"different direction for same count", `{"number":5,"first":true}`, `{"number":5}`, []CaptureScopeDifference{CaptureRecordSelectionChanged}},
+		{"different counts", `{"number":5}`, `{"number":7}`, []CaptureScopeDifference{CaptureRecordSelectionChanged}},
+		{"record limit and time range", `{"number":5}`, `{"since":"2026-11-24T00:00:00Z"}`, []CaptureScopeDifference{CaptureRecordSelectionChanged}},
+		{"missing flow file", `{"number":5}`, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := func(raw string) InputScope {
+				t.Helper()
+				if raw == "" {
+					return InputScope{}
+				}
+				capture, err := readFlowCaptureScope("", []byte(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return InputScope{FlowSupplied: true, FlowCapture: capture}
+			}
+			a, b := scope(tc.before), scope(tc.after)
+			for _, got := range [][]CaptureScopeDifference{compareCaptureScopes(a, b), compareCaptureScopes(b, a)} {
+				if !slices.Equal(got, tc.want) {
+					t.Fatalf("capture differences %v, want %v", got, tc.want)
+				}
+			}
+		})
 	}
 }
 

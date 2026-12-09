@@ -10,7 +10,7 @@
 | 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
-| 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) | 실제 팀의 수집 범위와 장기 보관 절차 |
+| 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) · [기준·후보의 수집 범위 대조](#hubble-수집-범위의-기준후보-대조) | 실제 팀의 수집 범위와 장기 보관 절차 |
 | 08 게이트 정책과 판정 규칙 | [게이트 변경 미리보기](../internal/reviewbundle/preview.go) · [실제 PR 정책 변경 재현](#보관된-pr의-차단-경로와-정책-변경-대조) · [예외 시작·만료와 설정 오류](../internal/network/gate_test.go) | 팀 필수 경로와 정책 변경 승인 |
 | 09 번들 저장과 이동 | [ZIP 내보내기·가져오기](../internal/reviewbundle/transfer.go) · [부분 쓰기 복구와 동시 저장 회귀](../internal/reviewbundle/persist_test.go) · [리뷰 인수 사본 검증](#브랜치-정리-뒤-인수-사본) | 팀의 장기 보관 정책 |
 | 10 검토 이력과 비교 | [필수 경로 비교](../internal/reviewbundle/compare_bundles.go) · [이력 필터·페이지·CSV](../internal/reviewbundle/history.go) · [실제 PR의 차단 경로 비교](#보관된-pr의-차단-경로와-정책-변경-대조) | 실제 팀 이력에서 재실행 추적과 장기 보존 |
@@ -410,6 +410,12 @@ Helm의 차단 규칙이 기본 `for: 10m`에서 `pending`에 들어가는 것�
 서비스 계정 토큰을 마운트하지 않은 `observability`의 별도 Pod에서 `demo/kubewiser-metrics`의 ClusterIP `10.97.0.214:8080`에 직접 요청했다. HTTP 200, `kubewiser_review_sync_success=1`, 완료 한 건, 차단 한 건을 확인했다. EndpointSlice의 준비된 주소와 대상 Pod UID가 실제 Operator와 일치했고, kube-proxy의 nftables 규칙에도 같은 주소가 있었다.
 
 Operator를 0개로 줄이자 준비된 엔드포인트가 없어졌고 같은 Service 주소에서 연결이 거부됐다. 읽기 Pod는 준비 상태를 유지했다. 후보 입력을 바꾸고 Operator를 다시 시작하자 새 Pod UID와 주소 `10.42.0.4`로 연결됐고, 같은 ClusterIP에서 HTTP 200과 정상 동기화가 돌아왔다. `NetworkReview`의 UID는 유지됐고 관측 세대 2에서 차단은 0건이었다. 정상 동작 확인에는 HTTP 응답, 동기화 지표와 실제 검토 완료를 사용했다. [메트릭 Service](../charts/kubewiser/templates/monitoring.yaml) · [Operator 지표](operator.md#operator-metrics-in-prometheus)
+
+## Hubble 수집 범위의 기준·후보 대조
+
+작업 062·063·069의 추가 검증으로 시작·종료가 같은 두 합성 Hubble 수집 요청에 다른 클러스터와 허용 필터를 기록했다. Windows amd64·386의 실제 CLI에서 기간은 `same`, 범위 차이는 `cluster_id`와 `allowlist`로 표시됐다. 주소 가림을 적용한 출력에 필터 값이 없었고 후보의 드롭 게이트는 한 건을 차단했다. 후보의 소스 네임스페이스만 검토 범위 밖으로 바꾸자 같은 두 흐름 그룹과 관측 시각이 남고 경로 판정에 연결되지 않았다. 이때 드롭 게이트 차단은 0건이었다. CLI 회귀에서 직접 비교와 PR 번들의 JSON·국문 및 영문 HTML·Summary를 대조했다. 필터 객체의 순서와 반복, 양쪽 중 한쪽에만 기록된 필터, 레코드 제한 방식도 별도로 검증했다.
+
+같은 Windows CLI로 [실제 GitHub 합성 PR #5의 ZIP 두 개](#pr-5-필수-검사와-관찰-모드-복귀)를 `review verify --expect`로 다시 확인했다. 예전 `network-review/v1` 번들을 새 `network-review/v2` 번들과 비교하자 규칙 버전 차이가 표시됐다. 업그레이드 계획은 한국어 HTML에 수집 차이를 표시했고, 언어별 JSON은 동일했다. 팀의 실제 수집 범위와 보관 인수는 운영 환경에서 확인한다. [수집 범위 문서](network-review.md) · [PR 번들 회귀](../internal/cli/review_bundle_test.go) · [수집 범위 회귀](../internal/network/flow_capture_test.go)
 
 ## 검증 방법
 

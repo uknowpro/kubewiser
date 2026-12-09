@@ -140,6 +140,11 @@ func writeEvidenceSummary(w io.Writer, report network.Comparison) {
 	case network.CaptureWindowsUndetermined:
 		fmt.Fprint(w, "\nHubble capture window overlap could not be determined from the declared time bounds.\n")
 	}
+	for _, difference := range report.CaptureScopeDifferences {
+		if description := difference.Description(); description != "" {
+			fmt.Fprint(w, "\n", description, "\n")
+		}
+	}
 	fmt.Fprint(w, "\nDNS, routing and end-to-end connectivity require target environment evidence.\n")
 }
 
@@ -162,6 +167,8 @@ func flowEvidenceState(scope network.InputScope, groups int) string {
 	switch {
 	case !scope.FlowSupplied:
 		return "No flow input"
+	case scope.FlowScopeMismatch():
+		return "Capture excluded from path evidence due to scope mismatch"
 	case scope.FlowCoverage != nil:
 		return fmt.Sprintf("Partial capture (%d loss notices, %d reported losses, %d relay gaps)",
 			scope.FlowCoverage.LossNotices, scope.FlowCoverage.ReportedLostEvents, scope.FlowCoverage.RelayGapNotices)

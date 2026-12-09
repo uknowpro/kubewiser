@@ -719,6 +719,7 @@ func TestReviewPilotRulesetProvenance(t *testing.T) {
 		name, baseline, candidate, wantError string
 	}{
 		{name: "legacy reports", baseline: "", candidate: ""},
+		{name: "previous ruleset", baseline: "network-review/v1", candidate: "network-review/v1"},
 		{name: "different recorded ruleset", baseline: later, candidate: later},
 		{name: "missing candidate ruleset", baseline: network.ReviewRuleset, candidate: "", wantError: "analysis ruleset differs"},
 		{name: "conflicting rulesets", baseline: network.ReviewRuleset, candidate: later, wantError: "analysis ruleset differs"},
@@ -1489,8 +1490,9 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	before := filepath.Join(filepath.Dir(after), "기준 입력")
 	beforeCapture := filepath.Join(before, "capture.json")
 	afterCapture := filepath.Join(after, "observed.capture.json")
-	pilotWrite(t, beforeCapture, pilotRead(t, filepath.Join(pilotExample, "before.capture.json")))
-	pilotWrite(t, afterCapture, []byte(`{"source_namespace":"demo","since":"2026-11-25T09:00:00+09:00","until":"2026-11-25T00:00:20Z","denylist":[{"dns_query":["private-interval-filter.example"]}]}`))
+	pilotWrite(t, beforeCapture, []byte(`{"cluster_id":"inventory/a","source_namespace":"demo","since":"2026-11-24T00:00:00Z","until":"2026-11-24T00:05:00Z","allowlist":[{"source_pod":["demo/"]}]}`))
+	afterRequest := `{"cluster_id":"inventory/b","source_namespace":"demo","since":"2026-11-25T09:00:00+09:00","until":"2026-11-25T00:00:20Z","allowlist":[{"dns_query":["private-interval-filter.example"]}]}`
+	pilotWrite(t, afterCapture, []byte(afterRequest))
 	pilotWrite(t, filepath.Join(after, "docs", "examples", "network-migration", "after.yaml"),
 		pilotRead(t, filepath.Join(pilotExample, "before.yaml")))
 	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")
@@ -1516,13 +1518,15 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatal(err)
 	}
+	wantDifferences := []network.CaptureScopeDifference{network.CaptureClusterChanged, network.CaptureAllowlistChanged}
 	if report.CaptureWindows != network.CaptureWindowsDisjoint || report.After.FlowCapture == nil ||
-		report.After.FlowCapture.Since != "2026-11-25T00:00:00Z" {
+		report.After.FlowCapture.Since != "2026-11-25T00:00:00Z" ||
+		!slices.Equal(report.CaptureScopeDifferences, wantDifferences) || report.After.FlowScopeMismatch() {
 		t.Fatalf("candidate report did not retain the requested capture windows: %+v", report)
 	}
 	var baseline network.Comparison
 	if err := json.Unmarshal(pilotRead(t, filepath.Join(out, "baseline.json")), &baseline); err != nil ||
-		baseline.CaptureWindows != network.CaptureWindowsSame {
+		baseline.CaptureWindows != network.CaptureWindowsSame || len(baseline.CaptureScopeDifferences) != 0 {
 		t.Fatalf("baseline did not compare its own capture range: %q (%v)", baseline.CaptureWindows, err)
 	}
 	if report.Gate == nil || len(report.Gate.Decisions) != 1 || report.Gate.Decisions[0].Condition != "target_observed_drop" {
@@ -1555,7 +1559,9 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 		html := pilotRead(t, filepath.Join(out, "review."+lang+".html"))
 		for _, want := range []string{"TO-BE stored Hubble FORWARDED", "TO-BE stored Hubble DROPPED",
 			"2026-11-25T00:00:00.005Z", "2026-11-25T00:00:07Z", "2/3 timestamped", "service_selector_and_target_port",
-			tr(lang, "The requested Hubble capture windows do not overlap.", "요청한 Hubble 수집 기간이 서로 겹치지 않습니다.")} {
+			tr(lang, "The requested Hubble capture windows do not overlap.", "요청한 Hubble 수집 기간이 서로 겹치지 않습니다."),
+			tr(lang, "The Hubble captures declare different clusters.", "기준과 후보 Hubble 수집에 기록된 클러스터가 다릅니다."),
+			tr(lang, "The Hubble capture allowlist changed.", "기준과 후보 Hubble 수집의 허용 필터가 다릅니다.")} {
 			if !bytes.Contains(html, []byte(want)) {
 				t.Fatalf("%s report omitted %q", lang, want)
 			}
@@ -1563,7 +1569,8 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	}
 	summary := pilotRead(t, filepath.Join(out, "summary.md"))
 	if !bytes.Contains(summary, []byte("| Flow records without timestamps | 0 | 1 |")) ||
-		!bytes.Contains(summary, []byte("The requested Hubble capture windows do not overlap.")) {
+		!bytes.Contains(summary, []byte("The requested Hubble capture windows do not overlap.")) ||
+		!bytes.Contains(summary, []byte(network.CaptureAllowlistChanged.Description())) {
 		t.Fatal("summary did not distinguish missing timestamps and non-overlapping windows")
 	}
 
@@ -1581,8 +1588,40 @@ func TestReviewPilotHubbleVerdictIntervals(t *testing.T) {
 	}
 	var directReport network.Comparison
 	if err := json.Unmarshal(direct.Bytes(), &directReport); err != nil || directReport.CaptureWindows != report.CaptureWindows ||
+		!slices.Equal(directReport.CaptureScopeDifferences, report.CaptureScopeDifferences) ||
 		!reflect.DeepEqual(directReport.Gate, report.Gate) {
 		t.Fatalf("direct comparison differs from the saved review: %v (%v)", directReport.Gate, err)
+	}
+
+	pilotWrite(t, afterCapture, []byte(strings.Replace(afterRequest, `"source_namespace":"demo"`, `"source_namespace":"other"`, 1)))
+	excluded := filepath.Join(t.TempDir(), "excluded")
+	pilotCommand(t, 0, append(append([]string{"run"}, args...), "--before-ref", strings.Repeat("a", 40),
+		"--after-ref", strings.Repeat("b", 40), "--output", excluded)...)
+	var scoped network.Comparison
+	if err := json.Unmarshal(pilotRead(t, filepath.Join(excluded, "candidate.json")), &scoped); err != nil ||
+		scoped.Gate == nil || scoped.Gate.Blocking != 0 || !scoped.After.FlowScopeMismatch() ||
+		scoped.After.FlowRecords == nil || scoped.After.FlowRecords.FlowGroups != scoped.AfterUnassignedFlows ||
+		scoped.AfterUnassignedFlows != 2 || scoped.After.FirstObserved == "" ||
+		!slices.Contains(scoped.After.CoverageIssues, network.FlowCaptureReviewNamespaceMismatch) ||
+		!slices.Contains(scoped.CaptureScopeDifferences, network.CaptureSourceNamespaceChanged) {
+		t.Fatalf("mismatched namespace was used or lost from the report: %+v (%v)", scoped, err)
+	}
+	if row := scoped.Rows[index]; !row.Required || row.After == nil || row.After.Policy.Result != network.PolicyAllowed ||
+		row.AfterObservation != "flow_source_scope_mismatch" || row.AfterObservedVerdicts != nil {
+		t.Fatalf("the required path kept observation evidence from another scope: %+v", row)
+	}
+	if summary := pilotRead(t, filepath.Join(excluded, "summary.md")); !bytes.Contains(summary, []byte("Capture excluded from path evidence due to scope mismatch")) {
+		t.Fatalf("summary omitted capture exclusion: %s", summary)
+	}
+	direct.Reset()
+	errors.Reset()
+	if code := Run(directArgs, &direct, &errors); code != 0 {
+		t.Fatalf("direct comparison used observations from the other scope: %d %s", code, errors.String())
+	}
+	var scopedDirect network.Comparison
+	if err := json.Unmarshal(direct.Bytes(), &scopedDirect); err != nil || scopedDirect.AfterUnassignedFlows != scoped.AfterUnassignedFlows ||
+		!slices.Equal(scopedDirect.CaptureScopeDifferences, scoped.CaptureScopeDifferences) || !reflect.DeepEqual(scopedDirect.Gate, scoped.Gate) {
+		t.Fatalf("direct and bundled scope exclusion differ: %s (%v)", direct.Bytes(), err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -16,9 +17,10 @@ import (
 const maxFlowCaptureBytes = 64 << 10
 
 const (
-	FlowCaptureClusterMismatch   = "flow_capture_cluster_differs_from_snapshot"
-	FlowCaptureNamespaceMismatch = "flow_capture_namespace_differs_from_snapshot"
-	FlowCaptureWindowDisjoint    = "flow_capture_window_disjoint_from_snapshot"
+	FlowCaptureClusterMismatch         = "flow_capture_cluster_differs_from_snapshot"
+	FlowCaptureNamespaceMismatch       = "flow_capture_namespace_differs_from_snapshot"
+	FlowCaptureWindowDisjoint          = "flow_capture_window_disjoint_from_snapshot"
+	FlowCaptureReviewNamespaceMismatch = "flow_source_namespace_differs_from_review_scope"
 )
 
 // FlowCaptureScope describes the request used to produce saved Hubble flows.
@@ -55,6 +57,80 @@ func compareCaptureWindows(before, after InputScope) CaptureWindowRelation {
 		return CaptureWindowsUndetermined
 	}
 	return compareEvidenceWindows(a.Since, a.Until, b.Since, b.Until)
+}
+
+type CaptureScopeDifference string
+
+const (
+	CaptureClusterChanged         CaptureScopeDifference = "cluster_id"
+	CaptureSourceNamespaceChanged CaptureScopeDifference = "source_namespace"
+	CaptureAllowlistChanged       CaptureScopeDifference = "allowlist"
+	CaptureDenylistChanged        CaptureScopeDifference = "denylist"
+	CaptureRecordSelectionChanged CaptureScopeDifference = "record_selection"
+)
+
+func (d CaptureScopeDifference) Description() string {
+	switch d {
+	case CaptureClusterChanged:
+		return "The Hubble captures declare different clusters."
+	case CaptureSourceNamespaceChanged:
+		return "The Hubble captures declare different source namespaces."
+	case CaptureAllowlistChanged:
+		return "The Hubble capture allowlist changed."
+	case CaptureDenylistChanged:
+		return "The Hubble capture denylist changed."
+	case CaptureRecordSelectionChanged:
+		return "The Hubble capture record selection changed."
+	}
+	return ""
+}
+
+func compareCaptureScopes(before, after InputScope) []CaptureScopeDifference {
+	a, b := before.FlowCapture, after.FlowCapture
+	if !before.FlowSupplied || !after.FlowSupplied || a == nil || b == nil || a == b {
+		return nil
+	}
+	var differences []CaptureScopeDifference
+	if a.ClusterID != "" && b.ClusterID != "" && a.ClusterID != b.ClusterID {
+		differences = append(differences, CaptureClusterChanged)
+	}
+	if a.SourceNamespace != "" && b.SourceNamespace != "" && a.SourceNamespace != b.SourceNamespace {
+		differences = append(differences, CaptureSourceNamespaceChanged)
+	}
+	if captureFiltersDiffer(a.Allowlist, b.Allowlist) {
+		differences = append(differences, CaptureAllowlistChanged)
+	}
+	if captureFiltersDiffer(a.Denylist, b.Denylist) {
+		differences = append(differences, CaptureDenylistChanged)
+	}
+	aHasSelection := a.Number > 0 || a.Since != "" || a.Until != ""
+	bHasSelection := b.Number > 0 || b.Since != "" || b.Until != ""
+	if aHasSelection && bHasSelection && (a.Number != b.Number || a.First != b.First) {
+		differences = append(differences, CaptureRecordSelectionChanged)
+	}
+	return differences
+}
+
+// Each recorded list matches any of its filter objects. Object keys and the
+// order or repetition of those objects do not change the recorded selection.
+func captureFiltersDiffer(before, after []map[string]any) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	a, b := captureFilterSet(before), captureFilterSet(after)
+	return a != nil && b != nil && !maps.Equal(a, b)
+}
+
+func captureFilterSet(filters []map[string]any) map[string]struct{} {
+	set := make(map[string]struct{}, len(filters))
+	for _, filter := range filters {
+		encoded, err := json.Marshal(filter)
+		if err != nil {
+			return nil
+		}
+		set[string(encoded)] = struct{}{}
+	}
+	return set
 }
 
 func compareEvidenceWindows(aSince, aUntil, bSince, bUntil string) CaptureWindowRelation {
@@ -166,16 +242,22 @@ func checkSnapshotFlowScope(scope *InputScope) {
 	}
 }
 
-func (scope InputScope) flowScopeMismatch() bool {
+func (scope InputScope) FlowScopeMismatch() bool {
 	return slices.Contains(scope.CoverageIssues, FlowCaptureClusterMismatch) ||
-		slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch)
+		slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch) ||
+		slices.Contains(scope.CoverageIssues, FlowCaptureReviewNamespaceMismatch)
 }
 
-func checkFlowCaptureScope(scope *InputScope) {
-	if source := scope.FlowCapture.SourceNamespace; source != "" && scope.Namespace != "" && source != scope.Namespace &&
-		!slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch) {
-		scope.CoverageIssues = append(scope.CoverageIssues, "flow_source_namespace_differs_from_review_scope")
+func checkReviewFlowScope(scope *InputScope) {
+	if scope.FlowCapture == nil || slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch) {
+		return
 	}
+	if source := scope.FlowCapture.SourceNamespace; source != "" && scope.Namespace != "" && source != scope.Namespace {
+		scope.CoverageIssues = append(scope.CoverageIssues, FlowCaptureReviewNamespaceMismatch)
+	}
+}
+
+func checkFlowCaptureWindow(scope *InputScope) {
 	first, firstErr := time.Parse(time.RFC3339Nano, scope.FirstObserved)
 	last, lastErr := time.Parse(time.RFC3339Nano, scope.LastObserved)
 	start, startErr := time.Parse(time.RFC3339Nano, scope.FlowCapture.Since)

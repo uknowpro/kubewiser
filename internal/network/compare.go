@@ -10,7 +10,7 @@ import (
 )
 
 // ReviewRuleset identifies the semantics of network comparisons and gate decisions.
-const ReviewRuleset = "network-review/v1"
+const ReviewRuleset = "network-review/v2"
 
 type EnvironmentInput struct {
 	Set         manifest.Set
@@ -105,19 +105,20 @@ type ComparedPath struct {
 }
 
 type Comparison struct {
-	Gate                  *GateReport             `json:"gate,omitempty"`
-	Version               string                  `json:"schema_version"`
-	Before                InputScope              `json:"before_scope"`
-	After                 InputScope              `json:"after_scope"`
-	CaptureWindows        CaptureWindowRelation   `json:"flow_capture_window_relation,omitempty"`
-	BeforeUnchecked       []string                `json:"before_unchecked"`
-	AfterUnchecked        []string                `json:"after_unchecked"`
-	BeforeUnresolved      []UnresolvedDestination `json:"before_unresolved_destinations,omitempty"`
-	AfterUnresolved       []UnresolvedDestination `json:"after_unresolved_destinations,omitempty"`
-	BeforeUnassignedFlows int                     `json:"before_unassigned_flow_groups"`
-	AfterUnassignedFlows  int                     `json:"after_unassigned_flow_groups"`
-	Rows                  []ComparedPath          `json:"rows"`
-	Counts                map[string]int          `json:"counts"`
+	Gate                    *GateReport              `json:"gate,omitempty"`
+	Version                 string                   `json:"schema_version"`
+	Before                  InputScope               `json:"before_scope"`
+	After                   InputScope               `json:"after_scope"`
+	CaptureWindows          CaptureWindowRelation    `json:"flow_capture_window_relation,omitempty"`
+	CaptureScopeDifferences []CaptureScopeDifference `json:"flow_capture_scope_differences,omitempty"`
+	BeforeUnchecked         []string                 `json:"before_unchecked"`
+	AfterUnchecked          []string                 `json:"after_unchecked"`
+	BeforeUnresolved        []UnresolvedDestination  `json:"before_unresolved_destinations,omitempty"`
+	AfterUnresolved         []UnresolvedDestination  `json:"after_unresolved_destinations,omitempty"`
+	BeforeUnassignedFlows   int                      `json:"before_unassigned_flow_groups"`
+	AfterUnassignedFlows    int                      `json:"after_unassigned_flow_groups"`
+	Rows                    []ComparedPath           `json:"rows"`
+	Counts                  map[string]int           `json:"counts"`
 }
 
 func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment, error) {
@@ -154,7 +155,7 @@ func Inspect(ctx context.Context, input EnvironmentInput) (EvaluatedEnvironment,
 		return EvaluatedEnvironment{}, err
 	}
 	if discovered.Scope.FlowCapture != nil {
-		checkFlowCaptureScope(&discovered.Scope)
+		checkFlowCaptureWindow(&discovered.Scope)
 	}
 	return Evaluate(ctx, input.Set, discovered)
 }
@@ -179,8 +180,9 @@ func CompareInventory(before, after EvaluatedEnvironment, options CompareOptions
 func compareEvaluated(before, after EvaluatedEnvironment, o CompareOptions) (Comparison, error) {
 	result := Comparison{
 		Version: DependencyReportVersion, Before: before.Scope, After: after.Scope,
-		CaptureWindows:  compareCaptureWindows(before.Scope, after.Scope),
-		BeforeUnchecked: before.Unchecked, AfterUnchecked: after.Unchecked,
+		CaptureWindows:          compareCaptureWindows(before.Scope, after.Scope),
+		CaptureScopeDifferences: compareCaptureScopes(before.Scope, after.Scope),
+		BeforeUnchecked:         before.Unchecked, AfterUnchecked: after.Unchecked,
 		BeforeUnresolved: before.Unresolved, AfterUnresolved: after.Unresolved,
 		BeforeUnassignedFlows: before.UnassignedFlows, AfterUnassignedFlows: after.UnassignedFlows,
 		Rows: []ComparedPath{}, Counts: map[string]int{},
@@ -354,7 +356,7 @@ func transition(before, after *EvaluatedDependency) (string, string) {
 }
 
 func observationState(scope InputScope, dep *EvaluatedDependency) (string, *ObservedVerdicts) {
-	if scope.FlowSupplied && scope.flowScopeMismatch() {
+	if scope.FlowSupplied && scope.FlowScopeMismatch() {
 		return "flow_source_scope_mismatch", nil
 	}
 	if dep == nil {
