@@ -171,6 +171,20 @@ Windows amd64 CI에서 두 검토가 같은 시각으로 기록돼 이력 테스
 
 ### 현재 후보 패키지 검증
 
+#### 후보 `051b800`
+
+작업 233–237의 예행연습으로 `051b80035336b2fa7792f1e4c2df8dd8c67aee25`에서 `v0.0.0-release-rehearsal`을 만들었다. 소스 검사 여섯 작업을 통과했고 같은 아티팩트에서 Linux amd64·arm64, macOS Intel·Apple Silicon, Windows amd64·386의 CLI와 PR 검토 ZIP을 실행했다. Linux 두 배포 아카이브에서 Operator 버전도 확인했다. GitHub의 릴리스 초안 작업은 건너뛰었고 실행 전후 릴리스와 태그 목록을 대조했다. [예행연습](https://github.com/uknowpro/kubewiser/actions/runs/48213729993)
+
+아티팩트를 다시 내려받아 플랫폼 아카이브 6개와 Helm 차트, 데모 ZIP의 체크섬을 대조했다. 플랫폼 아카이브 여섯 개의 국문·영문 README, 프로젝트 라이선스, 제3자 고지가 Git 원본과 일치했다. 다운로드한 Windows 두 CLI가 기준 `ef598d3`에서 만든 v1 번들을 읽었고, 후보 CLI에서 새로 만든 v1 ZIP을 푼 뒤 기준 CLI로 같은 검토 기록을 확인했다. 두 Windows CLI로 스냅샷과 같은 범위의 합성 Hubble 드롭은 게이트가 차단하고, 다른 클러스터로 표시된 흐름은 경로에 연결되지 않는 것도 확인했다. [패키지 아티팩트](https://github.com/uknowpro/kubewiser/actions/runs/48213729993/artifacts/16241329488)
+
+같은 Git 커밋과 버전으로 `Dockerfile.operator`의 Linux amd64 OCI 이미지를 별도 BuildKit에서 빌드했다. OCI 레이블과 `runc`에서 실행한 바이너리의 버전·커밋을 배포 `build-info.txt` 및 새 검토 번들의 `review.json`과 대조했다. 이미지의 라이선스와 제3자 고지도 Git 원본과 일치했다. [Operator 빌드](../Dockerfile.operator)
+
+| 검증 대상 | SHA-256 |
+| --- | --- |
+| GitHub Actions 아티팩트 `16241329488` | `469af114ffd6beda8c4acf67621ac3a5b9e6bfb544cf3d276f7180625da023c5` |
+| Linux amd64 OCI 매니페스트 | `b1b5bf50d5a596b7dd60373286864e5a65499ad905dad8e9abddb39c8706c731` |
+| Linux amd64 OCI 아카이브 | `25a5d44b2f9cc4ada32233e6bd87f8ced48528d42c205dd798cae756df1f8b0c` |
+
 #### 후보 `fc0f241`
 
 커밋 `fc0f24125e846883c7242aac8ceaaa507916cdef`에서 일반 CI 여섯 작업과 릴리스 예행연습이 모두 통과했다. 빌드한 아카이브를 Linux amd64·arm64, macOS Intel·Apple Silicon, Windows amd64·386에서 실행해 CLI 버전과 PR 검토 ZIP을 검증했다. [일반 CI](https://github.com/uknowpro/kubewiser/actions/runs/48190293845) · [릴리스 예행연습](https://github.com/uknowpro/kubewiser/actions/runs/48190352836)
