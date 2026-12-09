@@ -184,6 +184,8 @@ git --version
 go test -v -run '^TestReviewPilotGitCheckoutPortability$' -count=1 ./internal/cli
 ```
 
+공개 합성 PR에서 업로더의 파일 없음 오류와 업로드 전 취소를 각각 재현했다. 두 작업을 같은 기준·후보 SHA에서 재시도해 검증 가능한 ZIP을 받았다. [호스팅 검증과 검사 링크](platform-follow-up.md#pr-4-업로드-실패취소-및-재시도)
+
 ### 후보 Go 도구체인 검사
 
 `.go-version`의 배포 기준과 후보 Go를 각각 준비한다. 공개 후보 바이너리가 나오기 전에는 공식 Go 소스에서 커밋을 고정해 별도 폴더에서 빌드할 수 있다. 각 터미널에서 시험할 Go 실행 파일을 선택하고 같은 Kubewiser 커밋과 입력으로 실행한다. [Go 소스 빌드 안내](https://go.dev/doc/install/source)

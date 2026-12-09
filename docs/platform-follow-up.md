@@ -100,6 +100,19 @@ PR #2와 최초 실행은 로그인 없이 조회됐으며, 차단 검사의 ZIP
 
 [PR #2의 차단 검사](https://github.com/uknowpro/kubewiser/actions/runs/48171832357/job/147851518146)의 원본 ZIP에서 두 HTML의 첫 문구는 발견 사항이 없다고 표시했으나 후보 게이트에는 차단 한 건이 있었다. 보고서 첫머리에 후보 게이트의 통과·차단과 필수 경로 수를 표시하고, 차단 시 건수를 함께 표시하도록 수정했다. 해당 실행의 고정 입력으로 새 국문·영문 보고서를 생성해 차단 1건과 후보 2번 행 링크를 대조했다. 통과 사례, 텍스트·Markdown 출력, 기존 ZIP 읽기와 새 ZIP 재검증도 확인했다. [보고서 회귀](../internal/cli/review_bundle_test.go)
 
+### PR #4 업로드 실패·취소 및 재시도
+
+작업 116에서 기준 `f7da689cf8e4f73596184d78f27bd6250cba9101`과 후보 `89f22b4c5fcd8274b5ec25f3e92d9001bdf4b76e`로 공개 합성 초안 PR을 실행했다. 임시 재사용 워크플로는 원래 평가·번들 검증·완료 확인을 실행했다. 첫 시도에서 전송 테스트는 업로더의 경로를 빈 위치로 바꿨고, 취소 테스트는 번들 검증 직후 업로드 전 단계에서 대기하도록 했다. 두 번째 시도에는 정상 업로드 경로를 적용했다. [합성 PR #4](https://github.com/uknowpro/kubewiser/pull/4) · [임시 워크플로](https://github.com/uknowpro/kubewiser/blob/f7da689cf8e4f73596184d78f27bd6250cba9101/.github/workflows/hosted-fault-reusable.yml)
+
+| 사례 | 첫 시도 | 같은 실행의 두 번째 시도 |
+| --- | --- | --- |
+| 업로드 실패 | 검토 성공, `upload-artifact`의 파일 없음 오류, 업로드 실패 보고 성공. 보고에 게이트 차단이 표시됐고 검사 결론은 `failure`였다. 아티팩트 0개. [검사 147971535422](https://github.com/uknowpro/kubewiser/actions/runs/48206476354/job/147971535422) | 관찰 검사 `success`, 필수 경로 차단 1건, 아티팩트 `16238137216`. [검사 147972821515](https://github.com/uknowpro/kubewiser/actions/runs/48206476354/job/147972821515) |
+| 업로드 전 취소 | 검토 성공 뒤 대기 단계에서 GitHub API가 취소를 수락했다. 업로드와 업로드 실패 보고가 건너뛰어졌고 검사 결론은 `cancelled`였다. 아티팩트 0개. [검사 147971536019](https://github.com/uknowpro/kubewiser/actions/runs/48206476477/job/147971536019) | 관찰 검사 `success`, 필수 경로 차단 1건, 아티팩트 `16237613610`. [검사 147972827431](https://github.com/uknowpro/kubewiser/actions/runs/48206476477/job/147972827431) |
+
+재시도 ZIP 두 개의 SHA-256을 GitHub API와 대조했다. 전송 재시도는 `cb0246b70fd34f763e286e9f296995c9ec99fde2d8097e4eca8eecc0f7263a54`, 취소 재시도는 `a5076dc83e402e339cf5b5c7416dc18c27180fb1e6bd0170b6114d33869e83b1`이었다. `review unpack --expect`에서 고정 기준·후보 SHA, 검사 ID, 시도 2와 재사용 워크플로 커밋 `79aaec5a0fe8f50346b2bc5dac11c4bec16f16de`를 확인했다. 두 번들에서 입력 해시 다섯 개와 후보 차단 한 건이 일치했고 국문·영문 HTML이 모두 포함됐다. ZIP 또는 기대 검사 ID만 바꾼 검증은 각각 거부됐다. [다운로드와 출처 대조](platform-pilot-acceptance.md#다운로드와-실행-정보-대조)
+
+실제 네 시도를 `review observe`로 집계하자 차단 2건, 실행 오류 2건, 기대 판정 불일치 0건이었다. 첫 시도의 오류 유형은 각각 `upload`, `canceled`였다. 집계는 의도적으로 취소한 시도의 GitHub `cancelled`가 계획의 기본 검사 결론 `failure`와 다른 것도 기록했다. 초안 PR을 닫고 임시 브랜치 두 개를 삭제한 뒤 원격 브랜치가 `main` 하나인지 확인했다. 닫힌 PR의 후보 참조와 재시도 아티팩트 두 개의 SHA-256을 다시 대조했다.
+
 ## 릴리스 준비 검증
 
 기준 `189f2f1`의 깨끗한 사본에서 로컬 검증용 버전 `v0.0.0-local-rehearsal`을 빌드했다. 실제 태그와 공개 릴리스는 이 검증 범위에 포함되지 않는다.
@@ -395,7 +408,7 @@ Operator를 0개로 줄이자 준비된 엔드포인트가 없어졌고 같은 S
 | 111 | 같은 Hubble 샘플을 직접 비교와 번들 명령으로 실행해 게이트와 흐름 집계가 일치하는지 확인했다. |
 | 113·114 | Windows amd64·386과 격리 Linux amd64·arm64에서 같은 Git 체크아웃 회귀를 실행했다. 네 환경 모두 260자를 넘는 한글·공백 경로에서 실제 CRLF 바이트, 종료 코드 0·1·2, 검증된 입력 해시가 일치했다. macOS amd64·arm64는 테스트 바이너리를 교차 컴파일했다. [체크아웃 회귀](../internal/cli/review_checkout_test.go) |
 | 115 | ZIP 왕복과 이력 HTML 링크 회귀가 CI와 릴리스 워크플로의 기존 Go 전체 테스트에 포함된다. 호스팅된 릴리스 실행은 릴리스 인수에서 확인한다. [릴리스 검증](../.github/workflows/release.yml) |
-| 116 | 검토를 완료한 뒤 아티팩트 전송이 실패하면 분석 판정과 전송 실패를 Summary에서 구별한다. 같은 PR의 두 번째 시도에서 입력 해시·시도 링크·기존 번들 보존을 대조했다. 관찰 집계가 입력 오류, 제한 시간, 취소, 업로드 실패를 각 시도에서 구별함을 확인했다. 다른 실행이나 저장소의 다운로드 URL은 연결하지 않는다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 Actions 전송 실패와 취소는 호스팅 인수에서 확인한다. [CI 실패 분류](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
+| 116 | 검토를 완료한 뒤 아티팩트 전송이 실패하면 분석 판정과 전송 실패를 Summary에서 구별한다. 같은 PR의 두 번째 시도에서 입력 해시·시도 링크·기존 번들 보존을 대조했다. 관찰 집계가 입력 오류, 제한 시간, 취소, 업로드 실패를 각 시도에서 구별함을 확인했다. 다른 실행이나 저장소의 다운로드 URL은 연결하지 않는다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 GitHub의 업로드 오류·취소와 같은 SHA의 재시도도 확인했다. [호스팅 검증](#pr-4-업로드-실패취소-및-재시도) · [CI 실패 분류](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 | 117 | Kubewiser `eafc6b6`을 Go `1.27.4`와 개발 빌드 `1.28-devel_9013abea`로 대조했다. Windows amd64 전체 테스트·vet·Git 워크플로 재현, Windows 386 및 격리 Linux amd64의 선택 회귀를 두 버전 모두 통과했다. Windows amd64에서 동일한 합성 PR의 종료 코드 0·1·2, 게이트·입력 해시, 국문·영문 HTML과 양쪽 JSON 보고서가 일치했다. v1·v2 ZIP은 서로의 실행 파일로 검증했다. [도구체인 비교 방법](platform-pilot-acceptance.md#후보-go-도구체인-검사) · [검증에 사용한 Go 소스](https://go.googlesource.com/go/+/9013abea94e8f1591415123c1580d87e7568864f) |
 | 118 | 프로필·게이트·검토 메타데이터·관찰 결과에서 중복 키를 거부한다. 중첩 위치, 대소문자와 유니코드 이스케이프의 동일 필드, 잘못된 값 형식, 64 KiB 경계 및 1바이트 초과를 재현했다. 기존 v1·v2 번들과 미지원 버전 분류도 검증했다. Windows amd64·386과 격리 Linux amd64·arm64에서 회귀를 통과했다. [입력 및 메타데이터 회귀](../internal/cli/review_bundle_test.go) |
 | 119·120 | 체크아웃·PR 변경·입력·정책·업로드 실패별 로그 위치와 매트릭스 한 환경의 실패를 재현하는 Git·Go 명령을 정리했다. [CI 인수 절차](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
