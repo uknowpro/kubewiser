@@ -736,4 +736,4 @@ Report reproducible problems through [GitHub Issues](https://github.com/uknowpro
 
 The current source uses the PolyForm Internal Use License 1.0.0. You may use the software, modify it and create derived works for internal business operations. External distribution requires separate permission from the licensor. [License text](LICENSE)
 
-Earlier releases retain their original license terms. Dependencies are covered by their own licenses. [MIT license for v0.3.0-alpha.3](https://github.com/uknowpro/kubewiser/blob/v0.3.0-alpha.3/LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+Earlier releases retain their original license terms. Dependencies are covered by their own licenses. [Third-party notices](THIRD_PARTY_NOTICES.txt)

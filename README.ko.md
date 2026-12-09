@@ -780,4 +780,4 @@ go vet ./...
 
 현재 소스에는 PolyForm Internal Use License 1.0.0이 적용됩니다. 내부 업무 목적으로 사용·수정하거나 파생물을 만들 수 있습니다. 외부 배포에는 권리자의 별도 허락이 필요합니다. [라이선스 원문](LICENSE)
 
-기존 공개 버전에는 당시 라이선스가 계속 적용됩니다. 제3자 구성 요소에는 해당 구성 요소의 라이선스가 적용됩니다. [v0.3.0-alpha.3 MIT 라이선스](https://github.com/uknowpro/kubewiser/blob/v0.3.0-alpha.3/LICENSE) · [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)
+기존 공개 버전에는 당시 라이선스가 계속 적용됩니다. 제3자 구성 요소에는 해당 구성 요소의 라이선스가 적용됩니다. [제3자 라이선스 고지](THIRD_PARTY_NOTICES.txt)
