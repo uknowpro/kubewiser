@@ -77,6 +77,7 @@ func reviewHTML(b *bufio.Writer, value any, lang string) bool {
 		b.WriteString("</section>")
 	}
 	networkGateHTML(b, obj(value), lang)
+	networkExceptionsHTML(b, obj(value), lang)
 	matrixHTML(b, obj(value), lang)
 	cgroupHTML(b, obj(value), lang)
 	lifecycleHTML(b, obj(value), lang)

@@ -155,6 +155,30 @@ func networkGateHTML(b *bufio.Writer, root map[string]any, lang string) {
 	b.WriteString("</ul></section>")
 }
 
+func networkExceptionsHTML(b *bufio.Writer, root map[string]any, lang string) {
+	rows := list(root["gate_exception_rows"])
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(b, `<section aria-labelledby="network-exception-heading"><h2 id="network-exception-heading">%s</h2><ul>`,
+		tr(lang, "Accepted gate exceptions", "적용된 게이트 예외"))
+	for _, item := range rows {
+		decision := obj(item)
+		row := networkRowNumber(decision["row"])
+		if row <= 0 {
+			continue
+		}
+		fmt.Fprintf(b, `<li><a href="#review-row-%d">%s %d · %s</a> · %s %s`,
+			row, tr(lang, "Candidate row", "후보 행"), row, htmlCell(matrixLabel(str(decision, "condition"), lang)),
+			tr(lang, "Expires on (UTC)", "만료일(UTC)"), htmlCell(str(decision, "expires_on")))
+		if starts := str(decision, "starts_on"); starts != "" {
+			fmt.Fprintf(b, " · %s %s", tr(lang, "Starts on (UTC)", "시작일(UTC)"), htmlCell(starts))
+		}
+		b.WriteString("</li>")
+	}
+	b.WriteString("</ul></section>")
+}
+
 func matrixHTML(b *bufio.Writer, root map[string]any, lang string) {
 	rows := groupedMatrix(root)
 	if len(rows) == 0 {
@@ -162,7 +186,7 @@ func matrixHTML(b *bufio.Writer, root map[string]any, lang string) {
 	}
 	fmt.Fprintf(b, `<section><h2>%s</h2><p class="table-note">%s</p>`, tr(lang, "Manifest and environment review matrix", "Manifest · 환경 전체 검토 매트릭스"), tr(lang, "Grouped coverage review; merged cells share a topic group or resource, never a verdict. Missing evidence stays visible. Proposed manifests are not applied state; raw field values are omitted.", "그룹·리소스만 셀 병합하며 판정은 항목별로 유지합니다. 입력 부족도 표시합니다. 변경 후 manifest는 제안 상태이며 필드 원문 값은 생략합니다."))
 	b.WriteString(`<style>#review-matrix{table-layout:fixed;font-size:12px}#review-matrix th,#review-matrix td{padding:7px 8px;overflow-wrap:anywhere}#review-matrix thead th:nth-child(1){width:9%}#review-matrix thead th:nth-child(2){width:14%}#review-matrix thead th:nth-child(3){width:16%}#review-matrix thead th:nth-child(4){width:14%}#review-matrix thead th:nth-child(5){width:19%}#review-matrix thead th:nth-child(6){width:15%}#review-matrix thead th:nth-child(7){width:13%}#review-matrix .matrix-group{vertical-align:middle;background:#e6edf5;color:#23415c}#review-matrix .matrix-resource{vertical-align:middle;background:#f3f6fa;font-weight:400}#review-matrix .group-start>*{border-top:2px solid #a9b9ca}#review-matrix .resource{font-size:11px}#review-matrix .matrix-topic{font-weight:600}#review-matrix tr:target>td{background:#fff0d1}#review-matrix tr:focus-visible{outline:2px solid #245eb0;outline-offset:-2px}</style>`)
-	showNetworkRows := len(list(root["gate_blocking_rows"])) > 0
+	showNetworkRows := len(list(root["gate_blocking_rows"])) > 0 || len(list(root["gate_exception_rows"])) > 0
 	tableHead(b, "review-matrix", []string{tr(lang, "Group", "그룹"), tr(lang, "Resource / pool", "리소스 / 노드풀"), tr(lang, "Topic / field", "항목 / 필드"), "As-Is", "To-Be", tr(lang, "Verdict", "판정"), tr(lang, "Details", "상세")})
 	for i, row := range rows {
 		r := row.value

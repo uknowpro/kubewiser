@@ -261,6 +261,8 @@ func (r Result) summary() []byte {
 		r.pathChanges.new, r.pathChanges.remaining, r.pathChanges.resolved)
 	writeBlockingDecisionSummary(&summary, "Candidate", "candidate.json", r.CandidateReport)
 	writeBlockingDecisionSummary(&summary, "Baseline", "baseline.json", r.BaselineReport)
+	writeAcceptedExceptionSummary(&summary, "Candidate", "candidate.json", r.CandidateReport)
+	writeAcceptedExceptionSummary(&summary, "Baseline", "baseline.json", r.BaselineReport)
 	r.writeBlockingPathSummary(&summary)
 	writeEvidenceSummary(&summary, r.CandidateReport)
 	fmt.Fprint(&summary, "\nOpen `review.en.html` or `review.ko.html` for the candidate's evidence. Candidate and baseline row numbers are one-based in `candidate.json` and `baseline.json`, respectively.\n")

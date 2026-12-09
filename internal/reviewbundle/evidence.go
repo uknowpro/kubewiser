@@ -35,6 +35,34 @@ func writeBlockingDecisionSummary(w io.Writer, side, filename string, report net
 	}
 }
 
+func writeAcceptedExceptionSummary(w io.Writer, side, filename string, report network.Comparison) {
+	if report.Gate == nil {
+		return
+	}
+	const limit = 8
+	count := 0
+	for _, decision := range report.Gate.Decisions {
+		if decision.Decision != "accepted_exception" {
+			continue
+		}
+		count++
+		if count == 1 {
+			fmt.Fprintf(w, "\n### %s accepted gate exceptions\n\n| %s row | Waived condition | Starts on (UTC) | Expires on (UTC) |\n| ---: | --- | --- | --- |\n", side, side)
+		}
+		if count <= limit {
+			starts := summaryCodeSpan(decision.ExceptionStartsOn)
+			if starts == "" {
+				starts = "—"
+			}
+			fmt.Fprintf(w, "| %d | %s | %s | %s |\n", decision.Row, summaryCodeSpan(decision.Condition),
+				starts, summaryCodeSpan(decision.ExceptionExpiresOn))
+		}
+	}
+	if count > limit {
+		fmt.Fprintf(w, "\n%d more accepted exceptions in %s.\n", count-limit, summaryCodeSpan(filename))
+	}
+}
+
 func declarationSummary(dep *network.EvaluatedDependency) string {
 	if dep != nil {
 		for _, evidence := range dep.Evidence {
