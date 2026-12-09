@@ -231,6 +231,12 @@ Operator를 중지하고 후보 ConfigMap을 지운 동안 저장 상태가 유�
 
 같은 OCI 이미지로 `image.digest`를 지정해 재설치했다. 값에 함께 넣은 태그는 시험 레지스트리에 등록되지 않았으며, Pod의 이미지 참조와 실제 실행 이미지 ID는 모두 `sha256:0590b48151e279c56287285b5fb35583236aab6fefa228867ec24c4179a04438`를 가리켰다. Helm 갱신에서 폴링 간격을 5초에서 10초로 바꾸고 1번 리비전으로 롤백하자 5초 설정과 같은 이미지 다이제스트가 복원됐다. 두 Windows 아키텍처의 전체 Go 테스트에서 태그 설치, 다이제스트 우선 적용, 잘못된 다이제스트 및 이미지 버전 누락 거부를 확인했다. [다이제스트 배포](operator.md) · [차트 회귀](../internal/controller/chart_test.go)
 
+### API 응답 지연과 상태 갱신 충돌 복구
+
+작업 205에서 같은 Operator 이미지를 네트워크가 분리된 K3s `v1.35.0+k3s1`에 배포했다. Operator Pod만 사용하는 API 전달 경로를 일시 중지하고, 별도의 관리자 연결에서 검토 스펙을 세대 2로 바꿨다. Operator의 10초 제한에 걸려 검토 목록 조회가 실패했고 `kubewiser_review_sync_success`가 0이 됐다. 저장 상태의 관측 세대는 1이었으며 마지막 시도·성공 시각과 차단 한 건도 그대로였다. 연결을 복원하자 같은 객체에 세대 2, 후보 ConfigMap 리소스 버전 `375`, 차단 0건이 저장됐고 동기화 지표가 1이 됐다. [클라이언트 시간 제한](../cmd/kubewiser-operator/main.go)
+
+별도 검증용 승인 웹훅으로 세대 3의 상태 갱신을 잠시 멈춘 사이, 관리자 연결에서 같은 객체에 주석을 저장했다. 첫 요청이 제출한 리소스 버전은 `392`, 주석 저장 뒤 버전은 `394`였다. API 서버 감사 로그에서 Operator의 상태 갱신이 HTTP 409로 끝난 뒤, 새 리소스 버전으로 재시도해 HTTP 200을 받은 것을 확인했다. 재시도 전 저장 상태는 세대 2였다. 복구한 객체의 버전 `397`에는 세대 3의 차단 한 건과 별도로 저장한 주석이 함께 남았다. 동기화 지표는 0에서 1로 복구됐고 분석 실패 카운터는 0을 유지했다. 검증 후 웹훅을 제거했다. [Kubernetes 리소스 버전과 충돌](https://kubernetes.io/docs/reference/using-api/api-concepts/#updates-to-existing-resources) · [동기화와 재시도](../internal/controller/controller.go)
+
 ### 네임스페이스 권한과 검토 처리량
 
 작업 206·207에서 같은 OCI 이미지와 Helm 배포를 네트워크가 분리된 K3s `v1.35.0+k3s1`에 설치했다. `demo`의 실제 Operator 서비스 계정 자격으로 ConfigMap 한 건과 검토 목록을 읽었다. 같은 네임스페이스의 ConfigMap 목록·갱신, Secret 조회, 검토 스펙 갱신과 다른 네임스페이스의 ConfigMap 조회·검토 목록·상태 갱신, 클러스터 전체 검토 목록은 모두 HTTP 403이었다. Operator의 정상 상태 갱신은 `demo`에서 성공했다. 인접 네임스페이스에 같은 이름으로 입력을 준비하고 검토를 하나 등록했으며, 두 시험 뒤에도 해당 검토에 상태가 없고 리소스 버전이 `405`로 동일함을 확인했다. [Helm Role·RoleBinding](../charts/kubewiser/templates/controller.yaml)
