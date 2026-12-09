@@ -72,20 +72,21 @@ type dependencyKey struct {
 func (d Dependency) key() dependencyKey { return dependencyKey{d.Workload, d.Destination} }
 
 type InputScope struct {
-	Project        string                    `json:"project,omitempty"`
-	Environment    string                    `json:"environment"`
-	InputKind      string                    `json:"input_kind"`
-	SnapshotSource *cluster.SnapshotSource   `json:"snapshot_source,omitempty"`
-	Namespace      string                    `json:"namespace,omitempty"`
-	PoliciesKnown  bool                      `json:"policy_inventory_complete"`
-	FlowSupplied   bool                      `json:"flow_input_supplied"`
-	FlowCapture    *FlowCaptureScope         `json:"flow_capture_scope,omitempty"`
-	FlowCoverage   *FlowCoverage             `json:"flow_coverage,omitempty"`
-	FlowRecords    *FlowRecordCounts         `json:"flow_record_counts,omitempty"`
-	PolicyCoverage *PolicyEvaluationCoverage `json:"policy_evaluation_coverage,omitempty"`
-	FirstObserved  string                    `json:"first_observed,omitempty"`
-	LastObserved   string                    `json:"last_observed,omitempty"`
-	CoverageIssues []string                  `json:"coverage_issues"`
+	Project            string                    `json:"project,omitempty"`
+	Environment        string                    `json:"environment"`
+	InputKind          string                    `json:"input_kind"`
+	SnapshotSource     *cluster.SnapshotSource   `json:"snapshot_source,omitempty"`
+	Namespace          string                    `json:"namespace,omitempty"`
+	PoliciesKnown      bool                      `json:"policy_inventory_complete"`
+	FlowSupplied       bool                      `json:"flow_input_supplied"`
+	FlowCapture        *FlowCaptureScope         `json:"flow_capture_scope,omitempty"`
+	SnapshotFlowWindow CaptureWindowRelation     `json:"snapshot_flow_window_relation,omitempty"`
+	FlowCoverage       *FlowCoverage             `json:"flow_coverage,omitempty"`
+	FlowRecords        *FlowRecordCounts         `json:"flow_record_counts,omitempty"`
+	PolicyCoverage     *PolicyEvaluationCoverage `json:"policy_evaluation_coverage,omitempty"`
+	FirstObserved      string                    `json:"first_observed,omitempty"`
+	LastObserved       string                    `json:"last_observed,omitempty"`
+	CoverageIssues     []string                  `json:"coverage_issues"`
 }
 
 func (s InputScope) ValidateIdentity() error {

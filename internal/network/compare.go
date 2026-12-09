@@ -340,6 +340,9 @@ func transition(before, after *EvaluatedDependency) (string, string) {
 }
 
 func observationState(scope InputScope, dep *EvaluatedDependency) (string, *ObservedVerdicts) {
+	if scope.FlowSupplied && scope.flowScopeMismatch() {
+		return "flow_source_scope_mismatch", nil
+	}
 	if dep == nil {
 		return "", nil
 	}

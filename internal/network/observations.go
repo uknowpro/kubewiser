@@ -29,6 +29,17 @@ func attachFlows(ctx context.Context, report *Discovery, set manifest.Set, captu
 	if capture.coverage != nil {
 		report.Scope.CoverageIssues = append(report.Scope.CoverageIssues, capture.coverage.notice())
 	}
+	checkSnapshotFlowScope(&report.Scope)
+	if report.Scope.flowScopeMismatch() {
+		for _, flow := range capture.flows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			updateObservationRange(&report.Scope, flow)
+		}
+		report.UnassignedFlows += len(capture.flows)
+		return nil
+	}
 	pods := buildPodInventory(set, report.Scope.Namespace)
 	deps := map[dependencyKey]*Dependency{}
 	servicesBySource := map[Workload][]dependencyKey{}

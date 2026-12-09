@@ -182,6 +182,9 @@ func flowCaptureSummary(scope network.InputScope) string {
 	}
 	var details []string
 	if capture := scope.FlowCapture; capture != nil {
+		if capture.ClusterID != "" {
+			details = append(details, "capture cluster "+capture.ClusterID)
+		}
 		if capture.SourceNamespace != "" {
 			details = append(details, "source namespace "+capture.SourceNamespace)
 		}
@@ -239,6 +242,15 @@ func flowCaptureSummary(scope network.InputScope) string {
 	}
 	if slices.Contains(scope.CoverageIssues, "flow_observations_outside_requested_window") {
 		details = append(details, "observations outside requested window")
+	}
+	if slices.Contains(scope.CoverageIssues, network.FlowCaptureClusterMismatch) {
+		details = append(details, "capture and snapshot clusters differ · observations kept separate")
+	}
+	if slices.Contains(scope.CoverageIssues, network.FlowCaptureNamespaceMismatch) {
+		details = append(details, "capture and snapshot namespaces differ · observations kept separate")
+	}
+	if scope.SnapshotFlowWindow == network.CaptureWindowsDisjoint {
+		details = append(details, "requested window and snapshot collection do not overlap · review as historical evidence")
 	}
 	return strings.Join(details, " · ")
 }

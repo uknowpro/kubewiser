@@ -108,7 +108,10 @@ func runNetworkReview(ctx context.Context, args []string, comparison bool, out, 
 		}
 		view := networkReviewView(analyze.NetworkMatrix(network.Comparison{Rows: rows, Before: report.Scope, BeforeUnresolved: report.Unresolved}),
 			report.Scope, network.InputScope{})
-		unchecked := append([]string{networkCoverageNote}, report.Scope.CoverageIssues...)
+		unchecked := []string{networkCoverageNote}
+		for _, issue := range report.Scope.CoverageIssues {
+			unchecked = append(unchecked, flowScopeCoverage(issue, *lang))
+		}
 		view["unchecked"] = append(unchecked, report.Unchecked...)
 		return emit(out, errOut, view, *format, 0, *lang)
 	}
@@ -197,10 +200,25 @@ func comparisonReviewCoverage(report network.Comparison, lang string) []any {
 		{"TO-BE", report.After.CoverageIssues}, {"TO-BE", report.AfterUnchecked},
 	} {
 		for _, item := range side.items {
-			unchecked = append(unchecked, side.name+" · "+item)
+			unchecked = append(unchecked, side.name+" · "+flowScopeCoverage(item, lang))
 		}
 	}
 	return unchecked
+}
+
+func flowScopeCoverage(issue, lang string) string {
+	switch issue {
+	case network.FlowCaptureClusterMismatch:
+		return tr(lang, "Hubble and the snapshot declare different clusters. Observations are kept separate. Use a capture from the snapshot's cluster.",
+			"Hubble 관측과 스냅샷의 클러스터가 다릅니다. 관측 범위와 레코드 수는 별도로 표시합니다. 스냅샷과 같은 클러스터의 관측을 사용하세요.")
+	case network.FlowCaptureNamespaceMismatch:
+		return tr(lang, "Hubble and the snapshot declare different source namespaces. Observations are kept separate. Use a capture for the snapshot's namespace.",
+			"Hubble 관측의 소스 네임스페이스와 스냅샷의 네임스페이스가 다릅니다. 관측 범위와 레코드 수는 별도로 표시합니다. 스냅샷의 네임스페이스에서 수집한 관측을 사용하세요.")
+	case network.FlowCaptureWindowDisjoint:
+		return tr(lang, "The requested Hubble window does not overlap the snapshot collection window. Review the observations as historical evidence.",
+			"요청한 Hubble 기간과 스냅샷 수집 기간이 겹치지 않습니다. 흐름은 과거 관측 근거로 확인하세요.")
+	}
+	return issue
 }
 
 func comparisonReviewView(report network.Comparison, lang string) map[string]any {

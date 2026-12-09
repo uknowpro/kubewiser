@@ -21,10 +21,12 @@ Cilium exporter JSONL can include `agent_event` and `debug_event` records alongs
 
 If the export contains `lost_events` notices or relay node status notices indicating limited coverage, the report retains the available observations and adds `flow_coverage` to the relevant environment. A path without a matching record in that environment is marked `flow_capture_incomplete`. Counts describe the supplied notices and observed losses, and the policy inventory is evaluated separately. [Hubble response schema](https://github.com/cilium/cilium/blob/main/api/v1/observer/observer.proto) · [Hubble relay node states](https://github.com/cilium/cilium/blob/main/api/v1/relay/relay.proto)
 
-An optional local JSON file can record the original collection request. This example includes a time window and a namespace filter.
+An optional local JSON file can record the original collection request. This example includes the declared cluster and source namespace, a time window, and a namespace filter.
 
 ```json
 {
+  "cluster_id": "inventory/demo",
+  "source_namespace": "demo",
   "since": "2026-11-24T00:00:00Z",
   "until": "2026-11-24T00:15:00Z",
   "allowlist": [{"source_pod": ["demo/"]}],
@@ -35,6 +37,10 @@ An optional local JSON file can record the original collection request. This exa
 Pass it next to the saved flows using `scan dependencies --flows FILE --flow-capture JSON`. With `compare network`, use `--before-flow-capture` and `--after-flow-capture` for their respective flow files. With `plan upgrade --network-review --after`, use `--flow-capture` and `--after-flow-capture`. For an operator-configured MCP server, use `--flow-capture` and `--review-target-flow-capture`. Each scope file is limited to 64 KiB.
 
 Use absolute RFC 3339 timestamps for the requested time window, or set `number` with optional `first: true` for an earliest-record limit. With `number` alone the limit refers to the latest records. Copy filter objects from the capture request or Hubble's raw filters. An omitted filter list means its contents were unavailable. The reports display this supplied request alongside timestamps of retained records and flag recorded observations outside the requested bounds. Redacted reports retain the number of supplied filters and omit their contents. [Hubble observer protocol](https://docs.cilium.io/en/latest/_api/v1/observer/README/) · [Hubble exporter filters](https://docs.cilium.io/en/latest/observability/hubble/configuration/export/)
+
+When supplying a snapshot and Hubble flows for the same side, copy the approved inventory ID into the scope file’s optional `cluster_id` and record the requested `source_namespace`. If a declared cluster or source namespace differs from the snapshot, the report keeps the flow counts and timestamps and counts those groups as unassigned. Affected paths show `flow_source_scope_mismatch`. The observed-drop gate uses observations associated with the path.
+
+`snapshot_flow_window_relation` compares the requested Hubble window with the snapshot’s collection start and finish. Disjoint windows show a coverage note and preserve historical observations. Missing time bounds can yield `undetermined`. The side-to-side Hubble request comparison remains available as `flow_capture_window_relation`.
 
 Each side accepts exactly one local manifest, saved snapshot or unpacked Helm chart. The corresponding flags are `--before-source`, `--before-snapshot`, or `--before-chart`, and the same flags with the `--after-` prefix. Helm can take explicit values, release, namespace and target version. `--mapping` accepts a JSON object with `workloads`, `endpoints`, and `required`; mappings have `from` and `to` identities. Use the workload and destination objects from a JSON report as identity examples.
 

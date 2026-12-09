@@ -217,15 +217,16 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return render.Options{Chart: *chart, Values: *values, Release: *release, Namespace: *ns, Target: *target, APIVersions: a}
 	}
-	load := func() (manifest.Set, error) {
+	load := func() (manifest.Set, *cluster.Snapshot, error) {
 		if (*source == "") == (*snapshot == "") {
-			return manifest.Set{}, fmt.Errorf("provide exactly one of --source or --snapshot")
+			return manifest.Set{}, nil, fmt.Errorf("provide exactly one of --source or --snapshot")
 		}
 		if *source != "" {
-			return manifest.Load(ctx, *source)
+			set, err := manifest.Load(ctx, *source)
+			return set, nil, err
 		}
-		s, e := cluster.Read(*snapshot)
-		return manifest.Set{Resources: s.Resources}, e
+		s, err := cluster.Read(*snapshot)
+		return manifest.Set{Resources: s.Resources}, &s, err
 	}
 	switch cmd {
 	case "generate":
@@ -249,7 +250,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			var set manifest.Set
 			var e error
 			if *source != "" || *snapshot != "" || *dockerfile == "" {
-				set, e = load()
+				set, _, e = load()
 			}
 			if e != nil {
 				return fail(e)
@@ -279,7 +280,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			if fs.NArg() != 0 {
 				return fail(fmt.Errorf("scan lifecycle uses --source or --snapshot"))
 			}
-			set, e := load()
+			set, _, e := load()
 			if e != nil {
 				return fail(e)
 			}
@@ -334,7 +335,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			if fs.NArg() != 0 {
 				return fail(fmt.Errorf("scan path uses --source or --snapshot"))
 			}
-			set, e := load()
+			set, _, e := load()
 			if e != nil {
 				return fail(e)
 			}
@@ -549,9 +550,20 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if fs.NArg() != 0 {
 			return fail(fmt.Errorf("unexpected positional arguments"))
 		}
-		set, e := load()
+		set, saved, e := load()
 		if e != nil {
 			return fail(e)
+		}
+		if saved != nil && saved.Namespace != "" {
+			explicit := false
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "namespace" {
+					explicit = true
+				}
+			})
+			if !explicit {
+				*ns = saved.Namespace
+			}
 		}
 		var p analyze.Plan
 		var cgroupPools []analyze.CgroupPool
@@ -595,12 +607,9 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				if *networkReview {
 					current := network.EnvironmentInput{Set: set, FlowFile: *flows, CaptureFile: *flowCapture,
 						Scope: network.InputScope{Environment: "current", InputKind: "manifest", Namespace: *ns, PoliciesKnown: *networkInventory}}
-					if *snapshot != "" {
+					if saved != nil {
 						current.Scope.InputKind = "snapshot"
-						saved, err := cluster.Read(*snapshot)
-						if err != nil {
-							return fail(err)
-						}
+						current.Scope.SnapshotSource = saved.Source()
 						current.Scope.PoliciesKnown = *networkInventory && len(saved.Gaps) == 0 && len(saved.Redacted) == 0
 					}
 					target := network.EnvironmentInput{Set: proposed, FlowFile: *afterFlows, CaptureFile: *afterFlowCapture,
@@ -669,13 +678,12 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				}
 			}
 		}
-		if *snapshot != "" {
-			s, _ := cluster.Read(*snapshot)
-			for _, gap := range s.Gaps {
+		if saved != nil {
+			for _, gap := range saved.Gaps {
 				p.Unchecked = append(p.Unchecked, gap.Resource+": "+gap.Reason)
 			}
 			p.Unchecked = append(p.Unchecked, "Snapshot annotations and literal configuration values may be redacted")
-			if len(s.Redacted) > 0 || len(s.Gaps) > 0 {
+			if len(saved.Redacted) > 0 || len(saved.Gaps) > 0 {
 				for i := range p.Transitions {
 					p.Transitions[i].Status = "cannot_compare"
 					p.Transitions[i].Evidence += "; snapshot redaction or collection gaps limit comparison"

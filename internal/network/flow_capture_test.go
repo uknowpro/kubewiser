@@ -14,6 +14,7 @@ func TestFlowCaptureScopeValidation(t *testing.T) {
 		{"first without number", `{"first":true}`, "positive number"},
 		{"bad filter", `{"allowlist":[null]}`, "filters must be JSON objects"},
 		{"unknown field", `{"local_file":"ignored"}`, "invalid Hubble capture scope JSON"},
+		{"invalid cluster label", `{"cluster_id":"two\nlines"}`, "cluster ID must be single-line"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := readFlowCaptureScope("", []byte(tc.payload))
@@ -25,6 +26,14 @@ func TestFlowCaptureScopeValidation(t *testing.T) {
 	_, err := Inspect(context.Background(), EnvironmentInput{CaptureData: []byte(`{}`)})
 	if err == nil || !strings.Contains(err.Error(), "requires saved flows") {
 		t.Fatalf("expected missing flow evidence error, got %v", err)
+	}
+}
+
+func TestFlowScopeMismatchWithoutDeclaredPath(t *testing.T) {
+	scope := InputScope{FlowSupplied: true, CoverageIssues: []string{FlowCaptureClusterMismatch}}
+	state, verdicts := observationState(scope, nil)
+	if state != "flow_source_scope_mismatch" || verdicts != nil {
+		t.Fatalf("missing path with conflicting flow scope: %q, %+v", state, verdicts)
 	}
 }
 
@@ -45,6 +54,7 @@ func TestCompareCaptureWindows(t *testing.T) {
 		{"same instant with offset", window("2026-11-24T09:00:00+09:00", "2026-11-24T09:00:01+09:00"), CaptureWindowsSame},
 		{"overlap", window("2026-11-24T00:00:00.5Z", two), CaptureWindowsOverlap},
 		{"shared endpoint", window(one, two), CaptureWindowsOverlap},
+		{"reversed bounds are undetermined", window(three, two), CaptureWindowsUndetermined},
 		{"separated by a nanosecond", window("2026-11-24T00:00:01.000000001Z", three), CaptureWindowsDisjoint},
 		{"one bound proves separation", window(two, ""), CaptureWindowsDisjoint},
 		{"unbounded overlap cannot be established", window("", two), CaptureWindowsUndetermined},

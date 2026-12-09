@@ -5,16 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const maxFlowCaptureBytes = 64 << 10
 
+const (
+	FlowCaptureClusterMismatch   = "flow_capture_cluster_differs_from_snapshot"
+	FlowCaptureNamespaceMismatch = "flow_capture_namespace_differs_from_snapshot"
+	FlowCaptureWindowDisjoint    = "flow_capture_window_disjoint_from_snapshot"
+)
+
 // FlowCaptureScope describes the request used to produce saved Hubble flows.
 type FlowCaptureScope struct {
+	ClusterID       string            `json:"cluster_id,omitempty"`
 	SourceNamespace string            `json:"source_namespace,omitempty"`
 	Since           string            `json:"since,omitempty"`
 	Until           string            `json:"until,omitempty"`
@@ -45,10 +54,18 @@ func compareCaptureWindows(before, after InputScope) CaptureWindowRelation {
 	if a == nil || b == nil {
 		return CaptureWindowsUndetermined
 	}
-	aStart, aStartErr := time.Parse(time.RFC3339Nano, a.Since)
-	aEnd, aEndErr := time.Parse(time.RFC3339Nano, a.Until)
-	bStart, bStartErr := time.Parse(time.RFC3339Nano, b.Since)
-	bEnd, bEndErr := time.Parse(time.RFC3339Nano, b.Until)
+	return compareEvidenceWindows(a.Since, a.Until, b.Since, b.Until)
+}
+
+func compareEvidenceWindows(aSince, aUntil, bSince, bUntil string) CaptureWindowRelation {
+	aStart, aStartErr := time.Parse(time.RFC3339Nano, aSince)
+	aEnd, aEndErr := time.Parse(time.RFC3339Nano, aUntil)
+	bStart, bStartErr := time.Parse(time.RFC3339Nano, bSince)
+	bEnd, bEndErr := time.Parse(time.RFC3339Nano, bUntil)
+	if (aStartErr == nil && aEndErr == nil && aEnd.Before(aStart)) ||
+		(bStartErr == nil && bEndErr == nil && bEnd.Before(bStart)) {
+		return CaptureWindowsUndetermined
+	}
 	if (aEndErr == nil && bStartErr == nil && aEnd.Before(bStart)) ||
 		(bEndErr == nil && aStartErr == nil && bEnd.Before(aStart)) {
 		return CaptureWindowsDisjoint
@@ -88,6 +105,9 @@ func readFlowCaptureScope(file string, data []byte) (*FlowCaptureScope, error) {
 	if decoder.Decode(&scope) != nil || scope == nil || decoder.Decode(new(any)) != io.EOF || scope.RedactedFilters != nil {
 		return nil, fmt.Errorf("invalid Hubble capture scope JSON")
 	}
+	if err := cluster.ValidateID(scope.ClusterID); err != nil {
+		return nil, fmt.Errorf("Hubble capture: %w", err)
+	}
 	if scope.SourceNamespace != "" && len(validation.IsDNS1123Label(scope.SourceNamespace)) > 0 {
 		return nil, fmt.Errorf("Hubble capture source_namespace must be a Kubernetes namespace label")
 	}
@@ -123,8 +143,37 @@ func readFlowCaptureScope(file string, data []byte) (*FlowCaptureScope, error) {
 	return scope, nil
 }
 
+// checkSnapshotFlowScope keeps a capture's declared scope separate from the snapshot.
+func checkSnapshotFlowScope(scope *InputScope) {
+	snapshot := scope.SnapshotSource
+	if snapshot == nil {
+		return
+	}
+	scope.SnapshotFlowWindow = CaptureWindowsUndetermined
+	capture := scope.FlowCapture
+	if capture == nil {
+		return
+	}
+	if capture.ClusterID != "" && snapshot.ClusterID != "" && cluster.ValidateID(snapshot.ClusterID) == nil && capture.ClusterID != snapshot.ClusterID {
+		scope.CoverageIssues = append(scope.CoverageIssues, FlowCaptureClusterMismatch)
+	}
+	if capture.SourceNamespace != "" && snapshot.Namespace != "" && capture.SourceNamespace != snapshot.Namespace {
+		scope.CoverageIssues = append(scope.CoverageIssues, FlowCaptureNamespaceMismatch)
+	}
+	scope.SnapshotFlowWindow = compareEvidenceWindows(snapshot.Started, snapshot.Finished, capture.Since, capture.Until)
+	if scope.SnapshotFlowWindow == CaptureWindowsDisjoint {
+		scope.CoverageIssues = append(scope.CoverageIssues, FlowCaptureWindowDisjoint)
+	}
+}
+
+func (scope InputScope) flowScopeMismatch() bool {
+	return slices.Contains(scope.CoverageIssues, FlowCaptureClusterMismatch) ||
+		slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch)
+}
+
 func checkFlowCaptureScope(scope *InputScope) {
-	if source := scope.FlowCapture.SourceNamespace; source != "" && scope.Namespace != "" && source != scope.Namespace {
+	if source := scope.FlowCapture.SourceNamespace; source != "" && scope.Namespace != "" && source != scope.Namespace &&
+		!slices.Contains(scope.CoverageIssues, FlowCaptureNamespaceMismatch) {
 		scope.CoverageIssues = append(scope.CoverageIssues, "flow_source_namespace_differs_from_review_scope")
 	}
 	first, firstErr := time.Parse(time.RFC3339Nano, scope.FirstObserved)

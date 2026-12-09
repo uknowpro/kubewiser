@@ -23,7 +23,7 @@ Use `--cluster-id` to store the approved inventory identifier with the capture. 
 
 For an offline handoff, keep the JSON capture and the `snapshot_source` from the collection summary. The source contains the inventory ID when supplied, context, namespace, server version, requested cluster-resource scope, UTC start and finish times, and SHA-256 of the exact file. The same source appears in `scan snapshot`, `scan network --snapshot`, and `diff --snapshot`. Check its hash against the capture summary or a separately shared digest. `sha256sum snapshot.json` and PowerShell `Get-FileHash -Algorithm SHA256 snapshot.json` can verify it independently. The collection gaps remain visible in the offline inspection.
 
-`compare network` keeps each snapshot source under its corresponding `before_scope` or `after_scope`. Keep captures with distinct inventory IDs, namespaces, or collection windows as separate comparison inputs. [Isolated Kubernetes verification](platform-follow-up.md#읽기-전용-스냅샷과-오프라인-재검증)
+`compare network` keeps each snapshot source under its corresponding `before_scope` or `after_scope`. When pairing a snapshot with a Hubble capture, provide the capture’s `cluster_id`, `source_namespace` and requested period. Kubewiser reports incompatible declared cluster or namespace scopes and records those observations as unassigned. Disjoint time windows are identified as historical evidence. [Matching snapshot and Hubble scope](network-review.md) [Isolated Kubernetes verification](platform-follow-up.md#읽기-전용-스냅샷과-오프라인-재검증)
 
 ## Input and Helm limits
 

@@ -75,6 +75,15 @@ func (s Snapshot) Source() *SnapshotSource {
 	}
 }
 
+// ValidateID checks an optional operator-supplied cluster inventory ID.
+func ValidateID(id string) error {
+	if len(id) > 512 || !utf8.ValidString(id) || id != strings.TrimSpace(id) ||
+		strings.IndexFunc(id, func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0 {
+		return fmt.Errorf("cluster ID must be single-line printable text of at most 512 bytes without surrounding whitespace")
+	}
+	return nil
+}
+
 type endpoint struct {
 	path, api, kind string
 	cluster         bool
@@ -112,9 +121,8 @@ func Collect(ctx context.Context, o Options) (Snapshot, error) {
 	if len(validation.IsDNS1123Label(o.Namespace)) != 0 {
 		return s, fmt.Errorf("invalid Kubernetes namespace: use a lowercase DNS label of up to 63 characters")
 	}
-	if len(o.ClusterID) > 512 || !utf8.ValidString(o.ClusterID) || o.ClusterID != strings.TrimSpace(o.ClusterID) ||
-		strings.IndexFunc(o.ClusterID, func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0 {
-		return s, fmt.Errorf("cluster ID must be single-line printable text of at most 512 bytes without surrounding whitespace")
+	if err := ValidateID(o.ClusterID); err != nil {
+		return s, err
 	}
 	if !(o.QPS > 0 && o.QPS <= 10) || o.MaxItems < 1 || o.MaxItems > 10000 || o.Timeout <= 0 || o.Timeout > 10*time.Minute {
 		return s, fmt.Errorf("invalid collection limits")
