@@ -292,6 +292,14 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 
 팀 환경의 백업 담당자, 보존 기간, 복구 목표 시간과 허용 데이터 손실은 실제 배포 시 확정한다. [백업 및 복원 절차](operator.md#backup-and-restore)
 
+### ClusterIP 서비스 접근 검증
+
+작업 223에서 네트워크가 분리된 K3s `v1.35.0+k3s1`에 Helm으로 Operator를 설치했다. K3s의 실제 kube-proxy를 nftables 모드로 실행했고 시험의 API Service와 메트릭 Service 주소를 호스트 인터페이스에 바인딩하지 않았다. Operator 서비스 계정은 설치 네임스페이스의 ConfigMap 조회, 검토 목록 조회, 검토 상태 갱신을 할 수 있었다. Secret 조회, 검토 스펙 갱신, 다른 네임스페이스의 ConfigMap 조회와 상태 갱신은 거부됐다. [Helm Role·RoleBinding](../charts/kubewiser/templates/controller.yaml) · [Kubernetes Service 라우팅](https://kubernetes.io/docs/reference/networking/virtual-ips/#nftables-proxy-mode)
+
+서비스 계정 토큰을 마운트하지 않은 `observability`의 별도 Pod에서 `demo/kubewiser-metrics`의 ClusterIP `10.97.0.214:8080`에 직접 요청했다. HTTP 200, `kubewiser_review_sync_success=1`, 완료 한 건, 차단 한 건을 확인했다. EndpointSlice의 준비된 주소와 대상 Pod UID가 실제 Operator와 일치했고, kube-proxy의 nftables 규칙에도 같은 주소가 있었다.
+
+Operator를 0개로 줄이자 준비된 엔드포인트가 없어졌고 같은 Service 주소에서 연결이 거부됐다. 읽기 Pod는 준비 상태를 유지했다. 후보 입력을 바꾸고 Operator를 다시 시작하자 새 Pod UID와 주소 `10.42.0.4`로 연결됐고, 같은 ClusterIP에서 HTTP 200과 정상 동기화가 돌아왔다. `NetworkReview`의 UID는 유지됐고 관측 세대 2에서 차단은 0건이었다. 정상 동작 확인에는 HTTP 응답, 동기화 지표와 실제 검토 완료를 사용했다. [메트릭 Service](../charts/kubewiser/templates/monitoring.yaml) · [Operator 지표](operator.md#operator-metrics-in-prometheus)
+
 ## 검증 방법
 
 `go test -count=1 ./...`과 `go vet ./...`로 기존 CLI와 비교 엔진을 함께 확인한다. `scripts/verify-pr-review.sh`는 Git 체크아웃을 고정해 정상·차단·오류와 기준 정책 선택을 재현한다. `TestReviewPilot` 계열은 ZIP과 디렉터리의 검증 일치, 누락과 변조, 경로 경계, v1 및 v2 형식, 재실행 출처, 파일 목록과 게이트 미리보기를 대조한다.

@@ -81,6 +81,8 @@ With User Workload Monitoring enabled, set `monitoring.enabled=true` for the nam
 
 Each alert rule filters on the scrape target's namespace and Service. Helm releases with the same name in different namespaces evaluate their own targets.
 
+With monitoring enabled, the chart exposes the metrics through the `kubewiser-metrics` ClusterIP Service for a release named `kubewiser`. From a Pod that can reach the Service, fetch `/metrics` and check `kubewiser_review_sync_success`; a value of `1` means the last synchronization completed. Check the latest `NetworkReview` condition and generation to confirm that the intended review was processed. [In-cluster Service verification](platform-follow-up.md#clusterip-서비스-접근-검증)
+
 ### Operator metrics in Prometheus
 
 The counters reset when the Operator process restarts. Use `increase` for counts over an interval. A completed evaluation can report a policy block, so the completed counter and the current blocking gauge describe separate outcomes. The evaluation timer covers ConfigMap reads and analysis after the request passes spec validation. It excludes the status update. An attempt that finds missing inputs contributes its elapsed time.
