@@ -52,3 +52,4 @@ status:
     architecture: amd64
     kernelVersion: 5.15.0
     containerRuntimeVersion: containerd://2.0.0
+# Normal report with no policy exception applied.
