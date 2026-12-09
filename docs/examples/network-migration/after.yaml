@@ -1,3 +1,4 @@
+# Protected-branch rehearsal with the baseline policy inputs.
 apiVersion: v1
 kind: Pod
 metadata: {name: demo-app, namespace: demo, labels: {app: demo-app}}
@@ -38,14 +39,7 @@ kind: Service
 metadata: {name: internal-cache, namespace: demo}
 spec: {selector: {app: cache}, ports: [{port: 6379}]}
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: isolate-api, namespace: demo}
-spec:
-  podSelector: {matchLabels: {app: api}}
-  policyTypes: [Ingress]
----
-apiVersion: policy/v1
+apiVersion: policy/v1beta1
 kind: PodDisruptionBudget
 metadata: {name: demo-app, namespace: demo}
 spec: {maxUnavailable: 0, selector: {matchLabels: {app: demo-app}}}
@@ -56,6 +50,6 @@ metadata: {name: demo-node, labels: {agentpool: demo}}
 status:
   nodeInfo:
     operatingSystem: linux
-    architecture: arm64
-    kernelVersion: 6.12.0
-    containerRuntimeVersion: cri-o://1.33.0
+    architecture: amd64
+    kernelVersion: 5.15.0
+    containerRuntimeVersion: containerd://2.0.0
