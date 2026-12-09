@@ -396,7 +396,8 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		t.Fatalf("incorrect timing summary: %s", raw)
 	}
 
-	stamp := now.Truncate(time.Second)
+	evaluated := report.Cases[0].Review.EvaluatedAt
+	stamp := evaluated.Truncate(time.Second)
 	const prName = "pull-request.json"
 	pr := map[string]any{
 		"number": 17, "created_at": stamp.Add(-2 * time.Minute),
@@ -523,7 +524,6 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 	// A job can fail after saving a complete policy evaluation.
 	planCases[0]["expected"] = "passed"
 	write("plan.json", planData)
-	evaluated := recordedReport.Cases[0].Review.EvaluatedAt
 	finished := evaluated.Add(time.Minute).Truncate(time.Second)
 	failedRun := run
 	failedRun.CheckRunID = 51001
@@ -550,12 +550,16 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 	canceled := maps.Clone(partial)
 	canceled["bundle"] = recordedZIP
 	delete(canceled, "archive_expectation")
-	partialFailure.Kind, partialFailure.GitHub.CheckRunID = "canceled", 0
-	canceled["failure"], canceled["check_run_id"] = partialFailure, 51001
+	recordedAt := recordedReport.Cases[0].Review.EvaluatedAt
+	canceledAt := recordedAt.Add(time.Minute).Truncate(time.Second)
+	canceled["failure"] = reviewbundle.ObservationFailure{Kind: "canceled", At: canceledAt, GitHub: run}
+	canceled["check_run_id"] = 51001
 	canceled["check"] = reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "cancelled"}
 	canceled["github_timing"] = map[string]string{"pull_request": prName, "job": jobName}
+	canceled["pr_opened_at"], canceled["result_available_at"] = canceledAt.Add(-2*time.Minute), canceledAt
+	canceled["artifact_search_started_at"], canceled["artifact_opened_at"] = recordedAt.Add(10*time.Second), recordedAt.Add(12*time.Second)
 	canceledJob := maps.Clone(job)
-	canceledJob["conclusion"], canceledJob["completed_at"] = "cancelled", finished
+	canceledJob["conclusion"], canceledJob["completed_at"] = "cancelled", canceledAt
 	write(jobName, canceledJob)
 	raw = pilotCommand(t, 0, withResults(canceled)...)
 	if err := json.Unmarshal(raw, &partialReport); err != nil || partialReport.Cases[0].GitHubTiming == nil ||
@@ -563,7 +567,7 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		t.Fatalf("the canceled check lost its completed job evidence: %s (%v)", raw, err)
 	}
 	invalidJob := maps.Clone(canceledJob)
-	invalidJob["started_at"] = evaluated.Truncate(time.Second).Add(time.Second)
+	invalidJob["started_at"] = recordedAt.Truncate(time.Second).Add(time.Second)
 	write(jobName, invalidJob)
 	pilotFailure(t, "dates are out of order or exclude the recorded evaluation", withResults(canceled)...)
 
