@@ -29,7 +29,7 @@ const reviewHelp = `Offline PR review
   review diff --before DIR_OR_ZIP --after DIR_OR_ZIP
   review observe --plan FILE [--results FILE]
   review list --root DIR [--project ID] [--status passed|failed] [--repository OWNER/REPO] [--pr NUMBER] [--commit SHA] [--head SHA] [--current-head SHA [--current-base SHA]] [--since RFC3339] [--limit 20] [--offset 0] [--format json|html|csv]
-  review operator --input SAVED_NETWORKREVIEW_JSON
+  review operator --input SAVED_NETWORKREVIEW_JSON [--review DIR_OR_ZIP]
 Exit codes: 0 success, 1 blocked review saved, 2 input or execution error.
 With --ci-exit-codes, review run also returns 3 for invalid or unreadable inputs, 4 for bundle creation failure, 124 for a deadline and 130 for cancellation.`
 
@@ -291,12 +291,18 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 	case "operator":
 		input := flags.String("input", "", "saved kubectl get NetworkReview -o json response")
+		review := flags.String("review", "", "verified review bundle directory or ZIP to compare")
 		if err := parse(input); err != nil {
 			return parseResult(err)
 		}
 		status, err := reviewbundle.ReadOperatorStatus(*input)
 		if err != nil {
 			return fail(err)
+		}
+		if *review != "" {
+			if err := status.LinkBundle(ctx, *review); err != nil {
+				return fail(err)
+			}
 		}
 		return emit(out, errOut, status, "json", 0)
 	default:

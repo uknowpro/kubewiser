@@ -338,10 +338,11 @@ func checkBundleDirectory(root *os.Root) error {
 
 type verifiedReview struct {
 	Metadata
-	analysisRuleset string
-	paths           []verifiedPath
-	gates           [2]*network.GateReport
-	candidateBlock  *HistoryFinding
+	analysisRuleset          string
+	candidatePolicyInventory [2]bool
+	paths                    []verifiedPath
+	gates                    [2]*network.GateReport
+	candidateBlock           *HistoryFinding
 }
 
 func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte, error), checkBundle func(Metadata) error,
@@ -417,6 +418,7 @@ func verifyFiles(ctx context.Context, read func(name string, limit int) ([]byte,
 				if report.AnalysisRuleset != review.analysisRuleset {
 					return review, fmt.Errorf("analysis ruleset differs between baseline and candidate reports")
 				}
+				review.candidatePolicyInventory = [2]bool{report.Before.PoliciesKnown, report.After.PoliciesKnown}
 				review.paths, review.candidateBlock = paths, firstHistoryBlock(report)
 			}
 		}

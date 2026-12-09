@@ -53,8 +53,6 @@ Inspect the status with `kubectl -n demo get networkreview demo-app -o yaml`. St
 
 Use `last_attempt` and `last_success` in the offline summary to compare review attempts. `observed_generation` identifies the generation the Operator evaluated. `current_resource_version`, `target_resource_version` and `gate_resource_version` preserve the available Kubernetes versions of the saved inputs. An input replacement can advance a resource version within the same generation. A missing-input result shows the previous success time once a review has succeeded. A `stale` result describes the observed generation until the new one is evaluated.
 
-Keep the PR bundle’s review ID, commit SHAs and input hashes alongside the saved Operator summary when reviewing the same change in CI and in a cluster. The Operator summary identifies the cluster object, observed generation, input resource versions and producing build. [PR bundle and history](platform-pilot.md#번들-및-이력)
-
 The controller attempts a new generation on its next poll and rechecks an existing generation after `spec.intervalSeconds`. Helm's `pollInterval` controls how often the controller lists requests. The default is 15 seconds, and the supported range is 5 to 60 seconds. Evaluation has a 30-second deadline. A concurrent Kubernetes status update is retried against the next list result. Save the input and gate files with the exported report to retain a reproducible result across runs. The comparison guide shows how to write the HTML report to a local path of your choice. [Network comparison](network-review.md)
 
 The service account lists review requests, gets ConfigMaps and updates review status in its own namespace. Supply non-secret saved evidence in a namespace with intentional access controls. The controller performs no network connectivity probes and creates no test workloads. Helm keeps the CRD on chart uninstall; follow normal cluster ownership procedures when retiring it.
@@ -64,6 +62,27 @@ The chart was installed and upgraded with Helm 3.19 against an isolated upstream
 In a separate network-isolated Linux guest, K3s 1.35.0 with containerd 2.2.0 scheduled the Operator image built from the current worktree. The Pod used a bridge CNI address and a local forwarder for the Kubernetes API Service. It evaluated the same demo with its mounted service account and wrote `ReviewComplete` with one blocking gate decision. Helm upgraded the Deployment and uninstalled it while retaining the CRD and review. [K3s release](https://github.com/k3s-io/k3s/releases/tag/v1.35.0%2Bk3s1)
 
 A later isolated K3s run used the image exported by BuildKit and the CLI from the same release checkout. The operator stopped with one gate block recorded. During the stop, the target ConfigMap was removed and the last review status stayed available. After restart, the next attempt reported `EvidenceMissing` and kept the previous `lastSuccess`. Restoring the target ConfigMap with the passing manifest produced a new resource version and a successful review in the same `NetworkReview` generation. The saved status and the offline CLI summary agreed on the image’s version and commit. [Build and runtime evidence](platform-follow-up.md#operator-이미지-재현)
+
+## Compare a saved result with a PR review
+
+Export the NetworkReview JSON while the cluster is available. To compare it offline with a verified PR review, pass the bundle directory or ZIP to `--review`.
+
+```sh
+kubectl -n demo get networkreview demo-app -o json > operator.json
+kubewiser review operator --input operator.json --review pr-review.zip
+```
+
+A successful evaluation records the SHA-256 of the exact manifest, flow, capture metadata and gate bytes it read, and whether each policy inventory was declared complete. The offline result compares those inputs and the namespace with a bundle that contains one manifest file per side. It includes the bundle review ID, base and head SHAs, analysis build, evaluation time and candidate gate outcome alongside the Operator's generation, resource versions and gate result.
+
+| `bundle.input_status` | Meaning |
+| --- | --- |
+| `matched` | The namespace, input bytes and policy inventory settings agree. |
+| `different` | `differing_inputs` identifies the inputs or settings that changed. |
+| `operator_evidence_unavailable` | The saved object has an older status format or lacks a completed result for its current generation. |
+| `unsupported_bundle_inputs` | The bundle uses Helm or multiple manifest files on one side. |
+
+For matching inputs, `blocking_count_matches` compares the number of blocking paths. Use both evaluation times and build identifiers when reviewing outcomes, especially when exceptions have date boundaries. The command returns exit code 0 for each comparison status and 2 for invalid input or a damaged bundle. For a hosted archive, verify the trusted download hash and GitHub execution details before linking it to a saved cluster result. [PR bundle and history](platform-pilot.md#번들-및-이력) · [GitHub artifact verification](platform-pilot-acceptance.md#다운로드와-실행-정보-대조)
+
 
 ## Backup and restore
 

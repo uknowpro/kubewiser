@@ -22,6 +22,20 @@ type EnvironmentInput struct {
 	SourceCode  *GoSourceInput
 }
 
+// ReviewInputEvidence identifies the bytes and policy inventory used in a comparison.
+type ReviewInputEvidence struct {
+	Before     EnvironmentEvidence `json:"before"`
+	After      EnvironmentEvidence `json:"after"`
+	GateSHA256 string              `json:"gateSHA256,omitempty"`
+}
+
+type EnvironmentEvidence struct {
+	ManifestSHA256          string `json:"manifestSHA256"`
+	FlowsSHA256             string `json:"flowsSHA256,omitempty"`
+	FlowCaptureSHA256       string `json:"flowCaptureSHA256,omitempty"`
+	PolicyInventoryComplete bool   `json:"policyInventoryComplete"`
+}
+
 type DependencyRef struct {
 	Workload    Workload `json:"workload"`
 	Destination Endpoint `json:"destination"`

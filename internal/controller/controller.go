@@ -4,6 +4,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,19 +47,20 @@ type ReviewRow struct {
 }
 
 type Status struct {
-	ObservedGeneration     int64              `json:"observedGeneration"`
-	LastAttempt            metav1.Time        `json:"lastAttempt"`
-	ToolVersion            string             `json:"toolVersion,omitempty"`
-	ToolCommit             string             `json:"toolCommit,omitempty"`
-	LastSuccess            *metav1.Time       `json:"lastSuccess,omitempty"`
-	Conditions             []metav1.Condition `json:"conditions"`
-	CurrentResourceVersion string             `json:"currentResourceVersion,omitempty"`
-	TargetResourceVersion  string             `json:"targetResourceVersion,omitempty"`
-	GateResourceVersion    string             `json:"gateResourceVersion,omitempty"`
-	Counts                 map[string]int     `json:"counts,omitempty"`
-	Rows                   []ReviewRow        `json:"rows,omitempty"`
-	RemainingRows          int                `json:"remainingRows,omitempty"`
-	GateBlocking           int                `json:"gateBlocking,omitempty"`
+	ObservedGeneration     int64                        `json:"observedGeneration"`
+	LastAttempt            metav1.Time                  `json:"lastAttempt"`
+	ToolVersion            string                       `json:"toolVersion,omitempty"`
+	ToolCommit             string                       `json:"toolCommit,omitempty"`
+	LastSuccess            *metav1.Time                 `json:"lastSuccess,omitempty"`
+	Conditions             []metav1.Condition           `json:"conditions"`
+	CurrentResourceVersion string                       `json:"currentResourceVersion,omitempty"`
+	TargetResourceVersion  string                       `json:"targetResourceVersion,omitempty"`
+	GateResourceVersion    string                       `json:"gateResourceVersion,omitempty"`
+	InputEvidence          *network.ReviewInputEvidence `json:"inputEvidence,omitempty"`
+	Counts                 map[string]int               `json:"counts,omitempty"`
+	Rows                   []ReviewRow                  `json:"rows,omitempty"`
+	RemainingRows          int                          `json:"remainingRows,omitempty"`
+	GateBlocking           int                          `json:"gateBlocking,omitempty"`
 }
 
 type Controller struct {
@@ -139,7 +141,7 @@ func (c Controller) reconcile(ctx context.Context, res dynamic.ResourceInterface
 	status.ObservedGeneration = request.GetGeneration()
 	status.LastAttempt = metav1.NewTime(now)
 	status.ToolVersion, status.ToolCommit = buildinfo.Version, buildinfo.Commit
-	status.Counts, status.Rows = nil, nil
+	status.Counts, status.Rows, status.InputEvidence = nil, nil, nil
 	status.CurrentResourceVersion, status.TargetResourceVersion, status.GateResourceVersion = "", "", ""
 	status.RemainingRows, status.GateBlocking = 0, 0
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, ObservedGeneration: status.ObservedGeneration, LastTransitionTime: metav1.NewTime(now)}
@@ -189,7 +191,7 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 		return err
 	}
 	var policy network.GatePolicy
-	var gateVersion string
+	var gateVersion, gateDigest string
 	if spec.GateConfigMap != "" {
 		if len(validation.IsDNS1123Subdomain(spec.GateConfigMap)) > 0 {
 			return fmt.Errorf("invalid gate ConfigMap name")
@@ -199,12 +201,14 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 			return configMapReadError("gate", err)
 		}
 		raw, _, _ := unstructured.NestedString(gate.Object, "data", "gate.json")
-		d := json.NewDecoder(bytes.NewBufferString(raw))
+		gateBytes := []byte(raw)
+		d := json.NewDecoder(bytes.NewReader(gateBytes))
 		d.DisallowUnknownFields()
 		if d.Decode(&policy) != nil || d.Decode(new(any)) != io.EOF || policy.Validate() != nil {
 			return fmt.Errorf("gate ConfigMap requires valid gate.json")
 		}
 		gateVersion = gate.GetResourceVersion()
+		gateDigest = fmt.Sprintf("%x", sha256.Sum256(gateBytes))
 	}
 	report, err := network.CompareEnvironments(ctx, current, target, network.CompareOptions{Required: policy.Required})
 	if err != nil {
@@ -212,6 +216,9 @@ func (c Controller) evaluate(ctx context.Context, spec Spec, status *Status, now
 	}
 	status.CurrentResourceVersion, status.TargetResourceVersion = aVersion, bVersion
 	status.GateResourceVersion = gateVersion
+	status.InputEvidence = &network.ReviewInputEvidence{
+		Before: configMapEvidence(current), After: configMapEvidence(target), GateSHA256: gateDigest,
+	}
 	status.Counts = report.Counts
 	if spec.GateConfigMap != "" {
 		network.ApplyGate(&report, policy, now)
@@ -238,6 +245,19 @@ func (c Controller) input(ctx context.Context, id, name string, policies bool) (
 	}
 	input, err := configMapInput(ctx, id, c.Namespace, cm, policies)
 	return input, cm.GetResourceVersion(), err
+}
+
+func configMapEvidence(input network.EnvironmentInput) network.EnvironmentEvidence {
+	evidence := network.EnvironmentEvidence{
+		ManifestSHA256: input.Set.Inputs[0].SHA256, PolicyInventoryComplete: input.Scope.PoliciesKnown,
+	}
+	if input.FlowData != nil {
+		evidence.FlowsSHA256 = fmt.Sprintf("%x", sha256.Sum256(input.FlowData))
+	}
+	if input.CaptureData != nil {
+		evidence.FlowCaptureSHA256 = fmt.Sprintf("%x", sha256.Sum256(input.CaptureData))
+	}
+	return evidence
 }
 
 func configMapReadError(input string, err error) error {

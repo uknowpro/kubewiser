@@ -2080,6 +2080,136 @@ func TestReviewPilotOperatorEvidence(t *testing.T) {
 	}
 }
 
+func TestReviewPilotOperatorBundle(t *testing.T) {
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle")
+	archive := filepath.Join(dir, "bundle.zip")
+	input := filepath.Join(dir, "operator.json")
+	repo := filepath.Join("..", "..")
+	beforeRef, afterRef := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	run := func(profile, root, output string) reviewbundle.Metadata {
+		t.Helper()
+		out := pilotCommand(t, 1, "run", "--profile", profile, "--before-root", root, "--after-root", root,
+			"--before-ref", beforeRef, "--after-ref", afterRef, "--output", output)
+		var meta reviewbundle.Metadata
+		if err := json.Unmarshal(out, &meta); err != nil {
+			t.Fatal(err)
+		}
+		return meta
+	}
+	profile := filepath.Join(pilotExample, "review-profile.json")
+	meta := run(profile, repo, bundle)
+	pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", archive)
+	digests := make(map[string]string, len(meta.Inputs))
+	for _, item := range meta.Inputs {
+		digests[item.Role] = item.SHA256
+	}
+	evidence := network.ReviewInputEvidence{
+		Before: network.EnvironmentEvidence{ManifestSHA256: digests["before.manifest"],
+			FlowsSHA256: digests["before.flows"], PolicyInventoryComplete: true},
+		After:      network.EnvironmentEvidence{ManifestSHA256: digests["after.manifest"], PolicyInventoryComplete: true},
+		GateSHA256: digests["gate"],
+	}
+	saved := pilotRead(t, filepath.Join(pilotExample, "operator-status.json"))
+	var object map[string]any
+	if err := json.Unmarshal(saved, &object); err != nil {
+		t.Fatal(err)
+	}
+	spec := map[string]any{"targetConfigMap": "private-cm-name"}
+	object["spec"] = spec
+	status := object["status"].(map[string]any)
+	record := func(e *network.ReviewInputEvidence) {
+		t.Helper()
+		if e == nil {
+			delete(status, "inputEvidence")
+		} else {
+			status["inputEvidence"] = e
+		}
+		raw, err := json.Marshal(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, input, raw)
+	}
+	link := func(path string, want reviewbundle.Metadata) reviewbundle.OperatorBundleLink {
+		t.Helper()
+		out := pilotCommand(t, 0, "operator", "--input", input, "--review", path)
+		var got reviewbundle.OperatorStatus
+		if err := json.Unmarshal(out, &got); err != nil || got.Bundle == nil || bytes.Contains(out, []byte("private-cm-name")) {
+			t.Fatalf("invalid Operator bundle link: %s (%v)", out, err)
+		}
+		r := got.Bundle.Review
+		if r.ID != want.ID || r.BeforeRef != beforeRef || r.AfterRef != afterRef || !r.EvaluatedAt.Equal(want.EvaluatedAt) ||
+			r.Candidate.Blocking != want.Candidate.Blocking {
+			t.Fatalf("incorrect verified review reference: %+v", r)
+		}
+		return *got.Bundle
+	}
+	record(&evidence)
+	for _, path := range []string{bundle, archive} {
+		got := link(path, meta)
+		if got.InputStatus != "matched" || got.BlockingCountMatches == nil || !*got.BlockingCountMatches || len(got.DifferingInputs) != 0 {
+			t.Fatalf("expected matching inputs and counts: %+v", got)
+		}
+	}
+	delete(status, "gateBlocking")
+	record(&evidence)
+	if got := link(archive, meta); got.InputStatus != "matched" || got.BlockingCountMatches == nil || *got.BlockingCountMatches {
+		t.Fatalf("equal input should retain differences in the gate outcome: %+v", got)
+	}
+	replaced := evidence
+	replaced.After.ManifestSHA256 = strings.Repeat("f", 64)
+	replaced.Before.PolicyInventoryComplete = false
+	replaced.Before.FlowsSHA256 = fmt.Sprintf("%x", sha256.Sum256(nil))
+	record(&replaced)
+	got := link(archive, meta)
+	if got.InputStatus != "different" || got.BlockingCountMatches != nil ||
+		!slices.Equal(got.DifferingInputs, []string{"before.flows", "after.manifest", "before.policy_inventory_complete"}) {
+		t.Fatalf("expected changed or missing inputs to be identified: %+v", got)
+	}
+	replaced.Before.ManifestSHA256 = "invalid-private-value"
+	record(&replaced)
+	pilotCommand(t, 2, "operator", "--input", input, "--review", archive)
+
+	record(nil)
+	if got := link(archive, meta); got.InputStatus != "operator_evidence_unavailable" || got.BlockingCountMatches != nil {
+		t.Fatalf("legacy status should carry only the verified bundle reference: %+v", got)
+	}
+	object["metadata"].(map[string]any)["generation"] = 2
+	record(&evidence)
+	if got := link(archive, meta); got.InputStatus != "operator_evidence_unavailable" || got.BlockingCountMatches != nil {
+		t.Fatalf("prior generation was used as current evidence: %+v", got)
+	}
+	badArchive := filepath.Join(dir, "damaged.zip")
+	pilotWrite(t, badArchive, []byte("not a review"))
+	pilotCommand(t, 2, "operator", "--input", input, "--review", badArchive)
+
+	object["metadata"].(map[string]any)["generation"] = 1
+	record(&evidence)
+	layout := filepath.Join(dir, "files")
+	for _, file := range []string{"ci-gate.json", "before.yaml", "before.jsonl", "after.yaml"} {
+		pilotWrite(t, filepath.Join(layout, file), pilotRead(t, filepath.Join(pilotExample, file)))
+	}
+	pilotWrite(t, filepath.Join(layout, "other.yaml"), []byte("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: extra}\n"))
+	v2 := filepath.Join(layout, "profile.json")
+	writeProfile := func(after string) {
+		t.Helper()
+		pilotWrite(t, v2, []byte(`{"schema_version":"v2","namespace":"demo","project":"demo-app","gate":"ci-gate.json",
+"before":{"manifests":["before.yaml"],"flows":"before.jsonl","policy_inventory_complete":true},
+"after":{"manifests":`+after+`,"policy_inventory_complete":true}}`))
+	}
+	writeProfile(`["after.yaml"]`)
+	indexed := filepath.Join(dir, "indexed")
+	if got := link(indexed, run(v2, layout, indexed)); got.InputStatus != "matched" {
+		t.Fatalf("a single indexed file should be comparable: %+v", got)
+	}
+	writeProfile(`["after.yaml","other.yaml"]`)
+	multiple := filepath.Join(dir, "multiple")
+	if got := link(multiple, run(v2, layout, multiple)); got.InputStatus != "unsupported_bundle_inputs" {
+		t.Fatalf("multiple input files cannot be equated with one ConfigMap: %+v", got)
+	}
+}
+
 func pilotInputs(t *testing.T) (after, profile string, args []string) {
 	t.Helper()
 	root := t.TempDir()

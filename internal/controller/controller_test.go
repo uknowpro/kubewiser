@@ -3,7 +3,9 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -68,7 +70,11 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/namespaces/demo/configmaps/before":
 			gets++
-			body = testReviewConfigMap("before", "12", "manifest.yaml", before)
+			cm := testReviewConfigMap("before", "12", "manifest.yaml", before)
+			data := cm["data"].(map[string]string)
+			data["flows.jsonl"] = ""
+			data["flow-capture.json"] = "{}"
+			body = cm
 		case "GET /api/v1/namespaces/demo/configmaps/after":
 			gets++
 			body = testReviewConfigMap("after", "23", "manifest.yaml", after)
@@ -132,7 +138,7 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 		return s
 	}
 	missing := run(0, "EvidenceMissing")
-	if missing.LastSuccess != nil || c.Metrics.failures != 0 {
+	if missing.LastSuccess != nil || missing.InputEvidence != nil || c.Metrics.failures != 0 {
 		t.Fatalf("missing input registered as completed or failed: %+v", missing)
 	}
 	gateAvailable = true
@@ -140,6 +146,15 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 	if success.GateBlocking != 1 || success.CurrentResourceVersion != "12" || success.TargetResourceVersion != "23" ||
 		success.GateResourceVersion != "34" || success.LastSuccess == nil || len(success.Rows) == 0 {
 		t.Fatalf("recovered review omitted expected evidence: %+v", success)
+	}
+	evidence := success.InputEvidence
+	hash := func(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
+	if evidence == nil || evidence.Before.ManifestSHA256 != hash(before) ||
+		evidence.Before.FlowsSHA256 != hash("") || evidence.Before.FlowCaptureSHA256 != hash("{}") ||
+		evidence.After.ManifestSHA256 != hash(after) || evidence.After.FlowsSHA256 != "" ||
+		evidence.After.FlowCaptureSHA256 != "" || evidence.GateSHA256 != hash(gate) ||
+		!evidence.Before.PolicyInventoryComplete || !evidence.After.PolicyInventoryComplete {
+		t.Fatalf("successful review omitted exact ConfigMap evidence: %+v", evidence)
 	}
 	evaluationSeconds := c.Metrics.evaluationSeconds
 	run(time.Minute+time.Second, "ReviewComplete")
@@ -158,7 +173,7 @@ func TestReconcileRetriesAndRecordsEvidenceVersions(t *testing.T) {
 	conflict, serverFault = false, true
 	failed := run(time.Minute+3*time.Second, "ReviewFailed")
 	if failed.ObservedGeneration != 2 || failed.LastSuccess == nil || !failed.LastSuccess.Equal(success.LastSuccess) ||
-		failed.GateResourceVersion != "" || failed.GateBlocking != 0 || c.Metrics.failures != 1 ||
+		failed.GateResourceVersion != "" || failed.GateBlocking != 0 || failed.InputEvidence != nil || c.Metrics.failures != 1 ||
 		c.Metrics.completed != 2 || c.Metrics.evaluations != 4 || failed.Conditions[0].Status != metav1.ConditionFalse {
 		t.Fatalf("failed review kept stale findings or lost its last success: %+v", failed)
 	}
