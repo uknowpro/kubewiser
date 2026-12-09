@@ -151,7 +151,13 @@ ZIP을 저장한 뒤 후보 커밋 변경으로 실행이 실패하거나 검사
 
 `review_inputs`에는 검증된 번들의 프로필·게이트와 제공된 Hubble 수집 범위 파일의 역할·SHA-256이 표시된다. v2 번들은 `input_set_sha256`으로 전체 입력 집합도 비교할 수 있다. 프로필·게이트·수집 범위가 바뀌면 이전 집계를 보관하고 같은 계획에서 해당 표본을 재평가한 뒤 바뀐 역할과 새 시도 번호를 기록한다.
 
-예제를 변경하면 아래 회귀로 계획과 결과 파일을 실제 명령에 전달한다. 회귀는 두 샘플 번들을 생성하고 ZIP과 디렉터리를 함께 읽는다.
+관찰 JSON 예제를 갱신할 때는 합성 표본의 계획과 결과를 각각 파일로 저장한다. `kubewiser review observe --plan observation-plan.json`으로 계획을 읽고, 두 번째 명령의 출력을 새 보고서 예제의 원본으로 사용한다. 실제 보고서에서 계획과 결과의 해시, 각 표본의 `actual`·`check_expectation`, 집계 건수를 확인한다. 문서에는 실제 팀의 입력이나 저장소 식별자가 포함되지 않은 합성 출력만 인용한다.
+
+```sh
+kubewiser review observe --plan observation-plan.json --results evidence/observation-results.json > observation-report.json
+```
+
+계획과 결과 JSON을 변경한 뒤 아래 회귀를 실행한다. 회귀는 두 종류의 판정으로 번들 네 개를 생성하고 ZIP과 디렉터리를 함께 읽는다.
 
 ```sh
 go test -count=1 ./internal/cli -run '^TestReviewPilotObservationDocumentation$'
