@@ -23,7 +23,7 @@
 | 17 읽기 전용 대시보드 | [정적 이력과 상세 보고서](platform-pilot.md#번들-및-이력) | 권한이 있는 두 팀의 반복 조회와 사용자 인수 |
 | 18 예외 승인과 감사 이력 | [로컬 게이트 미리보기와 예외 기간](platform-pilot.md#게이트-조건-식별자) | 승인 주체와 권한 모델 확인, 실제 정책 변경 기록 연결 |
 | 19 분석기 확장 | [기존 분석 범위](../README.ko.md) | 도입 팀이 제출한 입력으로 우선 분석기와 판정 기준 선정 |
-| 20 승인된 클러스터 수집 | [기존 로컬 수집 명령과 범위](../README.ko.md) | 테스트 컨텍스트·네임스페이스·수집 권한 승인 |
+| 20 승인된 클러스터 수집 | [격리 Kubernetes 읽기 범위와 오프라인 인수](#읽기-전용-스냅샷과-오프라인-재검증) | 테스트 컨텍스트·네임스페이스·수집 권한 승인 |
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) · [격리 K3s에서 배포 패키지 재현](#배포-패키지로-반복-검토와-입력-복구-재현) | 팀의 반복 검토 수요와 실제 입력·번들 인수 |
 | 22 지표와 알림 | [Operator 메트릭 구성](operator.md) · [자동 수집과 경보 전달](#kubernetes에서-alertmanager까지-경보-전달) | 팀 배포의 수집 설정과 승인된 수신처 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
@@ -249,6 +249,20 @@ Operator를 중지하고 후보 ConfigMap을 지운 동안 저장 상태가 유�
 | 52건 | 67.905초 | 2 | 156 | 52 | 1 | 49.972초 |
 
 52건 시험은 첫 목록의 연속 토큰으로 두 번째 페이지를 조회했다. 두 시험의 모든 검토가 `ReviewComplete`였고, 시도·완료 카운터가 각각 12건과 52건, 실패는 0건이었다. 평가 시간 합계는 Operator 메트릭에서 읽었으며 상태 갱신 시간은 동기화 경과에 포함된다. 이 시간은 단일 노드 격리 시험의 측정값이다. [평가 시간 지표](operator.md#operator-metrics-in-prometheus)
+
+## 읽기 전용 스냅샷과 오프라인 재검증
+
+작업 193–196·198–199의 격리 검증에서 외부 NIC가 없는 K3s `v1.35.0+k3s1`를 실행했다. `audit-collect`에 예제 Role을 바인딩한 시험용 ServiceAccount의 토큰으로 접속했다. API 서버의 TLS 인증서를 검증했다. kubeconfig의 기본 컨텍스트를 다른 이름으로 두고 `--context resolved-context --namespace audit-collect`를 명시했다. API 감사 로그의 계정·응답 코드와 저장된 스냅샷의 선택 컨텍스트, 네임스페이스, 서버 버전과 UTC 시작·종료 시각을 대조했다. [수집과 인수 절차](operations.md#collection) · [RBAC 예제](examples/collector-rbac.yaml) · [Kubernetes API 감사 로그](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+
+| 사례 | 실제 API 및 저장 결과 |
+| --- | --- |
+| 기본 수집 | `/version`과 지정 네임스페이스의 목록으로 17회 요청했다. 합성 ConfigMap 201개가 실제 continuation 토큰으로 두 페이지에 걸쳐 수집됐고 전체 리소스는 207개였다. |
+| 권한과 지원 범위 | 노드와 StorageClass 조회를 요청했을 때 `HTTP 403`을 기록했다. 시험에서 `autoscaling/v2`를 비활성화해 HPA의 `HTTP 404`를 재현했다. 감사 로그에는 Secret, 다른 네임스페이스 또는 쓰기 요청이 없었다. |
+| 수집 상한 | `--max-items 2`에서 리소스 2개와 `resource limit reached`를 저장했다. 보고서는 권한 거부, API 미지원, 수집 상한을 구별했다. |
+| 입력 검증 | 유효하지 않은 네임스페이스와 `--qps NaN`은 종료 코드 2로 실패했다. 아주 낮은 유한 수집 속도는 요청을 만들지 않고 지정한 시간 한도를 기록했다. |
+| 민감 필드 | ConfigMap의 `data`·`binaryData`, Pod의 주석·명령·인자와 환경 변수의 리터럴 값이 제거됐고 각 필드의 제거 경로를 확인했다. |
+
+API 서버를 중단하고 VM의 API 주소를 제거한 뒤, 넘겨받은 스냅샷의 SHA-256 `064c4d4cc627de1191b0453189cf2bef3e9792e005bc4a8f4b40433252fc665a`가 원본과 일치함을 확인했다. 원본 매니페스트와 복사본에서 NodePort 노출 1건과 정책 격리 1건이 일치했다. 오프라인 스키마 검사에서 207개 문서와 HPA 수집 누락을 확인했고, 오프라인 네트워크 검사에는 옵션 수집의 권한 거부와 제한 수집의 상한도 표시됐다. 실제 팀의 대상 클러스터, 범위, 장기 보관 담당자와 인수 기록은 남아 있다.
 
 ## Operator 지표 검증
 

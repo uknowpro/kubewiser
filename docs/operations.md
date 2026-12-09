@@ -4,11 +4,22 @@
 
 `collect` requires an explicit kubeconfig, context, namespace and new output filename. Default: 2 GET requests/second, one request at a time, 200 items/page, 5,000 items total, 30 seconds/request and 2 minutes overall. Configurable ceilings: 10 requests/second, 10,000 items, 10 minutes. Responses are limited to 8 MiB each, 64 MiB cumulatively and 100 pages per resource type. Serialized snapshots also have a 64 MiB limit. RBAC errors, unavailable API versions, repeated page tokens and limits are recorded as gaps; a snapshot is partial, not an atomic point-in-time view.
 
-The namespace allowlist contains Pods, Services, ConfigMaps, PVCs, ServiceAccounts, Deployments, StatefulSets, DaemonSets, CronJobs, Ingresses, NetworkPolicies and PDBs. `--include-cluster-resources` adds Nodes and StorageClasses. Secrets, other namespaces, CRDs and custom resources are never collected. Use a separately prepared least-privilege credential granting list permission only for the required resources and GET `/version`. Older servers may not provide every stable API path; these are gaps rather than silently converted resources.
+The namespace allowlist contains Pods, Services, ConfigMaps, PVCs, ServiceAccounts, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, HPAs, Ingresses, NetworkPolicies and PDBs. `--include-cluster-resources` adds Nodes and StorageClasses. Secrets, other namespaces, CRDs and custom resources are never collected. Use a separately prepared least-privilege credential granting list permission only for the required resources and GET `/version`. Older servers may not provide every stable API path; these are gaps rather than silently converted resources.
 
 TLS verification is required except loopback HTTP test servers. Exec plugins are blocked by default and require an explicitly approved executable via `--allow-exec-auth`. Legacy auth-provider plugins, kubeconfig proxies, environment proxies, cross-origin requests and redirects are disabled. Static token or certificate credentials are supported. An approved exec program may separately contact identity services. API server DNS resolution may use your configured resolver. This is communication with your selected API server, not external reporting.
 
 Snapshots remove annotations, ConfigMap data, literal environment values, commands and arguments, and record the omitted paths. This is targeted redaction, not a universal secret detector: labels, resource names, image references, status and other fields remain. ConfigMap contents are received from the API server before being removed. Output is created with exclusive creation and mode 0600 on POSIX; Windows permissions follow the directory ACL. Store snapshots accordingly. Existing files are never overwritten.
+
+Before collecting, resolve the approved context from the same kubeconfig. This command prints the selected context, its default namespace and the API server URL.
+
+```sh
+kubectl --kubeconfig ./config --context staging config view --minify \
+  -o jsonpath='{.contexts[0].name}{" "}{.contexts[0].context.namespace}{" "}{.clusters[0].cluster.server}{"\n"}'
+```
+
+Confirm the API server and use the approved namespace in `collect --namespace`. The namespace must be a lowercase Kubernetes DNS label. The CLI uses the supplied context and namespace even when the kubeconfig sets different defaults.
+
+For an offline handoff, keep the capture’s selected context, namespace, server version, UTC start and finish times, and SHA-256 of the exact file. Record the approved cluster identifier alongside the file when comparing evidence from different kubeconfigs. The context name is local to its kubeconfig. The recipient can check the file hash with `sha256sum snapshot.json` or `Get-FileHash -Algorithm SHA256 snapshot.json` in PowerShell. `kubewiser scan network --snapshot snapshot.json` and `kubewiser scan snapshot --target-version VERSION snapshot.json` carry collection gaps into the offline report. [Isolated Kubernetes verification](platform-follow-up.md#읽기-전용-스냅샷과-오프라인-재검증)
 
 ## Input and Helm limits
 

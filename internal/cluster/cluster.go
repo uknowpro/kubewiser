@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"io"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"net"
@@ -69,10 +70,13 @@ func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func Collect(ctx context.Context, o Options) (Snapshot, error) {
 	s := Snapshot{Format: "kubewiser.snapshot.v1", Context: o.Context, Namespace: o.Namespace, Started: time.Now().UTC().Format(time.RFC3339Nano), Resources: []manifest.Resource{}, Gaps: []Gap{}, Redacted: []string{}}
-	if o.Context == "" || o.Kubeconfig == "" || o.Namespace == "" || strings.ContainsAny(o.Namespace, "/\\%?#") {
+	if o.Context == "" || o.Kubeconfig == "" || o.Namespace == "" {
 		return s, fmt.Errorf("explicit kubeconfig, context and namespace required")
 	}
-	if o.QPS <= 0 || o.QPS > 10 || o.MaxItems < 1 || o.MaxItems > 10000 || o.Timeout <= 0 || o.Timeout > 10*time.Minute {
+	if len(validation.IsDNS1123Label(o.Namespace)) != 0 {
+		return s, fmt.Errorf("invalid Kubernetes namespace: use a lowercase DNS label of up to 63 characters")
+	}
+	if !(o.QPS > 0 && o.QPS <= 10) || o.MaxItems < 1 || o.MaxItems > 10000 || o.Timeout <= 0 || o.Timeout > 10*time.Minute {
 		return s, fmt.Errorf("invalid collection limits")
 	}
 	raw, e := clientcmd.LoadFromFile(o.Kubeconfig)
@@ -125,7 +129,10 @@ func collectConfig(ctx context.Context, cfg *rest.Config, o Options, s Snapshot)
 	client := &http.Client{Transport: guard{transport, base.Scheme + "://" + base.Host}, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("redirects disabled") }}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	ticker := time.NewTicker(time.Duration(float64(time.Second) / o.QPS))
+	// Intervals beyond the deadline do not affect collection. Bound the
+	// float before converting it to time.Duration for very small rates.
+	interval := min(float64(time.Second)/o.QPS, float64(o.Timeout+time.Second))
+	ticker := time.NewTicker(time.Duration(interval))
 	defer ticker.Stop()
 	received := 0
 	get := func(path string, q url.Values, dst any) error {

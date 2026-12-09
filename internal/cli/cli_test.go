@@ -45,6 +45,23 @@ func TestCollectRequiresExplicitScope(t *testing.T) {
 	}
 }
 
+func TestCollectRejectsMalformedNamespace(t *testing.T) {
+	dir := t.TempDir()
+	for _, namespace := range []string{".", "..", "Team", "team.prod", "team_1", "-team", "team-", "team/prod", strings.Repeat("a", 64)} {
+		t.Run(namespace, func(t *testing.T) {
+			output := filepath.Join(dir, "snapshot.json")
+			var out, errs bytes.Buffer
+			code := Run([]string{"collect", "--kubeconfig", filepath.Join(dir, "missing"), "--context", "staging", "--namespace", namespace, "--output", output}, &out, &errs)
+			if code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), "invalid Kubernetes namespace") {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errs.String())
+			}
+			if _, err := os.Stat(output); !os.IsNotExist(err) {
+				t.Fatalf("snapshot should not be created: %v", err)
+			}
+		})
+	}
+}
+
 func TestSnapshotNetworkAndDiffNamespace(t *testing.T) {
 	dir := t.TempDir()
 	desired := filepath.Join(dir, "desired.yaml")

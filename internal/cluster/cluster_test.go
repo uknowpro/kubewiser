@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"k8s.io/client-go/rest"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,6 +66,23 @@ func TestCollectionPaginationRedactionAndRBAC(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestCollectionRateExtremes(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config")
+	data := []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster: {server: 'http://127.0.0.1:1'}\ncontexts:\n- name: c\n  context: {cluster: c}\n")
+	if err := os.WriteFile(config, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Kubeconfig: config, Context: "c", Namespace: "test", QPS: math.NaN(), MaxItems: 10, Timeout: time.Millisecond}
+	if _, err := Collect(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "invalid collection limits") {
+		t.Fatalf("NaN collection rate: %v", err)
+	}
+	opts.QPS = math.SmallestNonzeroFloat64
+	snapshot, err := Collect(context.Background(), opts)
+	if err != nil || snapshot.Requests != 0 || len(snapshot.Gaps) == 0 || snapshot.Gaps[0].Reason != "context deadline exceeded" {
+		t.Fatalf("collection below the deadline: %+v, %v", snapshot, err)
+	}
+}
+
 func TestRejectExecPlugin(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config")
 	os.WriteFile(p, []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster: {server: 'https://127.0.0.1:1'}\ncontexts:\n- name: c\n  context: {cluster: c, user: u}\nusers:\n- name: u\n  user:\n    exec: {command: never-run, apiVersion: client.authentication.k8s.io/v1}\n"), 0600)
