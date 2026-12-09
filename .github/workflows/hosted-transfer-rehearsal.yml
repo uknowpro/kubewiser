@@ -1,0 +1,17 @@
+name: Kubewiser hosted artifact transfer rehearsal
+on:
+  pull_request:
+    types: [opened]
+    branches: ["codex/hosted-faults-1796780211/base"]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Kubewiser artifact transfer rehearsal
+    uses: ./.github/workflows/hosted-fault-reusable.yml
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: observe
+      fault: transfer
