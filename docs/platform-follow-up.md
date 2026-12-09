@@ -113,6 +113,23 @@ PR #2와 최초 실행은 로그인 없이 조회됐으며, 차단 검사의 ZIP
 
 실제 네 시도를 `review observe`로 집계하자 차단 2건, 실행 오류 2건, 기대 판정 불일치 0건이었다. 첫 시도의 오류 유형은 각각 `upload`, `canceled`였다. 집계는 의도적으로 취소한 시도의 GitHub `cancelled`가 계획의 기본 검사 결론 `failure`와 다른 것도 기록했다. 초안 PR을 닫고 임시 브랜치 두 개를 삭제한 뒤 원격 브랜치가 `main` 하나인지 확인했다. 닫힌 PR의 후보 참조와 재시도 아티팩트 두 개의 SHA-256을 다시 대조했다.
 
+### PR #5 필수 검사와 관찰 모드 복귀
+
+작업 016·020에서 임시 기준 `84f662685321e272617d3116f303433b3c5f75f4`과 합성 PR #5를 사용했다. 초안에서 검사 출처를 확보한 뒤 검토 준비 상태로 전환해 GitHub의 병합 상태를 읽었다. 시험용 호출 워크플로는 `47b54ae`의 재사용 워크플로를 두 모드에서 실행했고 시험 기준 브랜치에는 일반 CI가 실행되지 않도록 범위를 제한했다. GitHub Check Run의 전체 이름 `Kubewiser protection acceptance (block) / network-review`와 `Kubewiser protection acceptance (observe) / network-review`를 확인했다. 게시 앱은 양쪽 모두 `github-actions` (`15368`)였고 각 후보에서 같은 이름의 검사는 한 개씩이었다. [합성 PR #5](https://github.com/uknowpro/kubewiser/pull/5) · [검사 이름과 앱](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)
+
+| 후보와 단계 | GitHub가 필수로 지정한 검사 | 병합 상태 |
+| --- | --- | --- |
+| 차단 후보 `988475e`, 보호 적용 전 | 없음 | `UNSTABLE` |
+| 같은 후보에서 보호 적용 | 차단 | `BLOCKED` |
+| 같은 후보에서 관찰 모드로 복귀 | 관찰 | `UNSTABLE` |
+| 같은 후보에서 차단 규칙 복원 | 차단 | `BLOCKED` |
+| 새 통과 후보 `cc236af`, 필수 검사 완료 전 | 차단 | `BLOCKED` |
+| 새 후보에서 두 검사 완료 | 차단 | `CLEAN` |
+
+임시 기준에는 최신 기준을 요구하는 검사 보호를 적용했고 관리자에게도 적용했다. 첫 후보에서는 관찰 검사가 성공하고 차단 검사가 실패했다. 요구 검사 변경 전후로 같은 후보 SHA와 검사 ID를 대조했다. 관찰 검사로 전환한 뒤 실패한 선택 검사가 남아 있는 상태에서 `UNSTABLE`을 확인했다. 새 후보에선 두 검사가 모두 성공했고 같은 차단 필수 검사로 `CLEAN`을 확인했다. [차단 후보 실행](https://github.com/uknowpro/kubewiser/actions/runs/48209896464) · [통과 후보 실행](https://github.com/uknowpro/kubewiser/actions/runs/48210418156) · [GitHub 병합 상태](https://docs.github.com/en/graphql/reference/pulls#mergestatestatus)
+
+네 ZIP 모두 GitHub의 SHA-256과 `review unpack --expect`로 대조했다. 관찰·차단 모드는 각 후보에서 동일한 입력 해시를 사용했다. 기준 SHA를 유지하며 차단 후보와 통과 후보의 검토를 비교하자 해결된 필수 경로 한 건이 확인됐다. 검증 후 임시 보호를 제거하고 PR을 닫은 뒤 임시 브랜치 두 개를 삭제했다. `main`의 보호 설정을 전후로 대조했고 닫힌 PR의 후보 참조와 산출물 네 개를 다시 확인했다. 팀 브랜치의 권한과 `merge_group`을 쓰는 병합 큐의 인수는 남아 있다.
+
 ## 릴리스 준비 검증
 
 기준 `189f2f1`의 깨끗한 사본에서 로컬 검증용 버전 `v0.0.0-local-rehearsal`을 빌드했다. 실제 태그와 공개 릴리스는 이 검증 범위에 포함되지 않는다.
@@ -363,7 +380,7 @@ Operator를 0개로 줄이자 준비된 엔드포인트가 없어졌고 같은 S
 | 011–013·018 | 합성 PR 조회로 기준 브랜치·기준 SHA·후보 SHA 변경, 닫힌 PR, 조회 오류를 구분한다. 실제 임시 Git 체크아웃에서 기준 정책 변경 후 후보안을 다시 평가했다. 실제 PR에서 후보 업데이트가 이전 검사를 최신성 확인 단계에서 실패시키고, 고정된 후보를 새 기준 정책으로 검토한 두 검사가 성공했다. [호스팅 증거](#pr-2-리비전-및-기준-정책-재검증) |
 | 014 | 임시 기준 저장소의 일반 브랜치에는 fork 후보를 두지 않고 `refs/pull/17/head`와 합성 `refs/pull/17/merge`를 만들었다. 프로토콜 v2의 깊이 1 fetch로 받은 후보 SHA를 기준 커밋의 정책으로 검토했다. 같은 매니페스트를 가진 합성 병합 SHA는 평가 전에 거부됐고 번들 및 업로드용 출력이 생성되지 않았다. Windows Git Bash와 격리 Linux amd64·arm64에서 재현했다. 실제 공개 fork에 대한 GitHub 실행 승인·권한 확인은 호스팅 인수 대상이다. [워크플로 재현](../scripts/verify-pr-review.sh) · [PR 인수 절차](platform-pilot-acceptance.md#실행별-증거) |
 | 015 | 기준과 후보 체크아웃의 실패 요약을 각각 실행해 체크아웃 SHA와 재실행 안내를 대조했다. 실제 runner에서의 실패 단계 연결은 PR 인수에서 확인한다. |
-| 002·003·016·017·020 | 복사 가능한 GitHub 호출 YAML과 CODEOWNERS 예제를 제공한다. 브랜치 보호와 병합 큐의 적용 범위, 실제 검사 이름 확인, 관찰 모드 복귀 절차를 기록했다. GitHub에 게시된 기준 커밋을 지정한 관찰·차단 YAML이 actionlint를 통과했다. Windows Git Bash와 격리 Linux amd64·arm64에서는 같은 합성 후보의 차단 검사가 실패한 뒤 새 관찰 실행에서 차단 내역을 유지하며 검사에 성공함을 확인했다. 두 모드에서 잘못된 후보 매니페스트는 실행 오류로 분류됐다. 실제 보호 규칙과 큐는 팀 인수에서 확인한다. [PR 적용 예제](platform-pilot.md#pr에-적용) |
+| 002·003·016·017·020 | 복사 가능한 GitHub 호출 YAML과 CODEOWNERS 예제를 제공한다. 브랜치 보호와 병합 큐의 적용 범위, 실제 검사 이름 확인, 관찰 모드 복귀 절차를 기록했다. GitHub에 게시된 기준 커밋을 지정한 관찰·차단 YAML이 actionlint를 통과했다. Windows Git Bash와 격리 Linux amd64·arm64에서는 같은 합성 후보의 차단 검사가 실패한 뒤 새 관찰 실행에서 차단 내역을 유지하며 검사에 성공함을 확인했다. 두 모드에서 잘못된 후보 매니페스트는 실행 오류로 분류됐다. 임시 보호 규칙에서 실제 필수 검사와 관찰 복귀를 대조했다. 팀 보호 규칙과 병합 큐는 팀 인수에서 확인한다. [호스팅 증거](#pr-5-필수-검사와-관찰-모드-복귀) · [PR 적용 예제](platform-pilot.md#pr에-적용) |
 | 007·116·119 | 관찰·차단 모드에서 후보 매니페스트 누락과 YAML 구문 오류를 각각 재현했다. 출력 디렉터리 충돌과 무결성 검증 실패를 입력 오류와 구별해 Summary에 표시했고, 아티팩트 업로드에 필요한 성공 출력은 생성되지 않았다. Windows와 격리 Linux amd64·arm64에서 확인했다. Windows amd64 전체 테스트·vet과 Windows 386 검토 회귀에서 기본 CLI의 오류 코드 2 및 CI용 시간 초과·취소 코드도 확인했다. [실패 분류와 재현](platform-pilot-acceptance.md#ci-실패-분류와-재현) |
 | 013·027·116 | 같은 실행·시도에서 관찰·차단 검사가 GitHub 검사 ID별로 다른 아티팩트 이름을 사용하고 각 Summary의 URL·SHA-256이 해당 ZIP에 연결되는지 확인했다. 두 ZIP을 바꿔 검증하면 양쪽 모두 해시 불일치로 거부했다. 잘못된 검사 ID나 시도 번호는 결과 게시 전에 실행 오류로 처리했다. Windows Git Bash 및 격리 Linux amd64·arm64에서 재현했고, actionlint 1.7.12로 두 모드를 함께 호출하는 YAML을 검사했다. 기존 `job.workflow_repository`·`job.workflow_sha` 진단만 제외했다. 실제 검사 ID로 각 ZIP을 찾아 해시를 대조했다. [호스팅 증거](#github-합성-pr-실행-기록) [동시 호출 인수](platform-pilot-acceptance.md#같은-후보로-두-모드-검증) · [워크플로 회귀](../scripts/verify-pr-review.sh) |
 | 004·008·041·042·088 | 새 CI 번들의 `review.json`과 Summary에 검사 ID를 저장한다. 같은 실행·시도의 두 검사를 각각 검증하고 ZIP·해시는 그대로 둔 채 검증 자료의 검사 ID만 바꾸면 오류가 나는 것을 Windows amd64 및 격리 Linux amd64·arm64에서 확인했다. 관찰 집계는 번들의 ID를 사용하며 별도로 입력한 ID와의 충돌을 거부한다. 이전 배포 후보 `88da640`에서 만든 ID 없는 v2 ZIP과 당시 형식의 검증 자료를 새 CLI로 읽어 원본 메타데이터가 그대로 출력됨을 확인했다. [다운로드 검증](platform-pilot-acceptance.md#다운로드와-실행-정보-대조) |

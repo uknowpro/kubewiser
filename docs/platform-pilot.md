@@ -124,7 +124,7 @@ Hubble 흐름의 UUID가 유효하면 캡처별로 UUID가 있는 흐름 레코�
 | PR 검사로 병합 | 관찰 실행에서 GitHub Checks에 표시된 실제 작업 이름과 앱을 기록한다. 같은 이름을 쓰는 다른 워크플로가 없는지 확인한 뒤 승인된 이름을 필수 검사로 설정한다. |
 | GitHub 병합 큐 | 현재 PR 파일럿은 관찰 검사로 사용한다. 큐의 합성 커밋에는 `merge_group`의 검사 생성과 결과 보고를 별도로 검증한 뒤 필수 검사를 적용한다. |
 
-브랜치 보호 변경은 승인된 대상 브랜치에서 전환과 복귀를 각각 확인한다. [GitHub 브랜치 보호와 검사 이름](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) · [GitHub 병합 큐의 필수 검사](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#configuring-continuous-integration-ci-workflows-for-merge-queues)
+브랜치 보호 변경은 승인된 대상 브랜치에서 전환과 복귀를 각각 확인한다. 재사용 워크플로의 검사 이름에는 호출 작업 이름과 내부 작업 이름이 함께 표시될 수 있다. 같은 후보에서 차단 검사의 필수 여부를 변경했을 때의 병합 상태를 대조한다. [임시 브랜치 인수 결과](platform-follow-up.md#pr-5-필수-검사와-관찰-모드-복귀) · [GitHub 브랜치 보호와 검사 이름](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) · [GitHub 병합 큐의 필수 검사](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#configuring-continuous-integration-ci-workflows-for-merge-queues)
 
 기준 브랜치의 `.github/CODEOWNERS`에 실제 팀 계정과 프로젝트 경로를 지정한다. 브랜치 규칙에서 코드 소유자 승인을 요구하면 아래 파일을 수정하는 PR에 같은 검토 기준을 적용할 수 있다. [GitHub CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
 
