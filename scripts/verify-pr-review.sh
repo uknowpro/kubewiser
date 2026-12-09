@@ -381,6 +381,7 @@ for mode in observe block; do
   GITHUB_STEP_SUMMARY="$summary" KW_MODE="$mode" KW_REVIEW_CODE=1 \
     expect_exit "$expected" bash "$runner" finalize
   grep -Fq '### Download the bundle for the recorded revisions' "$summary"
+  grep -Fq 'save the ZIP and its verification JSON before re-running all jobs' "$summary"
   grep -Fq "$url" "$summary"
   grep -Fq "$digest" "$summary"
   grep -Fq "\"check_run_id\": $check_run" "$summary"

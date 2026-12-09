@@ -164,6 +164,18 @@ Windows amd64·386의 실제 CLI에서 같은 결과가 나왔다. 각 시간의
 
 작업 033·034·116에서 [합성 PR #4](https://github.com/uknowpro/kubewiser/pull/4)와 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)의 저장된 GitHub 검사 작업 6건과 원본 ZIP 4개를 재생했다. 업로드 전과 업로드 후의 취소 표본에는 `check_conclusion: cancelled`를 지정했다. Windows amd64·386과 루프백만 있는 Linux amd64에서 계획과 다른 검사 0건, 실행 오류 4건, 정책 차단 2건을 확인했다. 취소 두 건의 계획값을 생략하면 검사 불일치 2건, 취소 한 건을 `timed_out`으로 바꾸면 불일치 1건이었다. 입력에 기록한 결론과 저장한 작업 JSON이 다르면 집계가 거부됐다. 이 검증은 저장된 증거를 사용한 재생이며, 실제 팀의 사전 표본 등록과 전환 승인은 파일럿 인수에서 확인한다. [관찰 계획](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [예제 회귀](../internal/cli/review_observation_test.go)
 
+### PR #7 새 후보의 자동 검사와 이전 후보 재실행
+
+작업 013·027에서 [합성 PR #7](https://github.com/uknowpro/kubewiser/pull/7)의 두 후보 `bac1cab`, `fbe7892`를 같은 정책으로 검토했다. 두 검사에서 ZIP 검증 자료를 게시한 뒤 시험용 대기를 넣었다. 최신 후보를 푸시하자 이전 자동 실행의 관찰·차단 검사가 모두 취소됐다. 현재 검사가 진행 중일 때 이전 실행의 모든 작업을 수동 재실행했고 두 검사 모두 후보 SHA 확인에서 실패했다.
+
+| 실행 | 관찰 검사 | 차단 검사 |
+| --- | --- | --- |
+| 이전 자동 검사 | [취소](https://github.com/uknowpro/kubewiser/actions/runs/48229833825/job/148050577568) | [취소](https://github.com/uknowpro/kubewiser/actions/runs/48229833825/job/148050577878) |
+| 이전 후보 수동 재실행 | [후보 변경으로 실패](https://github.com/uknowpro/kubewiser/actions/runs/48229833825/job/148051973025) | [후보 변경으로 실패](https://github.com/uknowpro/kubewiser/actions/runs/48229833825/job/148051973443) |
+| 최신 후보 검사 | [검사 성공·정책 차단 1건](https://github.com/uknowpro/kubewiser/actions/runs/48230023299/job/148051339207) | [검사 실패·정책 차단 1건](https://github.com/uknowpro/kubewiser/actions/runs/48230023299/job/148051338661) |
+
+전체 재실행 직전 이전 ZIP `16249573632`, `16249721856`을 내려받아 검사 ID와 SHA-256을 대조했다. 재실행 뒤 두 아티팩트의 메타데이터와 ZIP 요청 모두 HTTP 404였다. 보관본 두 개는 기존 검증 자료로 계속 검증됐고, 최신 ZIP 두 개도 현재 후보 SHA와 검사 ID에 일치했다. 여섯 검사를 관찰 CLI로 집계하면 실행 오류 4건, 그중 번들 보존 2건, 정책 차단 2건, 검사 불일치 0건이다. 별도 인수 사본 `kubewiser-pr7-evidence.zip`을 풀어 파일 해시와 같은 집계를 확인했다. 인수 사본의 SHA-256은 `ff1b18f05d5234be3bfe73ffa480d29027cf669c24d6f82fceac53f56d007e6c`이다. [번들 보관과 재실행](platform-pilot.md#번들-복구)
+
 ## 릴리스 준비 검증
 
 기준 `189f2f1`의 깨끗한 사본에서 로컬 검증용 버전 `v0.0.0-local-rehearsal`을 빌드했다. 실제 태그와 공개 릴리스는 이 검증 범위에 포함되지 않는다.

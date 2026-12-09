@@ -4,6 +4,12 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
 permissions:
   contents: read
+concurrency:
+  group: >-
+    ${{ format('kubewiser-pr-event:{0}:{1}:{2}', github.workflow,
+    github.event.pull_request.number,
+    github.run_attempt == '1' && 'automatic' || github.run_id) }}
+  cancel-in-progress: true
 jobs:
   kubewiser-pilot:
     # Replace KUBEWISER_COMMIT_SHA with the full SHA from the engine repository.

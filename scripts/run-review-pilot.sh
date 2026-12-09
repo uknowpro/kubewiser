@@ -74,6 +74,7 @@ artifact_link() {
   {
     printf '### Download the bundle for the recorded revisions\n\n[kubewiser-network-review](%s)\n' "$url"
     printf '\nThis bundle describes the base and candidate recorded by this attempt. Check the PR revision result before using it for the current change.\n'
+    printf '\nTo retain this evidence, save the ZIP and its verification JSON before re-running all jobs for this workflow.\n'
     if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
       printf '\nGitHub artifact SHA-256 `%s`\n' "$digest"
       if [[ "$pr" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ &&

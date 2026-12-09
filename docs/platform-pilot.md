@@ -138,7 +138,9 @@ Hubble 흐름의 UUID가 유효하면 캡처별로 UUID가 있는 흐름 레코�
 /docs/examples/network-migration/ci-gate.json @YOUR-ORG/network-reviewers
 ```
 
-워크플로는 기존 `contents: read` 권한으로 PR 상태와 기준 브랜치, 두 커밋을 분석 전과 검사 결론 직전에 확인한다. 조회에서 PR이 닫혔거나 기준·후보가 바뀐 경우 실행은 성공 처리되지 않는다. 후보가 바뀐 경우 최신 PR 실행을 확인하고, 기준 브랜치만 전진한 경우 PR 브랜치를 갱신해 새 실행을 만든다. 같은 PR에서 기준 브랜치·두 SHA·프로필·모드가 같은 실행끼리만 중복 실행을 취소한다. GH API 상태를 확인할 수 없는 경우 워크플로는 실행 오류로 처리한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+워크플로는 기존 `contents: read` 권한으로 PR 상태와 기준 브랜치, 두 커밋을 분석 전과 검사 결론 직전에 확인한다. 조회에서 PR이 닫혔거나 기준·후보가 바뀐 경우 실행은 성공 처리되지 않는다. 후보가 바뀐 경우 최신 PR 실행을 확인하고, 기준 브랜치만 전진한 경우 PR 브랜치를 갱신해 새 실행을 만든다. 재사용 워크플로 내부에서는 같은 PR에서 기준 브랜치·두 SHA·프로필·모드가 같은 작업의 중복 실행을 취소한다. GH API 상태를 확인할 수 없는 경우 워크플로는 실행 오류로 처리한다. [GitHub PR 조회 API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+호출 예제는 같은 워크플로의 PR 이벤트를 PR 번호로 묶는다. 새 이벤트가 이 그룹에 들어오면 진행 중이던 이벤트 실행을 취소한다. 수동 재실행은 원래 실행 번호를 사용한 별도 그룹에서 실행되며 현재 PR 이벤트 실행을 취소하지 않는다. GitHub는 이벤트가 그룹에 들어오는 순서를 보장하지 않으므로 실제 기준·후보의 판정에는 각 검사의 최신성 확인과 현재 PR SHA를 사용한다. 다른 워크플로와 그룹을 분리하려면 호출 이름을 고유하게 지정한다. [GitHub Actions 동시 실행](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
 후보 체크아웃은 PR 이벤트의 `pull_request.head.sha`로 고정한다. 공개 fork PR에서 가져온 후보도 분석 전에 두 체크아웃 SHA를 이벤트와 대조하고 기준 커밋의 정책을 적용한다. [actions/checkout v6의 PR 후보 체크아웃](https://github.com/actions/checkout/tree/v6#checkout-pull-request-head-commit-instead-of-merge-commit)
 
@@ -152,9 +154,10 @@ Summary는 필수 경로의 신규·유지·해결 차단 수와 **Required path
 
 | 상황 | 확인과 복구 |
 | --- | --- |
-| 업로드가 완료됨 | 실행의 Summary 또는 Artifacts에서 ZIP을 받는다. 장기 보관이 필요한 팀은 `kubewiser review verify --archive FILE`이 통과한 ZIP을 승인된 보관 위치에 저장한다. |
+| 업로드가 완료됨 | 실행의 Summary 또는 Artifacts에서 ZIP을 받고 검증용 JSON을 함께 저장한다. `kubewiser review verify --archive FILE --expect FILE`로 대조한 ZIP과 JSON을 승인된 보관 위치에 저장한다. |
 | 아티팩트가 만료되거나 삭제됨 | 팀 보관 위치에서 실행 번호·시도 번호·두 Git SHA가 일치하는 ZIP을 찾는다. 파일을 받은 뒤 같은 검증 명령으로 무결성을 확인한다. |
 | 작업이 취소됨 | 실행의 Summary와 Artifacts에서 업로드 완료 여부를 확인한다. 업로드 기록과 검증용 JSON을 찾았으면 해당 리비전의 ZIP을 검증한다. 완료된 ZIP이 없으면 팀 보관 위치와 현재 PR의 실행을 확인한다. |
+| 워크플로의 모든 작업을 재실행함 | 재실행 전에 필요한 이전 시도의 ZIP과 검증용 JSON을 복사하고 검사 ID·SHA-256을 대조한다. GitHub에서 이전 아티팩트를 다시 받을 수 없으면 복사본을 원래 시도의 증거로 사용한다. |
 | 검증할 사본이 없음 | PR의 두 SHA가 같고 GitHub에서 원래 실행을 다시 돌릴 수 있으면 재실행한다. 이미 SHA가 바뀌었거나 재실행 기간이 끝났으면 현재 PR에서 새 검토를 시작한다. 새 번들의 실행·시도 번호를 기록한다. |
 
 보관 기간 만료나 강제 종료 후 정리가 필요하면 진행 중인 검토·전송 작업을 먼저 확인한다. `review list`의 미완성·손상·미지원 항목과 팀 보관 목록을 대조하고, 정리할 ZIP 또는 디렉터리 경로와 검토 ID를 목록에 적는다. 강제 종료로 남은 `.kubewiser-pack-*.tmp` 파일은 해당 내보내기가 종료됐는지 확인한다. 팀의 보존 기준에 따라 승인된 대상만 정리하고 대상과 결과를 기록한다.
