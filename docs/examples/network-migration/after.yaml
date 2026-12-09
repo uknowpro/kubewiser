@@ -59,3 +59,4 @@ status:
     architecture: arm64
     kernelVersion: 6.12.0
     containerRuntimeVersion: cri-o://1.33.0
+# Synthetic receipt rehearsal candidate.
