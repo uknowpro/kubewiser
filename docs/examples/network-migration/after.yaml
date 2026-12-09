@@ -60,4 +60,4 @@ status:
     kernelVersion: 6.12.0
     containerRuntimeVersion: cri-o://1.33.0
 # A newer candidate revision for the concurrency rehearsal.
-# Capture verified artifacts before the archival test rerun.
+# Current report for the archival test revision.
