@@ -289,6 +289,8 @@ Operator를 중지하고 후보 ConfigMap을 지운 동안 저장 상태가 유�
 
 첫 네 사례의 객체 UID와 세대 1은 같았다. CLI 회귀에서는 정책 인벤토리 설정 변경, 저장 ZIP 손상, 매니페스트 하나를 담은 v2 목록, 여러 파일을 담은 v2 목록을 별도로 확인했다. 팀의 실제 PR 번들과 클러스터 상태 인수는 파일럿 환경에서 확인한다. [오프라인 입력 대조 명령](operator.md#compare-a-saved-result-with-a-pr-review) · [CLI 회귀](../internal/cli/review_bundle_test.go) · [상태 갱신 회귀](../internal/controller/controller_test.go)
 
+같은 CLI와 Operator를 커밋 `c2dd9fd`에서 빌드해 GitHub 합성 PR #5의 실제 차단·통과 ZIP도 대조했다. 보관 사본의 SHA-256이 GitHub API와 일치했고, 두 SHA의 Git 입력 바이트가 각 번들의 입력 해시와 일치했다. 해당 바이트를 격리 K3s의 ConfigMap에 넣었다. 같은 세대에서 차단 후보의 리소스 버전 `356`을 통과 후보 `362`로 바꾸고 검토 상태를 저장했다. API를 끈 뒤 `review verify --expect`로 두 ZIP의 체크섬과 검사 출처를 검증하고 네 조합을 비교했다. 같은 후보끼리는 입력과 차단 건수(1·0)가 일치했다. 서로 바꿔 넣으면 `after.manifest` 차이가 표시됐다. 네 결과에서 실제 PR 번호·검사 ID·기준 및 후보 SHA를 대조했다. [차단 ZIP과 검사](https://github.com/uknowpro/kubewiser/actions/runs/48209896464/artifacts/16239563600) · [통과 ZIP과 검사](https://github.com/uknowpro/kubewiser/actions/runs/48210418156/artifacts/16240133182)
+
 ### API 응답 지연과 상태 갱신 충돌 복구
 
 작업 205에서 같은 Operator 이미지를 네트워크가 분리된 K3s `v1.35.0+k3s1`에 배포했다. Operator Pod만 사용하는 API 전달 경로를 일시 중지하고, 별도의 관리자 연결에서 검토 스펙을 세대 2로 바꿨다. Operator의 10초 제한에 걸려 검토 목록 조회가 실패했고 `kubewiser_review_sync_success`가 0이 됐다. 저장 상태의 관측 세대는 1이었으며 마지막 시도·성공 시각과 차단 한 건도 그대로였다. 연결을 복원하자 같은 객체에 세대 2, 후보 ConfigMap 리소스 버전 `375`, 차단 0건이 저장됐고 동기화 지표가 1이 됐다. [클라이언트 시간 제한](../cmd/kubewiser-operator/main.go)
