@@ -86,6 +86,10 @@ PR 세 건의 최초 실행에서 GitHub 검사 여섯 개와 검증된 ZIP 네 
 
 별도 인수 사본 `kubewiser-pilot-evidence-20261209.zip`에는 원본 ZIP, 검사별 검증 JSON, 관찰 계획·결과·집계와 GitHub 실행 정보를 담았다. 외부 ZIP의 SHA-256은 `f03b970672ada32d26cca7e56a36e4a1d7b262f89f64a2c8a7759e4e6ad06f64`이다. [검증된 패키지](#github-actions-패키지-예행연습)의 CLI로 원본 ZIP 열 개를 풀어 국문·영문 HTML과 검사·실행 정보를 확인했다. 같은 사본에서 PR #2의 마지막 시험 리비전 결과 두 개와 이전 결과 여섯 개를 구분했고, 최초 표본의 관찰 집계를 그대로 재현했다. 팀 리뷰어의 다운로드 권한과 인수 기록은 대상 팀에서 확인한다.
 
+배포 예행연습 `fc0f241`의 Windows amd64 CLI로 인수 사본을 다시 검증했다. 내부 25개 파일의 체크섬을 확인하고, 여섯 Actions 실행의 확인 결과를 바탕으로 원본 ZIP 열 개의 아티팩트 이름·SHA-256과 실행·시도·검사 ID, 후보 SHA를 대조했다. 열 개에서 국문·영문 HTML을 풀었고, 오류 사례의 검사 두 개에는 아티팩트가 없었다. 최초 표본 집계는 통과 2건, 차단 2건, 실행 오류 2건, 기대 불일치 0건이었다. [검증 CLI](https://github.com/uknowpro/kubewiser/actions/runs/48190352836) · [오류 사례](https://github.com/uknowpro/kubewiser/actions/runs/48170758817)
+
+PR #2와 최초 실행은 로그인 없이 조회됐으며, 차단 검사의 ZIP 다운로드는 HTTP 401이었다. 권한이 연결된 GitHub 앱에서 같은 아티팩트를 다운로드했다. 파일럿 저장소는 fork를 허용하지만 실제 fork와 `main` 보호 규칙은 조회되지 않았다. 별도 팀 계정의 다운로드 권한, 첫 외부 기여자의 fork 실행 승인과 대상 팀의 필수 검사 설정을 실제 팀 환경에서 확인한다. [PR #2](https://github.com/uknowpro/kubewiser/pull/2) · [차단 검사](https://github.com/uknowpro/kubewiser/actions/runs/48170752984/job/147847747337)
+
 ### 보관된 PR의 차단 경로와 정책 변경 대조
 
 검증된 ZIP을 `review diff`로 비교했다. 최초 통과 PR에서 최초 차단 PR로 비교하면 동일 게이트에서 신규 차단 1건이었다. PR #2에서 매니페스트 주석만 추가한 두 후보 실행을 비교하면 유지 차단 1건이었다. 두 비교 모두 `baseline_reuse.status=compatible`였다. 같은 후보의 기준 정책을 바꾼 두 실행의 비교는 `aggregate_only`를 반환했다. 후보 판정은 차단에서 통과로 바뀌었고, 기준 재사용 검사는 기준 커밋과 게이트가 달라졌음을 기록했다. [최초 통과](https://github.com/uknowpro/kubewiser/actions/runs/48170746423) · [최초 차단](https://github.com/uknowpro/kubewiser/actions/runs/48170752984) · [기준 전환](https://github.com/uknowpro/kubewiser/actions/runs/48172280410)
