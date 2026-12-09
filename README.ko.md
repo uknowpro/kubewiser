@@ -32,7 +32,7 @@ manifest, Helm 차트, 읽기 전용 스냅샷을 검사하고 **현재 상태 �
 
 ## ✨ 주요 기능
 
-**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [OpenShift 모니터링](docs/operator.md#openshift-monitoring) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
+**워크로드 이전 검토**는 선언된 네트워크 의존성, 제공된 정책, 저장된 Hubble 관측을 두 환경에서 비교합니다. [네트워크 비교와 데모](docs/network-review.md) · [선택형 Operator](docs/operator.md) · [Prometheus 모니터링](docs/operator.md#prometheus-operator-monitoring) · [Operator 백업과 복원](docs/operator.md#backup-and-restore) · [14단계 구현 범위](docs/workload-assurance-roadmap.md)
 
 | 시작 방법 | 사용할 수 있는 기능 |
 | --- | --- |

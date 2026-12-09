@@ -32,7 +32,7 @@ Inspect manifests, Helm charts and read-only snapshots with a CLI that compares 
 
 ## ✨ Features
 
-**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [OpenShift monitoring](docs/operator.md#openshift-monitoring) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
+**Workload assurance** compares declared network dependencies, supplied policy and saved Hubble flows across environments. [Network review and demo](docs/network-review.md) · [Optional Operator](docs/operator.md) · [Prometheus monitoring](docs/operator.md#prometheus-operator-monitoring) · [Operator backup and restore](docs/operator.md#backup-and-restore) · [14-stage implementation scope](docs/workload-assurance-roadmap.md)
 
 | Where to start | What you can run |
 | --- | --- |
