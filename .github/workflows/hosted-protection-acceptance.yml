@@ -1,0 +1,20 @@
+name: Kubewiser protected PR acceptance
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: ["codex/hosted-protection-1796781762/base"]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Kubewiser protection acceptance (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [observe, block]
+    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@47b54ae69979a4f9b1045035de4a5a9927d6dee5
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: ${{ matrix.mode }}
