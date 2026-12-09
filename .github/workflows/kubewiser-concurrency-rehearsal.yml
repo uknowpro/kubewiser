@@ -1,0 +1,25 @@
+name: Kubewiser PR concurrency rehearsal
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: ['codex/hosted-concurrency-90c9381/base']
+permissions:
+  contents: read
+concurrency:
+  group: >-
+    ${{ format('kubewiser-pr-event:{0}:{1}:{2}', github.workflow,
+    github.event.pull_request.number,
+    github.run_attempt == '1' && 'automatic' || github.run_id) }}
+  cancel-in-progress: true
+jobs:
+  acceptance:
+    name: Kubewiser acceptance (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [observe, block]
+    # Replace d0e5684ab98919f702c0df9cbbaa49a78e79e1dd with the full SHA accessible to the pilot repository.
+    uses: uknowpro/kubewiser/.github/workflows/workload-review.yml@d0e5684ab98919f702c0df9cbbaa49a78e79e1dd
+    with:
+      profile: docs/examples/network-migration/review-profile.json
+      mode: ${{ matrix.mode }}
