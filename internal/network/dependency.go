@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/uknowpro/kubewiser/internal/cluster"
 )
 
 const DependencyReportVersion = "v1"
@@ -73,6 +75,7 @@ type InputScope struct {
 	Project        string                    `json:"project,omitempty"`
 	Environment    string                    `json:"environment"`
 	InputKind      string                    `json:"input_kind"`
+	SnapshotSource *cluster.SnapshotSource   `json:"snapshot_source,omitempty"`
 	Namespace      string                    `json:"namespace,omitempty"`
 	PoliciesKnown  bool                      `json:"policy_inventory_complete"`
 	FlowSupplied   bool                      `json:"flow_input_supplied"`

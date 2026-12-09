@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -161,6 +162,40 @@ func TestModelCannotOverrideOperatorScope(t *testing.T) {
 		})
 	}
 }
+func TestSnapshotSourceThroughMCP(t *testing.T) {
+	const contents = `{"format":"kubewiser.snapshot.v1","cluster_id":"inventory/fixture","context":"selected","namespace":"team","include_cluster_resources":false,"server_version":"v1.35.0","resources":[],"gaps":[{"resource":"Pod","reason":"HTTP 403"}]}`
+	path := trustWrite(t, filepath.Join(t.TempDir(), "snapshot.json"), contents)
+	ctx, cs := trustClient(t, Config{Snapshot: path, Namespace: "team"})
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"scan_files", map[string]any{"target_version": "1.35"}},
+		{"scan_network", map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+			if err != nil || result.IsError {
+				t.Fatalf("MCP call: %v, %v", result, err)
+			}
+			data, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report struct {
+				Source    *cluster.SnapshotSource `json:"snapshot_source"`
+				Unchecked []string                `json:"unchecked"`
+			}
+			if err := json.Unmarshal(data, &report); err != nil || report.Source == nil ||
+				report.Source.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(contents))) ||
+				report.Source.ClusterID != "inventory/fixture" || report.Source.Context != "selected" ||
+				!strings.Contains(strings.Join(report.Unchecked, "\n"), "Pod: HTTP 403") {
+				t.Fatalf("MCP snapshot source: %s (%v)", data, err)
+			}
+		})
+	}
+}
+
 func TestCollectClusterThroughMCP(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -186,15 +221,16 @@ func TestCollectClusterThroughMCP(t *testing.T) {
 	defer server.Close()
 	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 	config := trustWrite(t, filepath.Join(t.TempDir(), "kubeconfig"), fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: fixture\n  cluster:\n    server: %s\n    certificate-authority-data: %s\ncontexts:\n- name: fixture\n  context: {cluster: fixture, user: fixture}\nusers:\n- name: fixture\n  user: {}\n", server.URL, ca))
-	c := Config{Cluster: &cluster.Options{Kubeconfig: config, Context: "fixture", Namespace: "team", QPS: 10, MaxItems: 100, Timeout: 10 * time.Second}}
+	c := Config{Cluster: &cluster.Options{Kubeconfig: config, Context: "fixture", Namespace: "team", ClusterID: "inventory/fixture", QPS: 10, MaxItems: 100, Timeout: 10 * time.Second}}
 	ctx, cs := trustClient(t, c)
 	r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "collect_cluster", Arguments: map[string]any{}})
 	if err != nil || r.IsError || calls.Load() == 0 {
 		t.Fatalf("%#v %v", r, err)
 	}
 	data, _ := json.Marshal(r)
-	if strings.Contains(string(data), "PRIVATE_SENTINEL") || !strings.Contains(string(data), "kubewiser.snapshot.v1") {
-		t.Fatal("redaction or snapshot failed")
+	if strings.Contains(string(data), "PRIVATE_SENTINEL") || !strings.Contains(string(data), "kubewiser.snapshot.v1") ||
+		!strings.Contains(string(data), "inventory/fixture") || !strings.Contains(string(data), `"include_cluster_resources":false`) {
+		t.Fatal("redaction or snapshot source failed")
 	}
 	before := calls.Load()
 	r, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "collect_cluster", Arguments: map[string]any{"namespace": "other"}})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/scan"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,12 +35,13 @@ type Flow struct {
 	Last               string `json:"last_observed"`
 }
 type Network struct {
-	FlowCoverage          *FlowCoverage `json:"flow_coverage,omitempty"`
-	ExporterEventsIgnored int           `json:"exporter_events_ignored,omitempty"`
-	Exposures             []Exposure    `json:"exposures"`
-	Isolation             []Isolation   `json:"isolation"`
-	Flows                 []Flow        `json:"observed_flows"`
-	Unchecked             []string      `json:"unchecked"`
+	SnapshotSource        *cluster.SnapshotSource `json:"snapshot_source,omitempty"`
+	FlowCoverage          *FlowCoverage           `json:"flow_coverage,omitempty"`
+	ExporterEventsIgnored int                     `json:"exporter_events_ignored,omitempty"`
+	Exposures             []Exposure              `json:"exposures"`
+	Isolation             []Isolation             `json:"isolation"`
+	Flows                 []Flow                  `json:"observed_flows"`
+	Unchecked             []string                `json:"unchecked"`
 }
 
 func NetworkScan(ctx context.Context, set manifest.Set, flowFile, defaultNS string) (Network, error) {

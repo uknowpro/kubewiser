@@ -56,10 +56,10 @@ func TestCollectionPaginationRedactionAndRBAC(t *testing.T) {
 		t.Fatal(s.Redacted)
 	}
 	p := filepath.Join(t.TempDir(), "snapshot.json")
-	if e = Write(p, s); e != nil {
+	if _, e = Write(p, s); e != nil {
 		t.Fatal(e)
 	}
-	if e = Write(p, s); e == nil {
+	if _, e = Write(p, s); e == nil {
 		t.Fatal("overwrote snapshot")
 	}
 	if _, e = Read(p); e != nil {
@@ -80,6 +80,16 @@ func TestCollectionRateExtremes(t *testing.T) {
 	snapshot, err := Collect(context.Background(), opts)
 	if err != nil || snapshot.Requests != 0 || len(snapshot.Gaps) == 0 || snapshot.Gaps[0].Reason != "context deadline exceeded" {
 		t.Fatalf("collection below the deadline: %+v, %v", snapshot, err)
+	}
+}
+
+func TestCollectionRejectsInvalidClusterIDBeforeKubeconfig(t *testing.T) {
+	opts := Options{Kubeconfig: "missing", Context: "fixture", Namespace: "test"}
+	for _, invalid := range []string{" cluster", "cluster ", "two\nlines", "\x1bcontrol", "\xff", strings.Repeat("x", 513)} {
+		opts.ClusterID = invalid
+		if _, err := Collect(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "cluster ID") {
+			t.Fatalf("cluster ID %q: %v", invalid, err)
+		}
 	}
 }
 

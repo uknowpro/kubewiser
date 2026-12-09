@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/uknowpro/kubewiser/internal/cluster"
 	"github.com/uknowpro/kubewiser/internal/manifest"
 	"github.com/uknowpro/kubewiser/internal/schema"
 	"regexp"
@@ -29,16 +30,17 @@ type Finding struct {
 }
 type Input = manifest.Input
 type Report struct {
-	SchemaVersion string        `json:"schema_version"`
-	RulesVersion  string        `json:"rules_version"`
-	Target        string        `json:"target_version"`
-	Status        string        `json:"status"`
-	Documents     int           `json:"documents"`
-	Inputs        []Input       `json:"inputs"`
-	Findings      []Finding     `json:"findings"`
-	Unchecked     []string      `json:"unchecked"`
-	Schema        schema.Source `json:"schema"`
-	SchemaChecked int           `json:"schema_checked"`
+	SnapshotSource *cluster.SnapshotSource `json:"snapshot_source,omitempty"`
+	SchemaVersion  string                  `json:"schema_version"`
+	RulesVersion   string                  `json:"rules_version"`
+	Target         string                  `json:"target_version"`
+	Status         string                  `json:"status"`
+	Documents      int                     `json:"documents"`
+	Inputs         []Input                 `json:"inputs"`
+	Findings       []Finding               `json:"findings"`
+	Unchecked      []string                `json:"unchecked"`
+	Schema         schema.Source           `json:"schema"`
+	SchemaChecked  int                     `json:"schema_checked"`
 }
 type Rule struct {
 	API         string `json:"api"`

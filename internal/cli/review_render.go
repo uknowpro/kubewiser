@@ -24,6 +24,10 @@ func reviewMarkdown(b *strings.Builder, value any, lang string) bool {
 		fmt.Fprintf(b, "| %s | %s | %s |\n| --- | --- | --- |\n| %d | %d | %d |\n\n", requirement(lang, "required"), requirement(lang, "conditional"), requirement(lang, "optional"), r.Required, r.Conditional, r.Optional)
 	}
 	fmt.Fprintf(b, "> %s\n\n", tr(lang, "Partial coverage. No automatic changes are applied. Recommendations must be validated for your workload.", "검사 범위는 부분적입니다. 변경은 자동 적용되지 않으며 권장안은 실제 워크로드에서 검증해야 합니다."))
+	if source := obj(obj(value)["snapshot_source"]); source != nil {
+		fmt.Fprintf(b, "## %s\n\n", tr(lang, "Snapshot source", "스냅샷 출처"))
+		markdownValue(b, source, 3)
+	}
 	matrixMarkdown(b, obj(value), lang)
 	for n, i := range r.Items {
 		fmt.Fprintf(b, "## %d. %s · %s\n\n%s\n\n", n+1, requirement(lang, i.Requirement), markdownCell(i.Title), markdownCell(i.Resource))
@@ -67,6 +71,11 @@ func reviewHTML(b *bufio.Writer, value any, lang string) bool {
 		b.WriteString("</div>")
 	}
 	fmt.Fprintf(b, "<p class=\"notice\">%s</p>", tr(lang, "Partial coverage · Recommendations require workload validation · No automatic changes", "부분 검사 · 권장안은 워크로드별 검증 필요 · 변경 자동 적용 없음"))
+	if source := obj(obj(value)["snapshot_source"]); source != nil {
+		fmt.Fprintf(b, "<section><h2>%s</h2>", tr(lang, "Snapshot source", "스냅샷 출처"))
+		htmlValue(b, source, 3)
+		b.WriteString("</section>")
+	}
 	networkGateHTML(b, obj(value), lang)
 	matrixHTML(b, obj(value), lang)
 	cgroupHTML(b, obj(value), lang)
@@ -105,6 +114,14 @@ func writeTextReview(w io.Writer, value any, lang string) (bool, error) {
 		fmt.Fprintf(&b, "%s: %d | %s: %d | %s: %d\n", requirement(lang, "required"), r.Required, requirement(lang, "conditional"), r.Conditional, requirement(lang, "optional"), r.Optional)
 	}
 	b.WriteByte('\n')
+	if source := obj(obj(value)["snapshot_source"]); source != nil {
+		fmt.Fprintln(&b, tr(lang, "Snapshot source", "스냅샷 출처"))
+		for _, key := range markdownKeys(source) {
+			data, _ := json.Marshal(source[key])
+			fmt.Fprintf(&b, "  %s %s\n", key, data)
+		}
+		b.WriteByte('\n')
+	}
 	matrixMarkdown(&b, obj(value), lang)
 	for n, i := range r.Items {
 		fmt.Fprintf(&b, "%d. [%s] %s (%s)\n   %s\n", n+1, requirement(lang, i.Requirement), i.Title, i.Rule, i.Resource)

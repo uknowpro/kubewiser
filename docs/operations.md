@@ -19,7 +19,11 @@ kubectl --kubeconfig ./config --context staging config view --minify \
 
 Confirm the API server and use the approved namespace in `collect --namespace`. The namespace must be a lowercase Kubernetes DNS label. The CLI uses the supplied context and namespace even when the kubeconfig sets different defaults.
 
-For an offline handoff, keep the capture’s selected context, namespace, server version, UTC start and finish times, and SHA-256 of the exact file. Record the approved cluster identifier alongside the file when comparing evidence from different kubeconfigs. The context name is local to its kubeconfig. The recipient can check the file hash with `sha256sum snapshot.json` or `Get-FileHash -Algorithm SHA256 snapshot.json` in PowerShell. `kubewiser scan network --snapshot snapshot.json` and `kubewiser scan snapshot --target-version VERSION snapshot.json` carry collection gaps into the offline report. [Isolated Kubernetes verification](platform-follow-up.md#읽기-전용-스냅샷과-오프라인-재검증)
+Use `--cluster-id` to store the approved inventory identifier with the capture. The context name is local to its kubeconfig. The `include_cluster_resources` field records whether collection requested Nodes and StorageClasses. A denied request still appears as a gap. Older `kubewiser.snapshot.v1` files may omit the inventory identifier and cluster-resource scope.
+
+For an offline handoff, keep the JSON capture and the `snapshot_source` from the collection summary. The source contains the inventory ID when supplied, context, namespace, server version, requested cluster-resource scope, UTC start and finish times, and SHA-256 of the exact file. The same source appears in `scan snapshot`, `scan network --snapshot`, and `diff --snapshot`. Check its hash against the capture summary or a separately shared digest. `sha256sum snapshot.json` and PowerShell `Get-FileHash -Algorithm SHA256 snapshot.json` can verify it independently. The collection gaps remain visible in the offline inspection.
+
+`compare network` keeps each snapshot source under its corresponding `before_scope` or `after_scope`. Keep captures with distinct inventory IDs, namespaces, or collection windows as separate comparison inputs. [Isolated Kubernetes verification](platform-follow-up.md#읽기-전용-스냅샷과-오프라인-재검증)
 
 ## Input and Helm limits
 

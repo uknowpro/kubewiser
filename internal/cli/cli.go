@@ -37,7 +37,7 @@ const help = `Commands: kubewiser or kubewise
   scan path --source PATH --source-pod NS/NAME --destination-pod NS/NAME --port PORT [--protocol TCP]
   scan cgroup [--source PATH] [--dockerfile FILE] [--cgroup-evidence FILE] [--target-version VERSION]
   scan lifecycle --source PATH [--profile FILE] [--format html]
-  collect --kubeconfig FILE --context NAME --namespace NS --output snapshot.json
+  collect --kubeconfig FILE --context NAME --namespace NS [--cluster-id ID] --output snapshot.json
   diff --source PATH --snapshot FILE [--namespace NS]
   diff --chart DIR --target-version VERSION --release NAME --snapshot FILE [--values FILE]
   plan upgrade --source PATH --from VERSION --to VERSION [--after PATH] [--cgroup-evidence FILE] [--dockerfile FILE]
@@ -143,6 +143,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	input := fs.String("input", "", "operator-selected MCP files")
 	kubeconfig := fs.String("kubeconfig", "", "explicit kubeconfig file")
 	kubecontext := fs.String("context", "", "explicit cluster context")
+	clusterID := fs.String("cluster-id", "", "approved inventory ID for the collected cluster")
 	output := fs.String("output", "", "new output snapshot file")
 	includeCluster := fs.Bool("include-cluster-resources", false, "include Nodes and StorageClasses")
 	qps := fs.Float64("qps", 2, "GET requests per second, maximum 10")
@@ -205,7 +206,10 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if *lang != "en" && *lang != "ko" {
 		return fail(fmt.Errorf("lang must be en or ko"))
 	}
-	collection := cluster.Options{AllowExecAuth: *allowExec, Kubeconfig: *kubeconfig, Context: *kubecontext, Namespace: *ns, IncludeCluster: *includeCluster, QPS: *qps, MaxItems: *max, Timeout: *timeout}
+	if *clusterID != "" && !(cmd == "collect" || cmd == "mcp" && *allowCluster) {
+		return fail(fmt.Errorf("--cluster-id requires collect or mcp --allow-cluster"))
+	}
+	collection := cluster.Options{ClusterID: *clusterID, AllowExecAuth: *allowExec, Kubeconfig: *kubeconfig, Context: *kubecontext, Namespace: *ns, IncludeCluster: *includeCluster, QPS: *qps, MaxItems: *max, Timeout: *timeout}
 	renderOpts := func() render.Options {
 		a := []string{}
 		if *apis != "" {
@@ -410,6 +414,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			for _, g := range snap.Gaps {
 				r.Unchecked = append(r.Unchecked, g.Resource+": "+g.Reason)
 			}
+			r.SnapshotSource = snap.Source()
 			r.Unchecked = append(r.Unchecked, "Redacted fields may not be schema-validated")
 			code := 0
 			if len(r.Findings) > 0 {
@@ -436,6 +441,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			var set manifest.Set
 			var e error
 			var gaps []cluster.Gap
+			var snapshotSource *cluster.SnapshotSource
 			if *snapshot != "" {
 				snap, err := cluster.Read(*snapshot)
 				if err != nil {
@@ -443,6 +449,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 				}
 				set = manifest.Set{Resources: snap.Resources}
 				gaps = snap.Gaps
+				snapshotSource = snap.Source()
 				explicit := false
 				fs.Visit(func(f *flag.Flag) {
 					if f.Name == "namespace" {
@@ -462,6 +469,7 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 			if e != nil {
 				return fail(e)
 			}
+			r.SnapshotSource = snapshotSource
 			for _, g := range gaps {
 				r.Unchecked = append(r.Unchecked, g.Resource+": "+g.Reason)
 			}
@@ -486,10 +494,12 @@ func RunContext(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if e != nil {
 			return fail(e)
 		}
-		if e = cluster.Write(*output, s); e != nil {
+		snapshotSource, e := cluster.Write(*output, s)
+		if e != nil {
 			return fail(e)
 		}
-		return emit(out, errOut, map[string]any{"output": *output, "resources": len(s.Resources), "requests": s.Requests, "gaps": s.Gaps, "redacted_fields": len(s.Redacted)}, *format, 0, *lang)
+		return emit(out, errOut, map[string]any{"output": *output, "resources": len(s.Resources), "requests": s.Requests,
+			"gaps": s.Gaps, "redacted_fields": len(s.Redacted), "snapshot_source": snapshotSource}, *format, 0, *lang)
 	case "diff":
 		if fs.NArg() != 0 || *snapshot == "" || ((*source == "") == (*chart == "")) {
 			return fail(fmt.Errorf("diff requires --snapshot and exactly one of --source or --chart"))

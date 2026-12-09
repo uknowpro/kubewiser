@@ -23,9 +23,10 @@ type Change struct {
 	Message       string         `json:"message"`
 }
 type Diff struct {
-	Render    map[string]any `json:"render,omitempty"`
-	Changes   []Change       `json:"changes"`
-	Unchecked []string       `json:"unchecked"`
+	SnapshotSource *cluster.SnapshotSource `json:"snapshot_source,omitempty"`
+	Render         map[string]any          `json:"render,omitempty"`
+	Changes        []Change                `json:"changes"`
+	Unchecked      []string                `json:"unchecked"`
 }
 
 var clusterKinds = map[string]bool{"Node": true, "Namespace": true, "StorageClass": true, "ClusterRole": true, "ClusterRoleBinding": true, "CustomResourceDefinition": true, "PersistentVolume": true}
@@ -48,7 +49,7 @@ func Compare(desired manifest.Set, s cluster.Snapshot, ns string) (Diff, error) 
 	return CompareWithOptions(desired, s, ns, DiffOptions{})
 }
 func CompareWithOptions(desired manifest.Set, s cluster.Snapshot, ns string, options DiffOptions) (Diff, error) {
-	d := Diff{Changes: []Change{}, Unchecked: []string{"Observed-only fields may be defaults or controller additions; no server mutation or dry-run was performed", "CRD list semantics use supplied local schemas; webhook conversion is not performed; optional local None conversion is explicitly reported; sensitive paths are omitted"}}
+	d := Diff{SnapshotSource: s.Source(), Changes: []Change{}, Unchecked: []string{"Observed-only fields may be defaults or controller additions; no server mutation or dry-run was performed", "CRD list semantics use supplied local schemas; webhook conversion is not performed; optional local None conversion is explicitly reported; sensitive paths are omitted"}}
 	if len(desired.Issues) > 0 {
 		return d, fmt.Errorf("desired inputs contain parse errors; resolve them before drift comparison")
 	}

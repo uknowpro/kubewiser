@@ -42,26 +42,23 @@ type Empty struct{}
 func New(path string) *mcp.Server { return NewConfigured(Config{Input: path, Namespace: "default"}) }
 func NewConfigured(c Config) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "kubewiser", Version: buildinfo.Version}, nil)
-	load := func(ctx context.Context) (manifest.Set, error) {
+	load := func(ctx context.Context) (manifest.Set, *cluster.Snapshot, error) {
 		if c.Input != "" {
-			return manifest.Load(ctx, c.Input)
+			set, err := manifest.Load(ctx, c.Input)
+			return set, nil, err
 		}
 		if c.Snapshot != "" {
-			snap, e := cluster.Read(c.Snapshot)
-			if e != nil {
-				return manifest.Set{}, e
+			snap, err := cluster.Read(c.Snapshot)
+			if err != nil {
+				return manifest.Set{}, nil, err
 			}
-			return manifest.Set{Resources: snap.Resources}, nil
+			return manifest.Set{Resources: snap.Resources, Inputs: []manifest.Input{}}, &snap, nil
 		}
-		return manifest.Set{}, fmt.Errorf("operator did not configure inputs")
+		return manifest.Set{}, nil, fmt.Errorf("operator did not configure inputs")
 	}
-	snapshotGaps := func() []string {
-		if c.Input != "" || c.Snapshot == "" {
+	snapshotGaps := func(snap *cluster.Snapshot) []string {
+		if snap == nil {
 			return nil
-		}
-		snap, err := cluster.Read(c.Snapshot)
-		if err != nil {
-			return []string{"Snapshot coverage unavailable"}
 		}
 		gaps := []string{"Snapshot fields are redacted; missing kinds and fields cannot establish compatibility"}
 		for _, g := range snap.Gaps {
@@ -70,16 +67,19 @@ func NewConfigured(c Config) *mcp.Server {
 		return gaps
 	}
 	mcp.AddTool(s, tool("scan_files", "Offline pinned official-schema and API rule validation. No remote schema loading.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Args) (*mcp.CallToolResult, scan.Report, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, scan.Report{}, e
 		}
 		r, e := scan.Analyze(ctx, set, a.Target, a.Recommend)
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		if snap != nil {
+			r.SnapshotSource = snap.Source()
+		}
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	mcp.AddTool(s, tool("scan_cgroup", "Compare current/target cgroups from the operator-fixed AKS profile and inspect supplied workload references; no node commands.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Plan, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, analyze.Plan{}, e
 		}
@@ -94,11 +94,11 @@ func NewConfigured(c Config) *mcp.Server {
 			target = p.To
 		}
 		r, e := analyze.Cgroups(set, pools, target)
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	mcp.AddTool(s, tool("scan_lifecycle", "Offline support lifecycle check using the pinned catalog and operator-fixed inputs/profile; no vendor calls.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Plan, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, analyze.Plan{}, e
 		}
@@ -111,11 +111,11 @@ func NewConfigured(c Config) *mcp.Server {
 			p = &v
 		}
 		r, e := analyze.Lifecycle(set, p, time.Now().UTC())
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	mcp.AddTool(s, tool("plan_upgrade", "Offline version-step actions from the configured inputs; includes unchecked dependencies.", false), func(ctx context.Context, req *mcp.CallToolRequest, a UpgradeArgs) (*mcp.CallToolResult, analyze.Plan, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, analyze.Plan{}, e
 		}
@@ -124,25 +124,28 @@ func NewConfigured(c Config) *mcp.Server {
 			analyze.AttachReadiness(&r, set, c.Namespace)
 			analyze.BuildMatrix(&r)
 		}
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	mcp.AddTool(s, tool("plan_migrate", "Offline EKS/AKS/GKE dependency checklist; no cloud calls, data movement or provisioning.", false), func(ctx context.Context, req *mcp.CallToolRequest, a MigrateArgs) (*mcp.CallToolResult, analyze.Plan, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, analyze.Plan{}, e
 		}
 		r, e := analyze.Migration(set, a.From, a.To)
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	mcp.AddTool(s, tool("scan_network", "Analyze configured exposure/policy isolation and operator-selected Hubble JSON; no active probes.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, network.Network, error) {
-		set, e := load(ctx)
+		set, snap, e := load(ctx)
 		if e != nil {
 			return nil, network.Network{}, e
 		}
 		r, e := network.NetworkScan(ctx, set, c.Flows, c.Namespace)
-		r.Unchecked = append(r.Unchecked, snapshotGaps()...)
+		if snap != nil {
+			r.SnapshotSource = snap.Source()
+		}
+		r.Unchecked = append(r.Unchecked, snapshotGaps(snap)...)
 		return nil, r, e
 	})
 	if c.DependencyReview != nil {
@@ -206,7 +209,7 @@ func NewConfigured(c Config) *mcp.Server {
 	}
 	if c.Profile != "" {
 		mcp.AddTool(s, tool("plan_aks", "Offline AKS project review using operator-fixed profile and inputs. No Azure calls or writes.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Plan, error) {
-			set, e := load(ctx)
+			set, snap, e := load(ctx)
 			if e != nil {
 				return nil, analyze.Plan{}, e
 			}
@@ -219,13 +222,13 @@ func NewConfigured(c Config) *mcp.Server {
 				analyze.AttachReadiness(&p, set, c.Namespace)
 				analyze.BuildMatrix(&p)
 			}
-			p.Unchecked = append(p.Unchecked, snapshotGaps()...)
+			p.Unchecked = append(p.Unchecked, snapshotGaps(snap)...)
 			return nil, p, e
 		})
 	}
 	if c.Snapshot != "" && c.Input != "" {
 		mcp.AddTool(s, tool("compare_drift", "Compare operator-selected desired files and snapshot; values omitted and redacted fields excluded.", false), func(ctx context.Context, req *mcp.CallToolRequest, a Empty) (*mcp.CallToolResult, analyze.Diff, error) {
-			set, e := load(ctx)
+			set, _, e := load(ctx)
 			if e != nil {
 				return nil, analyze.Diff{}, e
 			}

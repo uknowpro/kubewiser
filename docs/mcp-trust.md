@@ -15,7 +15,7 @@ Every registered tool advertises all four boolean [MCP tool annotations](https:/
 
 Idempotence describes effects on the environment, not identical results: files, time-sensitive lifecycle results and cluster state can change between calls. Collection can produce remote access logs and consumes API requests. It returns a snapshot to the MCP client; it does not save or apply resources. Offline tools read operator-fixed local inputs. Chart rendering uses the existing restricted local renderer, not a sandbox for hostile charts.
 
-**Authentication boundary:** MCP collection rejects `--allow-exec-auth` and never executes an authentication plugin. If interactive/external authentication is necessary, explicitly run CLI `collect --allow-exec-auth ...` first, then supply the saved snapshot to MCP. That CLI option retains its documented identity-provider, cache and subprocess effects. Static-credential MCP collection still requires explicit kubeconfig, context, namespace and `--allow-cluster`.
+**Authentication boundary:** MCP collection rejects `--allow-exec-auth` and never executes an authentication plugin. If interactive/external authentication is necessary, explicitly run CLI `collect --allow-exec-auth ...` first, then supply the saved snapshot to MCP. That CLI option retains its documented identity-provider, cache and subprocess effects. Static-credential MCP collection still requires explicit kubeconfig, context, namespace and `--allow-cluster`. The operator may supply `--cluster-id` at startup to record the approved inventory ID. `scan_files` and `scan_network` include `snapshot_source` when their configured input is a saved snapshot.
 
 ## Reproduce
 

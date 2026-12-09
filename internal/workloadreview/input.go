@@ -53,6 +53,7 @@ func Load(ctx context.Context, id string, source Input) (network.EnvironmentInpu
 		var snap cluster.Snapshot
 		snap, err = cluster.Read(source.Snapshot)
 		input.Set.Resources = snap.Resources
+		input.Scope.SnapshotSource = snap.Source()
 		if input.Scope.Namespace == "" {
 			input.Scope.Namespace = snap.Namespace
 		}

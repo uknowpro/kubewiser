@@ -3,6 +3,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/uknowpro/kubewiser/internal/manifest"
@@ -17,11 +18,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type Options struct {
 	AllowExecAuth                  string
 	Kubeconfig, Context, Namespace string
+	ClusterID                      string
 	IncludeCluster                 bool
 	QPS                            float64
 	MaxItems                       int
@@ -32,17 +36,45 @@ type Gap struct {
 	Reason   string `json:"reason"`
 }
 type Snapshot struct {
-	Format        string              `json:"format"`
-	Context       string              `json:"context"`
-	Namespace     string              `json:"namespace"`
-	ServerVersion string              `json:"server_version"`
-	Started       string              `json:"started"`
-	Finished      string              `json:"finished"`
-	Resources     []manifest.Resource `json:"resources"`
-	Gaps          []Gap               `json:"gaps"`
-	Redacted      []string            `json:"redacted"`
-	Requests      int                 `json:"requests"`
+	Format                  string              `json:"format"`
+	ClusterID               string              `json:"cluster_id,omitempty"`
+	Context                 string              `json:"context"`
+	Namespace               string              `json:"namespace"`
+	IncludeClusterResources *bool               `json:"include_cluster_resources,omitempty"`
+	ServerVersion           string              `json:"server_version"`
+	Started                 string              `json:"started"`
+	Finished                string              `json:"finished"`
+	Resources               []manifest.Resource `json:"resources"`
+	Gaps                    []Gap               `json:"gaps"`
+	Redacted                []string            `json:"redacted"`
+	Requests                int                 `json:"requests"`
+	sha256                  string
 }
+
+// SnapshotSource describes the stored bytes used for an offline analysis.
+type SnapshotSource struct {
+	SHA256                  string `json:"sha256"`
+	ClusterID               string `json:"cluster_id,omitempty"`
+	Context                 string `json:"context,omitempty"`
+	Namespace               string `json:"namespace,omitempty"`
+	IncludeClusterResources *bool  `json:"include_cluster_resources,omitempty"`
+	ServerVersion           string `json:"server_version,omitempty"`
+	Started                 string `json:"started,omitempty"`
+	Finished                string `json:"finished,omitempty"`
+}
+
+// Source describes the stored snapshot bytes used for this value.
+func (s Snapshot) Source() *SnapshotSource {
+	if s.sha256 == "" {
+		return nil
+	}
+	return &SnapshotSource{
+		SHA256: s.sha256, ClusterID: s.ClusterID, Context: s.Context, Namespace: s.Namespace,
+		IncludeClusterResources: s.IncludeClusterResources, ServerVersion: s.ServerVersion,
+		Started: s.Started, Finished: s.Finished,
+	}
+}
+
 type endpoint struct {
 	path, api, kind string
 	cluster         bool
@@ -69,12 +101,20 @@ func (g guard) RoundTrip(r *http.Request) (*http.Response, error) {
 	return g.next.RoundTrip(r)
 }
 func Collect(ctx context.Context, o Options) (Snapshot, error) {
-	s := Snapshot{Format: "kubewiser.snapshot.v1", Context: o.Context, Namespace: o.Namespace, Started: time.Now().UTC().Format(time.RFC3339Nano), Resources: []manifest.Resource{}, Gaps: []Gap{}, Redacted: []string{}}
+	s := Snapshot{
+		Format: "kubewiser.snapshot.v1", ClusterID: o.ClusterID, Context: o.Context, Namespace: o.Namespace,
+		IncludeClusterResources: &o.IncludeCluster, Started: time.Now().UTC().Format(time.RFC3339Nano),
+		Resources: []manifest.Resource{}, Gaps: []Gap{}, Redacted: []string{},
+	}
 	if o.Context == "" || o.Kubeconfig == "" || o.Namespace == "" {
 		return s, fmt.Errorf("explicit kubeconfig, context and namespace required")
 	}
 	if len(validation.IsDNS1123Label(o.Namespace)) != 0 {
 		return s, fmt.Errorf("invalid Kubernetes namespace: use a lowercase DNS label of up to 63 characters")
+	}
+	if len(o.ClusterID) > 512 || !utf8.ValidString(o.ClusterID) || o.ClusterID != strings.TrimSpace(o.ClusterID) ||
+		strings.IndexFunc(o.ClusterID, func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0 {
+		return s, fmt.Errorf("cluster ID must be single-line printable text of at most 512 bytes without surrounding whitespace")
 	}
 	if !(o.QPS > 0 && o.QPS <= 10) || o.MaxItems < 1 || o.MaxItems > 10000 || o.Timeout <= 0 || o.Timeout > 10*time.Minute {
 		return s, fmt.Errorf("invalid collection limits")
@@ -257,24 +297,28 @@ func redact(m map[string]any, path, id string, redacted *[]string) {
 		}
 	}
 }
-func Write(path string, s Snapshot) error {
+func Write(path string, s Snapshot) (*SnapshotSource, error) {
 	b, e := json.MarshalIndent(s, "", "  ")
 	if e != nil {
-		return e
+		return nil, e
 	}
 	if len(b) > manifest.MaxTotal {
-		return fmt.Errorf("serialized snapshot exceeds size limit")
+		return nil, fmt.Errorf("serialized snapshot exceeds size limit")
 	}
 	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	if _, e = f.Write(b); e != nil {
 		f.Close()
 		os.Remove(path)
-		return e
+		return nil, e
 	}
-	return f.Close()
+	if e = f.Close(); e != nil {
+		return nil, e
+	}
+	s.sha256 = fmt.Sprintf("%x", sha256.Sum256(b))
+	return s.Source(), nil
 }
 func Read(path string) (Snapshot, error) {
 	var s Snapshot
@@ -291,6 +335,7 @@ func Read(path string) (Snapshot, error) {
 	if len(s.Resources) > manifest.MaxResources {
 		return s, fmt.Errorf("snapshot resource limit")
 	}
+	s.sha256 = fmt.Sprintf("%x", sha256.Sum256(b))
 	return s, nil
 }
 

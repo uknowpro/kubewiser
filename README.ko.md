@@ -460,17 +460,17 @@ $ echo $?
 선택한 API 서버에서 지정한 namespace의 허용된 리소스만 GET으로 수집합니다. 이 명령은 네트워크에 접근합니다. kubeconfig·context·namespace·새 출력 파일 경로를 명시해야 합니다.
 
 ```sh
-kubewiser collect --kubeconfig ./config --context staging --namespace team --output ./snapshot.json --format markdown > collection-summary.md
+kubewiser collect --kubeconfig ./config --context staging --namespace team --cluster-id inventory/staging-team --output ./snapshot.json --format markdown > collection-summary.md
 # Node와 StorageClass도 포함하고, 초당 요청 수와 전체 제한을 지정
 kubewiser collect --kubeconfig ./config --context staging --namespace team --include-cluster-resources --qps 1 --max-items 3000 --timeout 3m --output ./snapshot-with-nodes.json --format html > collection-summary.html
 ```
 
-`--output` 파일은 후속 분석용 **JSON 스냅샷**이고, 표준 출력은 수집 개수·요청 수·누락(`gaps`)·제거한 필드 수의 **요약**입니다. `--format`은 요약 형식만 바꿉니다. 기존 스냅샷 파일은 덮어쓰지 않습니다. Secret은 수집하지 않으며 지정된 민감 필드를 제거합니다. 인증 exec 플러그인은 기본 차단이며 `--allow-exec-auth /절대/경로`로 지정한 실행 파일만 허용할 수 있습니다. 이 옵션은 인증 서버 통신을 동반할 수 있습니다. [인증 범위](docs/advanced-inspection.md)를 확인하세요. 자세한 허용 목록과 한도는 [운영 문서](docs/operations.md)를 확인하세요.
+`--output` 파일은 후속 분석용 **JSON 스냅샷**이고, 표준 출력은 수집 개수·요청 수·누락(`gaps`)·제거한 필드 수의 **요약**입니다. `snapshot_source`에 수집 범위와 저장 파일의 SHA-256을 표시합니다. 승인된 인벤토리 식별자는 `--cluster-id`로 기록합니다. `--format`은 요약 형식만 바꿉니다. 기존 스냅샷 파일은 덮어쓰지 않습니다. Secret은 수집하지 않으며 지정된 민감 필드를 제거합니다. 인증 exec 플러그인은 기본 차단이며 `--allow-exec-auth /절대/경로`로 지정한 실행 파일만 허용할 수 있습니다. 이 옵션은 인증 서버 통신을 동반할 수 있습니다. [인증 범위](docs/advanced-inspection.md)를 확인하세요. 자세한 허용 목록과 한도는 [운영 문서](docs/operations.md)를 확인하세요.
 
 **터미널 출력 예시** — 로컬 모의 API 서버의 빈 리소스 응답으로 실행한 예시입니다. 임시 출력 경로만 snapshot.json으로 표기했습니다. 실제 클러스터의 수치가 아닙니다.
 
 ```console
-$ kubewiser collect --kubeconfig ./config --context demo --namespace team --qps 10 --output snapshot.json
+$ kubewiser collect --kubeconfig ./config --context demo --namespace team --cluster-id inventory/demo --qps 10 --output snapshot.json
 {
   "gaps": [
     {
@@ -480,8 +480,18 @@ $ kubewiser collect --kubeconfig ./config --context demo --namespace team --qps 
   ],
   "output": "snapshot.json",
   "redacted_fields": 0,
-  "requests": 13,
-  "resources": 0
+  "requests": 16,
+  "resources": 0,
+  "snapshot_source": {
+    "sha256": "63af94c303a370e43dcd52c6e76cf3b620b0d49ffc927c55617bd6ec9f9e6fa1",
+    "cluster_id": "inventory/demo",
+    "context": "demo",
+    "namespace": "team",
+    "include_cluster_resources": false,
+    "server_version": "v1.35.0",
+    "started": "2026-12-09T01:54:34.7445222Z",
+    "finished": "2026-12-09T01:54:36.3455195Z"
+  }
 }
 $ echo $?
 0
@@ -492,7 +502,7 @@ $ echo $?
 <details>
 <summary>scan snapshot — 저장된 스냅샷의 목표 버전 검사</summary>
 
-클러스터에 다시 접속하지 않고 저장된 리소스를 검사합니다.
+클러스터에 다시 접속하지 않고 저장된 리소스를 검사합니다. 보고서의 `snapshot_source`에서 수집 범위와 파일 SHA-256을 확인할 수 있습니다.
 
 ```sh
 kubewiser scan snapshot --target-version 1.37 --recommend --format html ./snapshot.json > snapshot-report.html

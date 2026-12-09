@@ -438,12 +438,12 @@ kubewiser scan helm --target-version 1.37 --release app --namespace team --value
 <details>
 <summary>collect — create a read-only snapshot</summary>
 
-Requires explicit `--kubeconfig`, `--context`, `--namespace` and a new `--output` file. This command contacts the selected API server. The output file is always a JSON snapshot; stdout is a summary whose presentation can be Markdown/HTML. Existing snapshots are never overwritten. Secrets are excluded and selected sensitive fields are removed. Exec authentication is blocked by default; `--allow-exec-auth /absolute/path` explicitly allows a fixed external authentication executable that may contact identity services. See [authentication boundaries](docs/advanced-inspection.md#explicit-exec-authentication). Defaults and allowlists are in [operational details](docs/operations.md).
+Requires explicit `--kubeconfig`, `--context`, `--namespace` and a new `--output` file. This command contacts the selected API server. The output file is always a JSON snapshot. Stdout includes a summary with the collection scope and SHA-256 of the saved file. Use `--cluster-id` to include the approved inventory ID. Markdown and HTML are available for the summary. Existing snapshots are never overwritten. Secrets are excluded and selected sensitive fields are removed. Exec authentication is blocked by default; `--allow-exec-auth /absolute/path` explicitly allows a fixed external authentication executable that may contact identity services. See [authentication boundaries](docs/advanced-inspection.md#explicit-exec-authentication). Defaults and allowlists are in [operational details](docs/operations.md).
 
 **Terminal example** — Captured against an empty loopback mock API server, not a real cluster. Only the temporary output path is shown as snapshot.json.
 
 ```console
-$ kubewiser collect --kubeconfig ./config --context demo --namespace team --qps 10 --output snapshot.json
+$ kubewiser collect --kubeconfig ./config --context demo --namespace team --cluster-id inventory/demo --qps 10 --output snapshot.json
 {
   "gaps": [
     {
@@ -453,8 +453,18 @@ $ kubewiser collect --kubeconfig ./config --context demo --namespace team --qps 
   ],
   "output": "snapshot.json",
   "redacted_fields": 0,
-  "requests": 13,
-  "resources": 0
+  "requests": 16,
+  "resources": 0,
+  "snapshot_source": {
+    "sha256": "63af94c303a370e43dcd52c6e76cf3b620b0d49ffc927c55617bd6ec9f9e6fa1",
+    "cluster_id": "inventory/demo",
+    "context": "demo",
+    "namespace": "team",
+    "include_cluster_resources": false,
+    "server_version": "v1.35.0",
+    "started": "2026-12-09T01:54:34.7445222Z",
+    "finished": "2026-12-09T01:54:36.3455195Z"
+  }
 }
 $ echo $?
 0
@@ -471,7 +481,7 @@ kubewiser collect --kubeconfig ./config --context staging --namespace team --inc
 <details>
 <summary>scan snapshot — inspect saved resources</summary>
 
-Validate a saved snapshot against a target version without reconnecting to the cluster. Collection gaps and redacted fields appear in `unchecked`. Resources absent from the snapshot have not been validated.
+Validate a saved snapshot against a target version without reconnecting to the cluster. The report includes the capture scope and file SHA-256 in `snapshot_source`. Collection gaps and redacted fields appear in `unchecked`. Resources absent from the snapshot have not been validated.
 
 **Terminal example** — Long JSON is excerpted to selected fields. Actual output includes additional evidence and unchecked areas.
 

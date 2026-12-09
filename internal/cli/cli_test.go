@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/uknowpro/kubewiser/internal/buildinfo"
+	"github.com/uknowpro/kubewiser/internal/cluster"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,13 @@ func TestSnapshotNetworkAndDiffNamespace(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "HTTP 403") || !strings.Contains(out.String(), "LoadBalancer") {
 		t.Fatal(out.String())
+	}
+	var legacy struct {
+		Source *cluster.SnapshotSource `json:"snapshot_source"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &legacy); err != nil || legacy.Source == nil || legacy.Source.SHA256 == "" ||
+		legacy.Source.ClusterID != "" || legacy.Source.IncludeClusterResources != nil {
+		t.Fatalf("legacy scope was inferred: %+v (%v)", legacy.Source, err)
 	}
 	out.Reset()
 	errs.Reset()
