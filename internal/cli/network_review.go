@@ -257,19 +257,28 @@ func comparisonReviewView(report network.Comparison, lang string) map[string]any
 		view["network_gate"] = map[string]any{
 			"status": report.Gate.Status, "blocking": report.Gate.Blocking, "required_rows": report.Gate.RequiredRows,
 		}
-	}
-	if report.Gate != nil && report.Gate.Blocking > 0 {
 		type gateRow struct {
 			Row       int    `json:"row"`
 			Condition string `json:"condition"`
+			StartsOn  string `json:"starts_on,omitempty"`
+			ExpiresOn string `json:"expires_on,omitempty"`
 		}
-		rows := make([]gateRow, 0, report.Gate.Blocking)
+		var blocking, accepted []gateRow
 		for _, decision := range report.Gate.Decisions {
-			if decision.Decision == "blocking" || decision.Decision == "expired_exception" {
-				rows = append(rows, gateRow{Row: decision.Row, Condition: decision.Condition})
+			switch decision.Decision {
+			case "blocking", "expired_exception":
+				blocking = append(blocking, gateRow{Row: decision.Row, Condition: decision.Condition})
+			case "accepted_exception":
+				accepted = append(accepted, gateRow{Row: decision.Row, Condition: decision.Condition,
+					StartsOn: decision.ExceptionStartsOn, ExpiresOn: decision.ExceptionExpiresOn})
 			}
 		}
-		view["gate_blocking_rows"] = rows
+		if len(blocking) > 0 {
+			view["gate_blocking_rows"] = blocking
+		}
+		if len(accepted) > 0 {
+			view["gate_exception_rows"] = accepted
+		}
 	}
 	return view
 }

@@ -26,6 +26,7 @@
 - Summary의 도구 버전, 빌드 커밋과 UTC 평가 시각을 `review.json`과 대조한다. **Network review ruleset**은 `baseline.json`과 `candidate.json`의 `analysis_ruleset`과 대조한다. 적용한 프로젝트 정책은 게이트 해시와 후보 보고서의 조건 ID로 찾는다. [게이트 조건 식별자](platform-pilot.md#게이트-조건-식별자)
 - 실행 Summary에서 차단 행의 선언 리소스, 근거 위치, 차단으로 평가된 경로에 적용된 정책과 다음 확인 항목을 찾는다. 후보안의 국문·영문 HTML에서 해당 행을 열고 `candidate.json`의 근거와 대조한다. 기준안 차단은 `baseline.json`의 같은 번호 행에서 확인한다.
 - 새 후보 커밋, 기준 브랜치 변경, 과거 실행의 재시도를 각각 확인한다. 업로드 뒤 PR 리비전이 바뀌면 이전 실행의 Summary에 리비전 확인 실패가 표시되고 검사도 실패한다. 앞서 업로드된 ZIP의 링크와 검증용 JSON은 같은 Summary에서 확인할 수 있다. 이 ZIP은 기록된 두 SHA의 근거로 사용한다. 최신 실행의 Summary에서 검증용 JSON의 기준·후보 SHA와 실제 PR을 대조한다. 내려받은 번들을 같은 폴더에 풀고 `review list --root DIR --repository OWNER/REPO --pr NUMBER --current-head HEAD_SHA --current-base BASE_SHA`로 조회한다. 현재 리비전으로 표시된 행의 실행·시도·검사 ID를 GitHub 기록과 대조한다. 이전 후보를 더 늦게 재실행했거나 후보 SHA가 그대로인 동안 기준 브랜치가 전진한 경우에도 해당 행이 현재 리비전에서 제외되는지 확인한다.
+- 예외가 적용된 실행은 Summary의 **Accepted gate exceptions** 표에서 기준·후보별 행 번호, 적용 조건과 UTC 시작·만료일을 확인한다. 후보의 두 언어 HTML에서 **적용된 게이트 예외** 또는 **Accepted gate exceptions**의 링크를 열고 `candidate.json`의 `accepted_exception` 판정과 대조한다. 예외 승인 기록은 정책 담당자가 관리하는 원본에서 확인한다.
 - 승인된 리뷰어가 원래 Actions 실행에서 ZIP을 내려받는다. 별도 PC에서 실행 요약의 검증용 JSON을 지정해 `review unpack --expect`를 실행한 뒤 국문·영문 HTML을 연다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조)
 - 체크아웃에 실패한 실행에서 실패한 쪽과 SHA를 확인한다. 취소 후 업로드 완료 여부와 보관 사본에서 복구하는 경로를 확인한다. [번들 복구](platform-pilot.md#번들-복구)
 - 권한이 없는 계정에서의 작업 및 다운로드 결과를 저장소 공개 범위와 대조한다. 공개 저장소에서는 공개 범위에 맞는 결과만 공유한다.

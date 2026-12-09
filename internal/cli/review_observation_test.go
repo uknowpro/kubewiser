@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uknowpro/kubewiser/internal/network"
 	"github.com/uknowpro/kubewiser/internal/reviewbundle"
 )
 
@@ -47,8 +48,10 @@ func TestReviewPilotObserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	required := gate["required"].([]any)
-	gate["exceptions"] = []map[string]any{{"path": required[0], "condition": "target_policy_block",
-		"owner": "private-owner", "reason": "private-reason", "expires_on": now.Add(24 * time.Hour).Format(time.DateOnly)}}
+	startsOn, expiresOn := now.Add(-24*time.Hour).Format(time.DateOnly), now.Add(24*time.Hour).Format(time.DateOnly)
+	exception := map[string]any{"path": required[0], "condition": "target_policy_block",
+		"owner": "private-owner", "reason": "private-reason", "starts_on": startsOn, "expires_on": expiresOn}
+	gate["exceptions"] = []map[string]any{exception}
 	gateJSON, err := json.Marshal(gate)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +61,59 @@ func TestReviewPilotObserve(t *testing.T) {
 	pilotWrite(t, capture, []byte(`{"number":11,"allowlist":[{"dns_query":["private-updated-filter.example"]}]}`))
 	pilotWrite(t, manifest, pilotRead(t, filepath.Join(pilotExample, "after.yaml")))
 	makeReview("exception", "105", 0)
+
+	exceptionDir := filepath.Join(output, "exception")
+	var candidate network.Comparison
+	rawCandidate := pilotRead(t, filepath.Join(exceptionDir, "candidate.json"))
+	if err := json.Unmarshal(rawCandidate, &candidate); err != nil || candidate.Gate == nil ||
+		candidate.Gate.Blocking != 0 || len(candidate.Gate.Decisions) != 1 ||
+		candidate.Gate.Decisions[0].Decision != "accepted_exception" {
+		t.Fatalf("expected one accepted exception in a passing report: %s (%v)", rawCandidate, err)
+	}
+	decision := candidate.Gate.Decisions[0]
+	for _, check := range []struct {
+		file string
+		want []string
+	}{
+		{"summary.md", []string{"### Candidate accepted gate exceptions",
+			fmt.Sprintf("| %d | %s | %s | %s |", decision.Row, "`target_policy_block`", "`"+startsOn+"`", "`"+expiresOn+"`")}},
+		{"review.en.html", []string{"Accepted gate exceptions", "Target policy block", "Starts on (UTC) " + startsOn, "Expires on (UTC) " + expiresOn,
+			fmt.Sprintf(`href="#review-row-%d"`, decision.Row), fmt.Sprintf(`id="review-row-%d"`, decision.Row)}},
+		{"review.ko.html", []string{"적용된 게이트 예외", "대상 정책 차단", "시작일(UTC) " + startsOn, "만료일(UTC) " + expiresOn,
+			fmt.Sprintf(`href="#review-row-%d"`, decision.Row), fmt.Sprintf(`id="review-row-%d"`, decision.Row)}},
+	} {
+		content := string(pilotRead(t, filepath.Join(exceptionDir, check.file)))
+		for _, text := range check.want {
+			if !strings.Contains(content, text) {
+				t.Fatalf("%s omitted %q", check.file, text)
+			}
+		}
+		if strings.Contains(content, "private-owner") || strings.Contains(content, "private-reason") {
+			t.Fatalf("%s exposed private exception details", check.file)
+		}
+	}
+	if normal := pilotRead(t, filepath.Join(output, "passed", "summary.md")); bytes.Contains(normal, []byte("accepted gate exceptions")) {
+		t.Fatal("normal pass advertised an applied exception")
+	}
+
+	exception["expires_on"] = startsOn
+	gateJSON, err = json.Marshal(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, gatePath, gateJSON)
+	makeReview("expired", "106", 1)
+	expiredDir := filepath.Join(output, "expired")
+	for _, check := range []struct{ file, blocking, applied string }{
+		{"summary.md", "| Candidate row | Gate condition |", "accepted gate exceptions"},
+		{"review.en.html", "Blocking decisions", "Accepted gate exceptions"},
+		{"review.ko.html", "차단 판정", "적용된 게이트 예외"},
+	} {
+		content := string(pilotRead(t, filepath.Join(expiredDir, check.file)))
+		if !strings.Contains(content, check.blocking) || strings.Contains(content, check.applied) {
+			t.Fatalf("%s did not report the expired exception as blocking", check.file)
+		}
+	}
 
 	var archive bytes.Buffer
 	zipWriter := zip.NewWriter(&archive)
