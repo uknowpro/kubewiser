@@ -143,6 +143,28 @@ GitHub에서 내려받은 ZIP을 집계하는 표본에는 별도로 확보한 �
 go test -count=1 ./internal/cli -run '^TestReviewPilotObservationDocumentation$'
 ```
 
+### GitHub API 시각으로 집계
+
+관찰 결과의 각 표본에 `github_timing`을 지정하면 저장한 PR과 완료된 검사 작업의 JSON으로 자동 시간을 계산한다. 두 경로는 관찰 결과 파일이 있는 디렉터리를 기준으로 지정한다.
+
+```json
+"github_timing": {
+  "pull_request": "pr.json",
+  "job": "job.json"
+}
+```
+
+`REPOSITORY`, `PR`, `RUN_ID`, `ATTEMPT`, `CHECK_ID`에 인수 대상의 값을 넣는다. 저장한 PR의 현재 후보 SHA는 실행 당시와 다를 수 있으므로 검사 작업의 후보 SHA를 번들과 대조한다. ZIP에 검사 ID가 없으면 검증된 ZIP 기대 기록의 `check_run_id`가 필요하다.
+
+```sh
+gh api "repos/$REPOSITORY/pulls/$PR" \
+  --jq '{number, created_at, base: {repo: {full_name: .base.repo.full_name}}}' > pr.json
+gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+  --jq ".jobs[] | select(.id == $CHECK_ID) | {id, run_id, run_attempt, run_url, check_run_url, head_sha, status, conclusion, created_at, started_at, completed_at}" > job.json
+```
+
+`github_pr_to_completed_check_timing`은 PR 생성부터 해당 검사 완료까지, `github_job_queue_timing`은 작업 생성부터 시작까지, `github_job_run_timing`은 작업 시작부터 완료까지의 시간이다. 각 항목에 표본 수, 중앙값, 최댓값을 초로 표시한다. 표본의 `github_timing`에는 두 JSON의 SHA-256과 검사 결론 및 원래 시각이 남는다. 재실행의 PR 기준 시각은 최초 PR 생성 시각이다. 리뷰어가 실제 결과를 확인하거나 번들을 찾는 데 걸린 시간은 기존 수동 필드로 기록한다. [GitHub PR 조회](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [실행 시도별 작업 조회](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+
 ## 다운로드와 실행 정보 대조
 
 GitHub에서 검토할 PR과 Actions 실행 시도를 연다. 해당 검사의 **Download the verified bundle** 섹션에서 JSON을 복사해 `expected-review.json`에 저장한다. 파일의 기준·후보 SHA, 저장소, PR 번호, 실행·시도 번호와 `check_run_id`를 열린 PR 및 검사와 대조한다. 아래 `v2` 검증 파일은 검사 ID와 해당 ZIP의 해시를 함께 기록한다. 기존 `v1` 검증 파일에는 ZIP 해시와 실행 정보가 들어간다. 재사용 워크플로의 고정 커밋도 확인하려면 `tool_commit`을 기록한다. [GitHub 아티팩트 해시](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)

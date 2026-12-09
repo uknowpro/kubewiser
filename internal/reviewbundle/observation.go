@@ -35,6 +35,7 @@ type observationRecord struct {
 	Failure            *ObservationFailure    `json:"failure,omitempty"`
 	Assessment         *ObservationAssessment `json:"assessment,omitempty"`
 	Check              *ObservationCheck      `json:"check,omitempty"`
+	GitHubTiming       *githubTimingFiles     `json:"github_timing,omitempty"`
 	OpenedAt           *time.Time             `json:"pr_opened_at,omitempty"`
 	AvailableAt        *time.Time             `json:"result_available_at,omitempty"`
 	SearchAt           *time.Time             `json:"artifact_search_started_at,omitempty"`
@@ -51,11 +52,18 @@ func (c ObservationCheck) validate() error {
 	if c.Mode != "observe" && c.Mode != "block" {
 		return fmt.Errorf("check mode must be observe or block")
 	}
-	switch c.Conclusion {
-	case "action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out":
-		return nil
-	default:
+	if !validCheckConclusion(c.Conclusion) {
 		return fmt.Errorf("check conclusion must be a final GitHub check conclusion")
+	}
+	return nil
+}
+
+func validCheckConclusion(conclusion string) bool {
+	switch conclusion {
+	case "action_required", "cancelled", "failure", "neutral", "success", "skipped", "stale", "timed_out":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -89,29 +97,30 @@ func (a ObservationAssessment) validate(expected, actual string) error {
 }
 
 type ObservedCase struct {
-	ID                      string                 `json:"id"`
-	Expected                string                 `json:"expected"`
-	Actual                  string                 `json:"actual"`
-	Expectation             string                 `json:"expectation"`
-	PlannedCheck            *ObservationCheck      `json:"planned_check,omitempty"`
-	ObservedCheck           *ObservationCheck      `json:"observed_check,omitempty"`
-	CheckExpectation        string                 `json:"check_expectation,omitempty"`
-	ExpectedCheckConclusion string                 `json:"expected_check_conclusion,omitempty"`
-	CheckGateMismatch       bool                   `json:"check_gate_mismatch,omitempty"`
-	Review                  *ReviewSnapshot        `json:"review,omitempty"`
-	Failure                 *ObservationFailure    `json:"failure,omitempty"`
-	Assessment              *ObservationAssessment `json:"assessment,omitempty"`
-	ReviewInputs            []InputDigest          `json:"review_inputs,omitempty"`
-	InputSetSHA256          string                 `json:"input_set_sha256,omitempty"`
-	ArchiveSHA256           string                 `json:"archive_sha256,omitempty"`
-	CheckRunID              uint64                 `json:"check_run_id,omitempty"`
-	PlannedPullRequest      uint64                 `json:"planned_pull_request,omitempty"`
-	BaselineBlocking        int                    `json:"baseline_blocking,omitempty"`
-	EvidenceGap             bool                   `json:"evidence_gap,omitempty"`
-	UnexpectedNetworkBlock  bool                   `json:"unexpected_network_block,omitempty"`
-	AcceptedException       bool                   `json:"accepted_exception,omitempty"`
-	ResultSeconds           *float64               `json:"pr_to_result_seconds,omitempty"`
-	ArtifactSearchSeconds   *float64               `json:"artifact_search_seconds,omitempty"`
+	ID                      string                   `json:"id"`
+	Expected                string                   `json:"expected"`
+	Actual                  string                   `json:"actual"`
+	Expectation             string                   `json:"expectation"`
+	PlannedCheck            *ObservationCheck        `json:"planned_check,omitempty"`
+	ObservedCheck           *ObservationCheck        `json:"observed_check,omitempty"`
+	CheckExpectation        string                   `json:"check_expectation,omitempty"`
+	ExpectedCheckConclusion string                   `json:"expected_check_conclusion,omitempty"`
+	CheckGateMismatch       bool                     `json:"check_gate_mismatch,omitempty"`
+	Review                  *ReviewSnapshot          `json:"review,omitempty"`
+	Failure                 *ObservationFailure      `json:"failure,omitempty"`
+	Assessment              *ObservationAssessment   `json:"assessment,omitempty"`
+	ReviewInputs            []InputDigest            `json:"review_inputs,omitempty"`
+	InputSetSHA256          string                   `json:"input_set_sha256,omitempty"`
+	ArchiveSHA256           string                   `json:"archive_sha256,omitempty"`
+	CheckRunID              uint64                   `json:"check_run_id,omitempty"`
+	PlannedPullRequest      uint64                   `json:"planned_pull_request,omitempty"`
+	BaselineBlocking        int                      `json:"baseline_blocking,omitempty"`
+	EvidenceGap             bool                     `json:"evidence_gap,omitempty"`
+	UnexpectedNetworkBlock  bool                     `json:"unexpected_network_block,omitempty"`
+	AcceptedException       bool                     `json:"accepted_exception,omitempty"`
+	ResultSeconds           *float64                 `json:"pr_to_result_seconds,omitempty"`
+	ArtifactSearchSeconds   *float64                 `json:"artifact_search_seconds,omitempty"`
+	GitHubTiming            *ObservationGitHubTiming `json:"github_timing,omitempty"`
 }
 
 type ObservationTiming struct {
@@ -138,6 +147,9 @@ type ObservationReport struct {
 	CheckGateMismatches     int                `json:"check_gate_mismatches,omitempty"`
 	ResultTiming            *ObservationTiming `json:"pr_to_result_timing,omitempty"`
 	ArtifactSearchTiming    *ObservationTiming `json:"artifact_search_timing,omitempty"`
+	GitHubResultTiming      *ObservationTiming `json:"github_pr_to_completed_check_timing,omitempty"`
+	GitHubQueueTiming       *ObservationTiming `json:"github_job_queue_timing,omitempty"`
+	GitHubRunTiming         *ObservationTiming `json:"github_job_run_timing,omitempty"`
 	EvidenceGapCases        int                `json:"evidence_gap_cases"`
 	UnexpectedNetworkBlocks int                `json:"unexpected_network_blocks"`
 	AcceptedExceptionCases  int                `json:"accepted_exception_cases"`
@@ -277,6 +289,7 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	}
 	item.CheckRunID = record.CheckRunID
 	var run *GitHubRun
+	var verifiedCheckID uint64
 	var at time.Time
 	if record.Failure != nil {
 		failure := *record.Failure
@@ -307,6 +320,7 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 					return nil, fmt.Errorf("check_run_id differs from the verified ZIP expectation")
 				}
 				item.CheckRunID = id
+				verifiedCheckID = id
 			}
 		}
 		run, at = review.GitHub, review.EvaluatedAt
@@ -316,6 +330,7 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 			return nil, fmt.Errorf("check_run_id differs from the recorded GitHub check run")
 		}
 		item.CheckRunID = run.CheckRunID
+		verifiedCheckID = run.CheckRunID
 	}
 	if item.CheckRunID != 0 && run == nil {
 		return nil, fmt.Errorf("check_run_id requires a GitHub run and attempt")
@@ -328,6 +343,14 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	}
 	if at.Before(plan.StartsAt) || !at.Before(plan.EndsAt) {
 		return nil, fmt.Errorf("execution is outside the observation window")
+	}
+	if timing := record.GitHubTiming; timing != nil {
+		if item.Review != nil && verifiedCheckID == 0 {
+			return nil, fmt.Errorf("github_timing requires a check_run_id from the verified bundle or its ZIP expectation")
+		}
+		if err := item.recordGitHubTiming(root, *timing, run, at); err != nil {
+			return nil, err
+		}
 	}
 	if item.Review == nil && (record.SearchAt != nil || record.AccessAt != nil) {
 		return nil, fmt.Errorf("artifact search timing requires a review bundle")
@@ -465,7 +488,13 @@ func (report *ObservationReport) count(item *ObservedCase) {
 
 func (report *ObservationReport) summarizeTimings() {
 	var results, searches []float64
+	var githubResults, githubQueues, githubRuns []float64
 	for _, item := range report.Cases {
+		if timing := item.GitHubTiming; timing != nil {
+			githubResults = append(githubResults, timing.ResultSeconds)
+			githubQueues = append(githubQueues, timing.QueueSeconds)
+			githubRuns = append(githubRuns, timing.RunSeconds)
+		}
 		if item.ResultSeconds != nil {
 			results = append(results, *item.ResultSeconds)
 		}
@@ -475,6 +504,9 @@ func (report *ObservationReport) summarizeTimings() {
 	}
 	report.ResultTiming = summarizeObservationSeconds(results)
 	report.ArtifactSearchTiming = summarizeObservationSeconds(searches)
+	report.GitHubResultTiming = summarizeObservationSeconds(githubResults)
+	report.GitHubQueueTiming = summarizeObservationSeconds(githubQueues)
+	report.GitHubRunTiming = summarizeObservationSeconds(githubRuns)
 }
 
 func summarizeObservationSeconds(samples []float64) *ObservationTiming {

@@ -7,7 +7,7 @@
 | 01 실제 GitHub PR 인수 | [공개 합성 PR 세 건과 ZIP 검증](#github-합성-pr-실행-기록) | 별도 팀 리뷰어의 보고서 인수와 대상 팀의 권한 검증 |
 | 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) · [실제 PR의 후보·기준 변경](#pr-2-리비전-및-기준-정책-재검증) | 실제 fork PR과 팀이 사용하는 보호 규칙 |
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [후보 판정과 HTML 차단 행 검증](#보고서에서-후보-판정-확인) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
-| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) | 실제 팀의 관찰 결과와 전환 담당자 |
+| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) · [GitHub 검사 완료 시간 측정](#github-검사-완료-시간-측정) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) · [기준·후보의 수집 범위 대조](#hubble-수집-범위의-기준후보-대조) | 실제 팀의 수집 범위와 장기 보관 절차 |
@@ -144,6 +144,17 @@ PR #2와 최초 실행은 로그인 없이 조회됐으며, 차단 검사의 ZIP
 | 업로드 뒤 취소된 실행 | [실행 48222220490](https://github.com/uknowpro/kubewiser/actions/runs/48222220490) · 검사 `148024995368` | [아티팩트 16246346876](https://github.com/uknowpro/kubewiser/actions/runs/48222220490/artifacts/16246346876) · `babbf9e0e73fec1ad5447091b47ac267e3f57f582984085bba2fca0020ee5920` |
 
 각 실행에서 Summary에 쓴 검증 JSON과 실제로 받은 ZIP을 `review verify --expect`로 대조했다. 두 ZIP 모두 해당 후보 SHA, 검사 ID와 후보 차단 한 건을 보존했고 서로 바꿔 넣으면 해시 불일치로 거부됐다. 검증 후 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)을 닫고 시험 브랜치 두 개를 삭제했다. 원격에는 `main`만 남았고 GitHub API는 두 아티팩트를 원래 해시와 함께 계속 반환했다. [번들 복구 절차](platform-pilot.md#번들-복구)
+
+### GitHub 검사 완료 시간 측정
+
+작업 035·036에서 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)의 PR 조회 JSON, 원래 실행 시도에서 조회한 두 검사 작업 JSON과 검증된 ZIP을 사용했다. 명시한 `github_timing` 파일의 해시와 저장소·PR·실행·시도·검사 ID 및 후보 SHA를 대조했다. 현재 PR 조회 JSON의 후보가 이미 바뀐 경우에도 각 과거 검사 작업의 후보 SHA로 연결됐다.
+
+| 검증된 검사 | PR 생성부터 완료 | 작업 생성부터 시작 | 작업 시작부터 완료 |
+| --- | ---: | ---: | ---: |
+| [후보가 바뀐 실행](https://github.com/uknowpro/kubewiser/actions/runs/48221994891/job/148024232155) | 234초 | 3초 | 228초 |
+| [업로드 뒤 취소된 실행](https://github.com/uknowpro/kubewiser/actions/runs/48222220490/job/148024995368) | 232초 | 3초 | 120초 |
+
+Windows amd64·386의 실제 CLI에서 같은 결과가 나왔다. 각 시간의 중앙값은 233초, 3초, 174초였다. 다른 검사의 JSON으로 바꾸면 입력을 거부했다. 두 검사에 시험용 대기가 포함됐고, 리뷰어가 읽고 번들을 찾은 시간의 수동 표본 수는 0이었다. 실제 팀의 지연 기준과 관찰 모드 전환은 팀 인수에서 확인한다. [API 시각 집계 안내](platform-pilot-acceptance.md#github-api-시각으로-집계) · [관찰 회귀](../internal/cli/review_observation_test.go)
 
 ## 릴리스 준비 검증
 

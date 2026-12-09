@@ -396,6 +396,89 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 		t.Fatalf("incorrect timing summary: %s", raw)
 	}
 
+	stamp := now.Truncate(time.Second)
+	const prName = "pull-request.json"
+	pr := map[string]any{
+		"number": 17, "created_at": stamp.Add(-2 * time.Minute),
+		"base": map[string]any{"repo": map[string]any{"full_name": repository}},
+		"head": map[string]any{"sha": strings.Repeat("c", 40)},
+		"body": "private-note-not-needed-for-timing",
+	}
+	write(prName, pr)
+	job := map[string]any{
+		"id": 51001, "run_id": 103, "run_attempt": 1,
+		"run_url":       "https://api.github.com/repos/" + repository + "/actions/runs/103",
+		"check_run_url": "https://api.github.com/repos/" + repository + "/check-runs/51001",
+		"head_sha":      head, "status": "completed", "conclusion": "success",
+		"created_at": stamp.Add(-10 * time.Second), "started_at": stamp.Add(-5 * time.Second),
+		"completed_at": stamp.Add(20 * time.Second),
+	}
+	const jobName = "observed-job.json"
+	write(jobName, job)
+	timed := maps.Clone(first)
+	timed["github_timing"] = map[string]string{"pull_request": prName, "job": jobName}
+	done := maps.Clone(failure)
+	delete(done, "pr_opened_at")
+	delete(done, "result_available_at")
+	done["failure"] = map[string]any{"kind": "upload", "at": stamp.Add(900 * time.Millisecond), "github": run}
+	failedJob := maps.Clone(job)
+	failedJob["id"], failedJob["conclusion"] = 51003, "failure"
+	failedJob["check_run_url"] = "https://api.github.com/repos/" + repository + "/check-runs/51003"
+	failedJob["created_at"], failedJob["started_at"], failedJob["completed_at"] = stamp, stamp, stamp
+	write("failed-job.json", failedJob)
+	done["github_timing"] = map[string]string{"pull_request": prName, "job": "failed-job.json"}
+	timingRaw := pilotCommand(t, 0, withResults(done, timed)...)
+	var measured reviewbundle.ObservationReport
+	if err := json.Unmarshal(timingRaw, &measured); err != nil || bytes.Contains(timingRaw, []byte("private-note")) {
+		t.Fatalf("observation leaked API details or lost timing: %s (%v)", timingRaw, err)
+	}
+	if got := measured.Cases[0].GitHubTiming; got == nil || got.HeadSHA != head || got.Conclusion != "success" ||
+		got.ResultSeconds != 140 || got.QueueSeconds != 5 || got.RunSeconds != 25 ||
+		got.PullRequestSHA256 != fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, filepath.Join(root, prName)))) ||
+		got.JobSHA256 != fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, filepath.Join(root, jobName)))) {
+		t.Fatalf("incorrect completed-check timing: %+v", got)
+	}
+	if got := measured.Cases[2].GitHubTiming; got == nil || got.Conclusion != "failure" ||
+		got.ResultSeconds != 120 || got.QueueSeconds != 0 || got.RunSeconds != 0 || measured.Cases[2].ResultSeconds != nil {
+		t.Fatalf("incorrect whole-second failure timing: %+v", measured.Cases[2])
+	}
+	if r, q, j, user := measured.GitHubResultTiming, measured.GitHubQueueTiming, measured.GitHubRunTiming, measured.ResultTiming; r == nil || *r != (reviewbundle.ObservationTiming{Samples: 2, MedianSeconds: 130, MaxSeconds: 140}) ||
+		q == nil || *q != (reviewbundle.ObservationTiming{Samples: 2, MedianSeconds: 2.5, MaxSeconds: 5}) ||
+		j == nil || *j != (reviewbundle.ObservationTiming{Samples: 2, MedianSeconds: 12.5, MaxSeconds: 25}) ||
+		user == nil || *user != (reviewbundle.ObservationTiming{Samples: 1, MedianSeconds: 120, MaxSeconds: 120}) {
+		t.Fatalf("manual and GitHub timing were conflated: %s", timingRaw)
+	}
+	for _, tc := range []struct {
+		change  map[string]any
+		message string
+	}{
+		{map[string]any{"id": 51002}, "differs from the recorded repository, check run or attempt"},
+		{map[string]any{"run_attempt": 2}, "differs from the recorded repository, check run or attempt"},
+		{map[string]any{"run_id": 104}, "differs from the recorded repository, check run or attempt"},
+		{map[string]any{"head_sha": strings.Repeat("c", 40)}, "differs from the recorded candidate commit"},
+		{map[string]any{"status": "in_progress"}, "requires a completed job"},
+		{map[string]any{"conclusion": "failure"}, "job conclusion differs from the observed check"},
+		{map[string]any{"completed_at": stamp.Add(-time.Second)}, "dates are out of order or exclude"},
+	} {
+		changed := maps.Clone(job)
+		maps.Copy(changed, tc.change)
+		write(jobName, changed)
+		pilotFailure(t, tc.message, withResults(timed)...)
+	}
+	write(jobName, job)
+	otherPR := maps.Clone(pr)
+	otherPR["number"] = 18
+	write(prName, otherPR)
+	pilotFailure(t, "differs from the recorded repository or PR", withResults(timed)...)
+	write(prName, pr)
+	unbound := maps.Clone(timed)
+	delete(unbound, "archive_expectation")
+	unbound["check_run_id"] = 51001
+	pilotFailure(t, "github_timing requires a check_run_id from the verified bundle or its ZIP expectation", withResults(unbound)...)
+	escapes := maps.Clone(timed)
+	escapes["github_timing"] = map[string]string{"pull_request": prName, "job": "../other-job.json"}
+	pilotFailure(t, "use a relative JSON path inside the results directory", withResults(escapes)...)
+
 	duplicateID := expect("duplicate-id.json", blockZIP, "v2", 51001)
 	duplicateZIP := expect("duplicate-zip.json", observeZIP, "v2", 51002)
 	missingID := expect("missing-id.json", blockZIP, "v2", 0)
