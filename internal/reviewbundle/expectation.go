@@ -25,20 +25,24 @@ type archiveExpectation struct {
 // VerifyExpectedArchive checks the downloaded bytes and the recorded run
 // against independently supplied values before returning the review metadata.
 func VerifyExpectedArchive(ctx context.Context, filename, expectationFile string) (Metadata, error) {
+	review, err := openExpectedArchive(ctx, filename, expectationFile)
+	return review.Metadata, err
+}
+
+func openExpectedArchive(ctx context.Context, filename, expectationFile string) (verifiedReview, error) {
 	if err := CheckContext(ctx); err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 	expected, err := loadArchiveExpectation(expectationFile)
 	if err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 	archive, err := openArchive(filename)
 	if err != nil {
-		return Metadata{}, err
+		return verifiedReview{}, err
 	}
 	defer archive.Close()
-	review, err := verifyExpectedArchive(ctx, archive, expected, nil)
-	return review.Metadata, err
+	return verifyExpectedArchive(ctx, archive, expected, nil)
 }
 
 func verifyExpectedArchive(ctx context.Context, archive *os.File, expected archiveExpectation,

@@ -1214,6 +1214,99 @@ func TestReviewPilotManifestDirectory(t *testing.T) {
 	pilotFailure(t, "first declared in after.manifest.1 document 1", validate...)
 }
 
+func TestReviewPilotGatePreviewReference(t *testing.T) {
+	after, profile, inputs := pilotInputs(t)
+	before := filepath.Join(filepath.Dir(after), "기준 입력")
+	prepared, err := reviewbundle.Prepare(t.Context(), profile, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordedAt := time.Date(2020, 12, 8, 23, 59, 59, 0, time.UTC)
+	beforeRef, afterRef := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	github := reviewbundle.GitHubRun{Repository: "owner/repo", PullRequest: 12, RunID: 23, RunAttempt: 2, CheckRunID: 34}
+	result, err := prepared.Compare(beforeRef, afterRef, github, recordedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ko, en bytes.Buffer
+	if err := writeBilingualComparisonHTML(&ko, &en, result.CandidateReport); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "saved")
+	archive := filepath.Join(dir, "saved.zip")
+	meta, err := result.SaveContext(t.Context(), bundle, ko.Bytes(), en.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotCommand(t, 0, "pack", "--bundle", bundle, "--output", archive)
+	proposed := filepath.Join(dir, "proposed.json")
+	var policy network.GatePolicy
+	if err := json.Unmarshal(pilotRead(t, filepath.Join(filepath.Dir(profile), "ci-gate.json")), &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.Exceptions = []network.GateException{{Path: policy.Required[0], Condition: "target_policy_block",
+		Owner: "private-owner", Reason: "private-reason", ExpiresOn: recordedAt.Format(time.DateOnly)}}
+	policyJSON, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilotWrite(t, proposed, policyJSON)
+
+	expectation := filepath.Join(dir, "expect.json")
+	writeExpectation := func(checkID uint64) {
+		t.Helper()
+		run := github
+		run.CheckRunID = 0
+		body, err := json.Marshal(map[string]any{
+			"schema_version": "v2", "archive_sha256": fmt.Sprintf("%x", sha256.Sum256(pilotRead(t, archive))),
+			"before_ref": beforeRef, "after_ref": afterRef, "github": run, "check_run_id": checkID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pilotWrite(t, expectation, body)
+	}
+	writeExpectation(github.CheckRunID)
+	base := append([]string{"preview-gate"}, inputs...)
+	base = append(base, "--proposed-gate", proposed)
+	preview := func(args ...string) reviewbundle.GatePreview {
+		t.Helper()
+		raw := pilotCommand(t, 0, append(slices.Clone(base), args...)...)
+		var out reviewbundle.GatePreview
+		if err := json.Unmarshal(raw, &out); err != nil ||
+			bytes.Contains(raw, []byte("private-owner")) || bytes.Contains(raw, []byte("private-reason")) {
+			t.Fatalf("invalid preview result: %s (%v)", raw, err)
+		}
+		return out
+	}
+	verifyReference := func(got reviewbundle.GatePreview, expected bool) {
+		t.Helper()
+		if got.Reference == nil || got.Reference.ExpectationVerified != expected ||
+			got.Reference.CurrentGateComparison != "matches" || got.Reference.Review.GitHub == nil ||
+			got.Reference.Review.GitHub.CheckRunID != github.CheckRunID || got.Reference.Review.ID != meta.ID ||
+			got.Reference.Review.BeforeRef != beforeRef || got.Reference.Review.AfterRef != afterRef ||
+			!got.EvaluatedAt.Equal(recordedAt) || got.Namespace != "demo" ||
+			got.Current.Blocking != 1 || got.Proposed.Blocking != 0 || got.ResolvedBlockingPaths != 1 ||
+			got.InputSetSHA256 != meta.InputSetSHA256 || !slices.Equal(got.Inputs, meta.Inputs) ||
+			got.AnalysisRuleset != network.ReviewRuleset || got.Reference.Review.AnalysisRuleset != network.ReviewRuleset {
+			t.Fatalf("incomplete replay: %+v", got)
+		}
+	}
+	verifyReference(preview("--review", bundle), false)
+	verifyReference(preview("--review", archive, "--expect", expectation), true)
+	if live := preview(); live.Reference != nil || live.Proposed.Blocking != 1 || live.EvaluatedAt.Equal(recordedAt) {
+		t.Fatalf("ordinary preview did not use the current time: %+v", live)
+	}
+	pilotFailure(t, "--expect requires --review", append(slices.Clone(base), "--expect", expectation)...)
+	writeExpectation(github.CheckRunID + 1)
+	pilotFailure(t, "check_run_id differs", append(slices.Clone(base), "--review", archive, "--expect", expectation)...)
+
+	manifest := filepath.Join(after, "docs", "examples", "network-migration", "after.yaml")
+	pilotWrite(t, manifest, append(pilotRead(t, manifest), []byte("\n# Different checkout bytes.\n")...))
+	pilotFailure(t, "policy preview inputs differ", append(slices.Clone(base), "--review", bundle)...)
+}
+
 func TestReviewPilotGatePreview(t *testing.T) {
 	_, profile, inputs := pilotInputs(t)
 	gate := filepath.Join(filepath.Dir(profile), "ci-gate.json")

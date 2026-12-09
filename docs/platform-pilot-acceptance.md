@@ -37,6 +37,22 @@ git -c core.autocrlf=false -c core.eol=lf archive --format=zip \
   --output=review-head.zip "$HEAD_SHA" -- docs/examples/network-migration
 ```
 
+## 정책 변경 PR 인수
+
+검토할 정책 변경이 기존 워크로드 판정에 미치는 영향을 보려면 기준·후보 커밋에서 내보낸 입력과 원래 검토 ZIP을 준비한다. 기준 브랜치의 프로필과 게이트를 사용하고, 검토 중인 게이트 파일은 그 변경 PR의 후보 커밋에서 따로 꺼낸다.
+
+```sh
+kubewiser review preview-gate \
+  --profile review-base/docs/examples/network-migration/review-profile.json \
+  --before-root review-base --after-root review-head \
+  --proposed-gate proposed-gate.json \
+  --review pr-review.zip --expect pr-review-expected.json > policy-preview.json
+```
+
+입력 SHA-256과 원래 ZIP의 검증이 끝나면 두 정책을 ZIP에 기록된 UTC 평가 시각에 적용한다. `reference.current_gate_comparison`의 `matches`는 전체 판정과 필수 경로별 조건·결정·예외 시각이 일치했음을 뜻한다. `outcome_only`는 필수 경로 인덱스가 부족해 전체 판정만 대조한 경우다. `outcome_changed`와 `decisions_changed`는 다시 평가한 결과에 차이가 있는 경우다. 당시와 현재의 분석 규칙 및 빌드 출처는 각각 `reference.review`와 최상위 필드에서 확인한다.
+
+변경 PR의 검토 기록에 원래 PR·검사 링크, 두 정책 해시, `changes`와 `exception_changes`를 확인한 결과를 남긴다. 승인 기록에는 제안 정책을 확인한 커밋의 SHA와 검토 책임자를 연결한다. 원본 ZIP과 미리보기 JSON은 팀 보관 절차에 따라 함께 보관한다. [다운로드와 실행 정보 대조](#다운로드와-실행-정보-대조) · [미리보기 사용법](platform-pilot.md#입력-프로필)
+
 ## 관찰 표본 등록과 집계
 
 관찰 기간과 승인 담당자를 정하고, 검토 전에 통과·차단·실행 오류를 기대하는 대표 표본을 계획 파일에 등록한다. PR 번호를 알고 있으면 표본에 함께 기록한다. 아래 예제의 프로젝트, 저장소, 날짜와 PR 번호는 실제 파일럿 값으로 바꾼다.

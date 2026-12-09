@@ -22,7 +22,7 @@ const (
 const reviewHelp = `Offline PR review
   review validate --profile FILE --before-root DIR --after-root DIR [--timeout DURATION]
   review run --profile FILE --before-root DIR --after-root DIR --before-ref SHA --after-ref SHA --output NEW_DIR [--timeout DURATION] [--ci-exit-codes]
-  review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--timeout DURATION]
+  review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE [--review DIR_OR_ZIP [--expect FILE]] [--timeout DURATION]
   review verify --bundle DIR | --archive ZIP [--expect FILE]
   review pack --bundle DIR --output NEW_ZIP
   review unpack --archive ZIP --output NEW_DIR [--expect FILE]
@@ -80,7 +80,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		return fail(err)
 	}
 	var expected string
-	if subcommand == "verify" || subcommand == "unpack" {
+	if subcommand == "verify" || subcommand == "unpack" || subcommand == "preview-gate" {
 		flags.Func("expect", "trusted JSON with the expected ZIP hash and GitHub run", func(path string) error {
 			if path == "" {
 				return fmt.Errorf("a review expectation file is required")
@@ -98,7 +98,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		required := []*string{profile, before, after}
 		var output, beforeRef, afterRef *string
 		var github reviewbundle.GitHubRun
-		var proposed *string
+		var proposed, referenceReview *string
 		if subcommand == "run" {
 			output = flags.String("output", "", "new bundle directory")
 			beforeRef = flags.String("before-ref", "", "before commit SHA")
@@ -113,6 +113,7 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 		}
 		if subcommand == "preview-gate" {
 			proposed = flags.String("proposed-gate", "", "local proposed network gate")
+			referenceReview = flags.String("review", "", "verified review directory or ZIP to reproduce")
 			required = append(required, proposed)
 		}
 		if err := parse(required...); err != nil {
@@ -140,7 +141,9 @@ func runReviewBundle(ctx context.Context, args []string, out, errOut io.Writer) 
 			return emit(out, errOut, map[string]string{"schema_version": prepared.ProfileVersion(), "status": "valid"}, "json", 0)
 		}
 		if subcommand == "preview-gate" {
-			result, err := prepared.PreviewGate(*proposed, time.Now())
+			result, err := prepared.PreviewGate(ctx, *proposed, reviewbundle.GatePreviewOptions{
+				Now: time.Now(), Review: *referenceReview, Expectation: expected,
+			})
 			if err != nil {
 				return fail(err)
 			}

@@ -77,7 +77,9 @@ mkdir -p reports
 
 공유 파일에는 주소 별칭과 판정, 근거 위치가 남는다. 리소스 이름·네임스페이스·환경 변수 키와 같은 분석에 필요한 식별자도 남으므로 민감한 이름과 접근 권한을 배포 전에 확인한다. 분석에 사용한 로컬 입력 바이트의 SHA-256을 기록한다. 직접 실행할 때는 사용자가 전달한 커밋 SHA를 기록하고, CI에서는 두 체크아웃의 SHA를 확인한다. [검토와 수집 범위](network-review.md)
 
-정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 적용된 차단 조건(`current_fail_on`·`proposed_fail_on`), 차단 건수와 필수 경로별 변화를 표시한다. 명령의 종료 코드 0은 비교가 완료됐다는 뜻이다. 게이트의 통과·차단은 `current.status`와 `proposed.status`에서 확인한다.
+정책 변경을 검토할 때는 `kubewiser review preview-gate --profile FILE --before-root DIR --after-root DIR --proposed-gate FILE`로 같은 입력에 두 정책을 적용한다. 응답은 각 정책의 SHA-256, 적용된 차단 조건(`current_fail_on`·`proposed_fail_on`), 차단 건수와 필수 경로별 변화를 표시한다. 명령의 종료 코드 0은 비교가 완료됐다는 뜻이다. 게이트의 통과·차단은 `current.status`와 `proposed.status`에서 확인한다. 모든 미리보기는 사용한 입력 해시, 분석 규칙과 빌드 출처도 기록한다.
+
+`--review DIR_OR_ZIP`을 추가하면 지정한 번들을 검증하고 현재 프로필·게이트·기준·후보 입력 해시를 모두 대조한다. 두 정책을 그 번들의 UTC 평가 시각에서 평가해, 현재 게이트의 판정이 보관된 후보 판정과 일치하는지 표시한다. 실제 Actions ZIP의 다운로드 해시와 검사 ID까지 확인할 때는 `--review ZIP --expect FILE`을 함께 사용한다. [정책 변경 PR 인수](platform-pilot-acceptance.md#정책-변경-pr-인수)
 
 `changes`에는 필수 지정 범위, 적용된 판정 또는 적용 예외의 메모가 달라진 경로가 나온다. `current_required_index`와 `proposed_required_index`는 각 정책의 `required` 목록에서 1부터 세는 번호다. 한쪽 번호가 빠지면 필수 경로가 추가되거나 제거된 경우다. 순서만 바뀐 경로는 생략한다. `blocking_transition`은 신규 차단(`new`), 유지 차단(`remaining`), 해소(`resolved`), 양쪽 모두 차단 없음(`none`)을 구분한다. 해소된 차단은 제안 정책에서 사라진 차단이다. 경로가 필수 목록에 남아 있는지, 예외나 차단 조건이 판정을 바꿨는지 확인한다. 변경된 판정에 적용된 예외의 시작일, 만료일 및 예정 여부도 확인할 수 있다.
 

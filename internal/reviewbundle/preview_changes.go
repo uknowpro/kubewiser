@@ -76,8 +76,7 @@ func indexGatePreview(policy network.GatePolicy, report network.Comparison) map[
 		index[path] = previewPath{index: i + 1}
 	}
 	for _, decision := range report.Gate.Decisions {
-		visible := GatePreviewDecision{Condition: decision.Condition, Decision: decision.Decision,
-			ExceptionPending: decision.ExceptionPending, ExceptionStartsOn: decision.ExceptionStartsOn, ExceptionExpiresOn: decision.ExceptionExpiresOn}
+		visible := previewDecision(decision)
 		for _, path := range report.Rows[decision.Row-1].RequiredPaths {
 			details := index[path]
 			details.blocking = details.blocking || blocks(decision)
@@ -89,6 +88,28 @@ func indexGatePreview(policy network.GatePolicy, report network.Comparison) map[
 		}
 	}
 	return index
+}
+
+func previewDecision(decision network.GateDecision) GatePreviewDecision {
+	return GatePreviewDecision{Condition: decision.Condition, Decision: decision.Decision,
+		ExceptionPending: decision.ExceptionPending, ExceptionStartsOn: decision.ExceptionStartsOn, ExceptionExpiresOn: decision.ExceptionExpiresOn}
+}
+
+type positionedGateDecision struct {
+	requiredIndex int
+	decision      GatePreviewDecision
+}
+
+func previewDecisionCounts(gate *network.GateReport, rows []int) map[positionedGateDecision]int {
+	positions := make(map[int]int, len(rows))
+	for i, row := range rows {
+		positions[row] = i + 1
+	}
+	result := make(map[positionedGateDecision]int, len(gate.Decisions))
+	for _, decision := range gate.Decisions {
+		result[positionedGateDecision{requiredIndex: positions[decision.Row], decision: previewDecision(decision)}]++
+	}
+	return result
 }
 
 // GateExceptionChange traces a declaration by its required path and gate condition.
