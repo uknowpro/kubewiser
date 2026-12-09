@@ -130,31 +130,32 @@ type ObservationTiming struct {
 }
 
 type ObservationReport struct {
-	SchemaVersion           string             `json:"schema_version"`
-	Project                 string             `json:"project"`
-	Repository              string             `json:"repository,omitempty"`
-	PlanSHA256              string             `json:"plan_sha256"`
-	ResultsSHA256           string             `json:"results_sha256,omitempty"`
-	StartsAt                time.Time          `json:"starts_at"`
-	EndsAt                  time.Time          `json:"ends_at"`
-	Cases                   []ObservedCase     `json:"cases"`
-	Pending                 int                `json:"pending"`
-	Passed                  int                `json:"passed"`
-	Blocked                 int                `json:"blocked"`
-	ExecutionErrors         int                `json:"execution_errors"`
-	ExpectationMismatches   int                `json:"expectation_mismatches"`
-	CheckMismatches         int                `json:"check_mismatches,omitempty"`
-	CheckGateMismatches     int                `json:"check_gate_mismatches,omitempty"`
-	ResultTiming            *ObservationTiming `json:"pr_to_result_timing,omitempty"`
-	ArtifactSearchTiming    *ObservationTiming `json:"artifact_search_timing,omitempty"`
-	GitHubResultTiming      *ObservationTiming `json:"github_pr_to_completed_check_timing,omitempty"`
-	GitHubQueueTiming       *ObservationTiming `json:"github_job_queue_timing,omitempty"`
-	GitHubRunTiming         *ObservationTiming `json:"github_job_run_timing,omitempty"`
-	EvidenceGapCases        int                `json:"evidence_gap_cases"`
-	UnexpectedNetworkBlocks int                `json:"unexpected_network_blocks"`
-	AcceptedExceptionCases  int                `json:"accepted_exception_cases"`
-	AssessmentCounts        map[string]int     `json:"assessment_counts,omitempty"`
-	ConfirmedFalsePositives int                `json:"confirmed_false_positives"`
+	SchemaVersion             string             `json:"schema_version"`
+	Project                   string             `json:"project"`
+	Repository                string             `json:"repository,omitempty"`
+	PlanSHA256                string             `json:"plan_sha256"`
+	ResultsSHA256             string             `json:"results_sha256,omitempty"`
+	StartsAt                  time.Time          `json:"starts_at"`
+	EndsAt                    time.Time          `json:"ends_at"`
+	Cases                     []ObservedCase     `json:"cases"`
+	Pending                   int                `json:"pending"`
+	Passed                    int                `json:"passed"`
+	Blocked                   int                `json:"blocked"`
+	ExecutionErrors           int                `json:"execution_errors"`
+	ExecutionErrorsWithBundle int                `json:"execution_errors_with_bundle,omitempty"`
+	ExpectationMismatches     int                `json:"expectation_mismatches"`
+	CheckMismatches           int                `json:"check_mismatches,omitempty"`
+	CheckGateMismatches       int                `json:"check_gate_mismatches,omitempty"`
+	ResultTiming              *ObservationTiming `json:"pr_to_result_timing,omitempty"`
+	ArtifactSearchTiming      *ObservationTiming `json:"artifact_search_timing,omitempty"`
+	GitHubResultTiming        *ObservationTiming `json:"github_pr_to_completed_check_timing,omitempty"`
+	GitHubQueueTiming         *ObservationTiming `json:"github_job_queue_timing,omitempty"`
+	GitHubRunTiming           *ObservationTiming `json:"github_job_run_timing,omitempty"`
+	EvidenceGapCases          int                `json:"evidence_gap_cases"`
+	UnexpectedNetworkBlocks   int                `json:"unexpected_network_blocks"`
+	AcceptedExceptionCases    int                `json:"accepted_exception_cases"`
+	AssessmentCounts          map[string]int     `json:"assessment_counts,omitempty"`
+	ConfirmedFalsePositives   int                `json:"confirmed_false_positives"`
 }
 
 func Observe(ctx context.Context, planFile, resultsFile string) (ObservationReport, error) {
@@ -281,20 +282,17 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 }
 
 func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root *os.Root, record observationRecord) (*GitHubRun, error) {
-	if (record.Bundle == "") == (record.Failure == nil) {
-		return nil, fmt.Errorf("provide one verified bundle or one execution failure")
+	if record.Bundle == "" && record.Failure == nil {
+		return nil, fmt.Errorf("provide a verified bundle or an execution failure")
 	}
-	if record.ArchiveExpectation != nil && record.Failure != nil {
+	if record.ArchiveExpectation != nil && record.Bundle == "" {
 		return nil, fmt.Errorf("archive_expectation requires a ZIP bundle")
 	}
 	item.CheckRunID = record.CheckRunID
-	var run *GitHubRun
-	var verifiedCheckID uint64
-	var at time.Time
 	if record.Failure != nil {
 		failure := *record.Failure
 		switch failure.Kind {
-		case "checkout", "input", "timeout", "canceled", "upload", "other":
+		case "checkout", "input", "revision", "timeout", "canceled", "upload", "other":
 		default:
 			return nil, fmt.Errorf("invalid execution failure kind")
 		}
@@ -302,35 +300,33 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 			return nil, fmt.Errorf("execution failure requires a GitHub run and attempt")
 		}
 		failure.At = failure.At.UTC()
-		item.Actual, item.Failure = "execution_error", &failure
-		run, at = &failure.GitHub, failure.At
-	} else {
-		review, expectation, err := openObservationBundle(ctx, root, record.Bundle, record.ArchiveExpectation)
+		item.Failure = &failure
+	}
+	var run *GitHubRun
+	var verifiedCheckID uint64
+	var at time.Time
+	if record.Bundle != "" {
+		var err error
+		run, verifiedCheckID, err = item.recordReview(ctx, plan, root, record)
 		if err != nil {
-			return nil, fmt.Errorf("verify bundle: %w", err)
+			return nil, err
 		}
-		if review.Project != plan.Project {
-			return nil, fmt.Errorf("bundle project differs from the plan")
-		}
-		item.addReview(review)
-		if expectation != nil {
-			item.ArchiveSHA256 = expectation.ArchiveSHA256
-			if id := expectation.CheckRunID; id != 0 {
-				if item.CheckRunID != 0 && item.CheckRunID != id {
-					return nil, fmt.Errorf("check_run_id differs from the verified ZIP expectation")
-				}
-				item.CheckRunID = id
-				verifiedCheckID = id
+		at = item.Review.EvaluatedAt
+	}
+	if item.Failure != nil {
+		if item.Review != nil {
+			if err := item.matchFailureWithReview(run, verifiedCheckID, record.CheckRunID); err != nil {
+				return nil, err
 			}
 		}
-		run, at = review.GitHub, review.EvaluatedAt
-	}
-	if run != nil && run.CheckRunID != 0 {
-		if item.CheckRunID != 0 && item.CheckRunID != run.CheckRunID {
-			return nil, fmt.Errorf("check_run_id differs from the recorded GitHub check run")
+		run, at = &item.Failure.GitHub, item.Failure.At
+		if id := run.CheckRunID; id != 0 {
+			if item.CheckRunID != 0 && item.CheckRunID != id {
+				return nil, fmt.Errorf("check_run_id differs from the recorded GitHub check run")
+			}
+			item.CheckRunID = id
 		}
-		item.CheckRunID = run.CheckRunID
-		verifiedCheckID = run.CheckRunID
+		item.Actual = "execution_error"
 	}
 	if item.CheckRunID != 0 && run == nil {
 		return nil, fmt.Errorf("check_run_id requires a GitHub run and attempt")
@@ -352,14 +348,26 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 			return nil, err
 		}
 	}
-	if item.Review == nil && (record.SearchAt != nil || record.AccessAt != nil) {
-		return nil, fmt.Errorf("artifact search timing requires a review bundle")
+	if item.Review != nil && item.Failure != nil &&
+		((item.ObservedCheck != nil && item.ObservedCheck.Conclusion == "success") ||
+			(item.GitHubTiming != nil && item.GitHubTiming.Conclusion == "success")) {
+		return nil, fmt.Errorf("execution failure with a review bundle requires a non-successful check")
 	}
 	if record.OpenedAt != nil && record.OpenedAt.After(at) ||
-		record.AvailableAt != nil && record.AvailableAt.Before(at) ||
-		record.SearchAt != nil && (record.SearchAt.Before(at) ||
-			record.AvailableAt != nil && record.SearchAt.Before(*record.AvailableAt)) {
+		record.AvailableAt != nil && record.AvailableAt.Before(at) {
 		return nil, fmt.Errorf("result or artifact timing precedes the relevant event")
+	}
+	if record.SearchAt != nil || record.AccessAt != nil {
+		if item.Review == nil {
+			return nil, fmt.Errorf("artifact search timing requires a review bundle")
+		}
+		availableAfter := item.Review.EvaluatedAt
+		if item.Failure == nil && record.AvailableAt != nil {
+			availableAfter = *record.AvailableAt
+		}
+		if record.SearchAt != nil && record.SearchAt.Before(availableAfter) {
+			return nil, fmt.Errorf("result or artifact timing precedes the relevant event")
+		}
 	}
 	var err error
 	item.ResultSeconds, err = observationSeconds(record.OpenedAt, record.AvailableAt)
@@ -383,6 +391,58 @@ func (item *ObservedCase) record(ctx context.Context, plan observationPlan, root
 	return run, nil
 }
 
+func (item *ObservedCase) recordReview(ctx context.Context, plan observationPlan, root *os.Root, record observationRecord) (*GitHubRun, uint64, error) {
+	review, expectation, err := openObservationBundle(ctx, root, record.Bundle, record.ArchiveExpectation)
+	if err != nil {
+		return nil, 0, fmt.Errorf("verify bundle: %w", err)
+	}
+	if review.Project != plan.Project {
+		return nil, 0, fmt.Errorf("bundle project differs from the plan")
+	}
+	var verifiedID uint64
+	if expectation != nil {
+		item.ArchiveSHA256 = expectation.ArchiveSHA256
+		if id := expectation.CheckRunID; id != 0 {
+			if item.CheckRunID != 0 && item.CheckRunID != id {
+				return nil, 0, fmt.Errorf("check_run_id differs from the verified ZIP expectation")
+			}
+			item.CheckRunID, verifiedID = id, id
+		}
+	}
+	if run := review.GitHub; run != nil && run.CheckRunID != 0 {
+		if item.CheckRunID != 0 && item.CheckRunID != run.CheckRunID {
+			return nil, 0, fmt.Errorf("check_run_id differs from the recorded GitHub check run")
+		}
+		item.CheckRunID, verifiedID = run.CheckRunID, run.CheckRunID
+	}
+	item.addReview(review)
+	return review.GitHub, verifiedID, nil
+}
+
+func (item ObservedCase) matchFailureWithReview(run *GitHubRun, verifiedCheckID, reportedCheckID uint64) error {
+	failure := item.Failure
+	if failure.Kind == "checkout" || failure.Kind == "input" {
+		return fmt.Errorf("%s failure cannot retain a completed review bundle", failure.Kind)
+	}
+	failedRun := failure.GitHub
+	if run == nil || !strings.EqualFold(run.Repository, failedRun.Repository) || run.PullRequest != failedRun.PullRequest ||
+		run.RunID != failedRun.RunID || run.RunAttempt != failedRun.RunAttempt {
+		return fmt.Errorf("execution failure and review bundle must identify the same GitHub run and attempt")
+	}
+	failedCheckID := failedRun.CheckRunID
+	if failedCheckID == 0 {
+		failedCheckID = reportedCheckID
+	}
+	if verifiedCheckID == 0 || failedCheckID != verifiedCheckID {
+		return fmt.Errorf("execution failure and review bundle must identify the same verified check_run_id")
+	}
+	// GitHub completion times can be recorded to whole seconds.
+	if failure.At.Truncate(time.Second).Before(item.Review.EvaluatedAt.Truncate(time.Second)) {
+		return fmt.Errorf("execution failure precedes the saved review evaluation")
+	}
+	return nil
+}
+
 func (item *ObservedCase) recordCheck(run *GitHubRun, check *ObservationCheck) error {
 	if check == nil {
 		if item.PlannedCheck != nil {
@@ -397,7 +457,7 @@ func (item *ObservedCase) recordCheck(run *GitHubRun, check *ObservationCheck) e
 		return err
 	}
 	item.ObservedCheck = check
-	if item.Review != nil {
+	if item.Review != nil && item.Failure == nil {
 		item.ExpectedCheckConclusion = expectedCheckConclusion(item.Actual, check.Mode)
 		item.CheckGateMismatch = check.Conclusion != item.ExpectedCheckConclusion
 	}
@@ -439,7 +499,7 @@ func (item *ObservedCase) addReview(review verifiedReview) {
 			case "cannot_compare", "target_evidence_missing":
 				item.EvidenceGap = true
 			case "target_policy_block", "partial_backend_block", "target_observed_drop":
-				if blocks(decision) && item.Expected == "passed" {
+				if blocks(decision) && item.Expected == "passed" && item.Failure == nil {
 					item.UnexpectedNetworkBlock = true
 				}
 			}
@@ -456,6 +516,9 @@ func (report *ObservationReport) count(item *ObservedCase) {
 		report.Blocked++
 	case "execution_error":
 		report.ExecutionErrors++
+		if item.Review != nil {
+			report.ExecutionErrorsWithBundle++
+		}
 	}
 	if item.Expectation == "mismatch" {
 		report.ExpectationMismatches++
@@ -466,13 +529,13 @@ func (report *ObservationReport) count(item *ObservedCase) {
 	if item.CheckGateMismatch {
 		report.CheckGateMismatches++
 	}
-	if item.EvidenceGap {
+	if item.EvidenceGap && item.Failure == nil {
 		report.EvidenceGapCases++
 	}
 	if item.UnexpectedNetworkBlock {
 		report.UnexpectedNetworkBlocks++
 	}
-	if item.AcceptedException {
+	if item.AcceptedException && item.Failure == nil {
 		report.AcceptedExceptionCases++
 	}
 	if assessment := item.Assessment; assessment != nil {

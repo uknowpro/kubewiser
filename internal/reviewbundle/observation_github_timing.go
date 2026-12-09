@@ -89,7 +89,8 @@ func (item *ObservedCase) recordGitHubTiming(root *os.Root, files githubTimingFi
 	// have nanosecond precision in the same second as an API event.
 	if pr.CreatedAt.IsZero() || job.CreatedAt.IsZero() || job.StartedAt.IsZero() || job.CompletedAt.IsZero() ||
 		job.CreatedAt.Before(pr.CreatedAt) || job.StartedAt.Before(job.CreatedAt) || job.CompletedAt.Before(job.StartedAt) ||
-		at.Truncate(time.Second).Before(job.StartedAt) || at.Truncate(time.Second).After(job.CompletedAt) {
+		at.Truncate(time.Second).Before(job.StartedAt) || at.Truncate(time.Second).After(job.CompletedAt) ||
+		item.Review != nil && item.Review.EvaluatedAt.Truncate(time.Second).Before(job.StartedAt) {
 		return fmt.Errorf("GitHub timing dates are out of order or exclude the recorded evaluation")
 	}
 	item.GitHubTiming = &ObservationGitHubTiming{

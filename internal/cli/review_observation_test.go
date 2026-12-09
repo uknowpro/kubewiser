@@ -520,8 +520,80 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 	recorded["archive_expectation"] = expect("wrong-recorded-check.json", recordedZIP, "v2", 51002)
 	pilotFailure(t, "ZIP check_run_id differs from the expected check run", withResults(recorded)...)
 
+	// A job can fail after saving a complete policy evaluation.
+	planCases[0]["expected"] = "passed"
+	write("plan.json", planData)
+	evaluated := recordedReport.Cases[0].Review.EvaluatedAt
+	finished := evaluated.Add(time.Minute).Truncate(time.Second)
+	failedRun := run
+	failedRun.CheckRunID = 51001
+	partialFailure := reviewbundle.ObservationFailure{Kind: "revision", At: finished, GitHub: failedRun}
+	partial := maps.Clone(first)
+	partial["failure"] = partialFailure
+	partial["check"] = reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "failure"}
+	partial["pr_opened_at"], partial["result_available_at"] = finished.Add(-2*time.Minute), finished
+	partial["artifact_search_started_at"], partial["artifact_opened_at"] = evaluated.Add(10*time.Second), evaluated.Add(12*time.Second)
+	raw = pilotCommand(t, 0, withResults(partial)...)
+	var partialReport reviewbundle.ObservationReport
+	if err := json.Unmarshal(raw, &partialReport); err != nil || partialReport.ExecutionErrors != 1 ||
+		partialReport.ExecutionErrorsWithBundle != 1 || partialReport.Passed != 0 || partialReport.Blocked != 0 ||
+		partialReport.UnexpectedNetworkBlocks != 0 || partialReport.CheckGateMismatches != 0 || partialReport.ExpectationMismatches != 1 {
+		t.Fatalf("an execution failure was counted as a policy outcome: %s (%v)", raw, err)
+	}
+	if got := partialReport.Cases[0]; got.Actual != "execution_error" || got.Review == nil ||
+		got.Review.Candidate.Blocking == 0 || got.CheckRunID != 51001 || got.Failure == nil || got.Failure.Kind != "revision" ||
+		got.ExpectedCheckConclusion != "" || got.ResultSeconds == nil || *got.ResultSeconds != 120 ||
+		got.ArtifactSearchSeconds == nil || *got.ArtifactSearchSeconds != 2 {
+		t.Fatalf("the failed check lost verified evidence or timing: %s", raw)
+	}
+
+	canceled := maps.Clone(partial)
+	canceled["bundle"] = recordedZIP
+	delete(canceled, "archive_expectation")
+	partialFailure.Kind, partialFailure.GitHub.CheckRunID = "canceled", 0
+	canceled["failure"], canceled["check_run_id"] = partialFailure, 51001
+	canceled["check"] = reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "cancelled"}
+	canceled["github_timing"] = map[string]string{"pull_request": prName, "job": jobName}
+	canceledJob := maps.Clone(job)
+	canceledJob["conclusion"], canceledJob["completed_at"] = "cancelled", finished
+	write(jobName, canceledJob)
+	raw = pilotCommand(t, 0, withResults(canceled)...)
+	if err := json.Unmarshal(raw, &partialReport); err != nil || partialReport.Cases[0].GitHubTiming == nil ||
+		partialReport.Cases[0].GitHubTiming.Conclusion != "cancelled" || partialReport.Cases[0].Failure.Kind != "canceled" {
+		t.Fatalf("the canceled check lost its completed job evidence: %s (%v)", raw, err)
+	}
+	invalidJob := maps.Clone(canceledJob)
+	invalidJob["started_at"] = evaluated.Truncate(time.Second).Add(time.Second)
+	write(jobName, invalidJob)
+	pilotFailure(t, "dates are out of order or exclude the recorded evaluation", withResults(canceled)...)
+
+	for _, tc := range []struct {
+		failure reviewbundle.ObservationFailure
+		message string
+	}{
+		{reviewbundle.ObservationFailure{Kind: "checkout", At: finished, GitHub: failedRun}, "cannot retain a completed review bundle"},
+		{reviewbundle.ObservationFailure{Kind: "input", At: finished, GitHub: failedRun}, "cannot retain a completed review bundle"},
+		{reviewbundle.ObservationFailure{Kind: "revision", At: finished, GitHub: run}, "same verified check_run_id"},
+		{reviewbundle.ObservationFailure{Kind: "revision", At: evaluated.Add(-2 * time.Second), GitHub: failedRun}, "precedes the saved review evaluation"},
+	} {
+		changed := maps.Clone(partial)
+		changed["failure"] = tc.failure
+		pilotFailure(t, tc.message, withResults(changed)...)
+	}
+	for _, changeRun := range []reviewbundle.GitHubRun{
+		{Repository: repository, PullRequest: 17, RunID: 104, RunAttempt: 1, CheckRunID: 51001},
+		{Repository: repository, PullRequest: 17, RunID: 103, RunAttempt: 2, CheckRunID: 51001},
+	} {
+		changed := maps.Clone(partial)
+		changed["failure"] = reviewbundle.ObservationFailure{Kind: "revision", At: finished, GitHub: changeRun}
+		pilotFailure(t, "same GitHub run and attempt", withResults(changed)...)
+	}
+	wrongCheck := maps.Clone(partial)
+	wrongCheck["check"] = reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "success"}
+	pilotFailure(t, "requires a non-successful check", withResults(wrongCheck)...)
+
 	// A plan mismatch and a check that disagrees with the gate are independent.
-	planCases[0]["mode"] = "block"
+	planCases[0]["expected"], planCases[0]["mode"] = "blocked", "block"
 	planCases[1]["expected"] = "passed"
 	write("plan.json", planData)
 	mismatched := maps.Clone(second)

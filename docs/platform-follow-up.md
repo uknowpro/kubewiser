@@ -7,7 +7,7 @@
 | 01 실제 GitHub PR 인수 | [공개 합성 PR 세 건과 ZIP 검증](#github-합성-pr-실행-기록) | 별도 팀 리뷰어의 보고서 인수와 대상 팀의 권한 검증 |
 | 02 PR 이벤트와 필수 검사 | [기준·후보 SHA 최신성 검사](../.github/workflows/workload-review.yml) · [기준 정책 변경 회귀](../scripts/verify-pr-review.sh) · [실제 PR의 후보·기준 변경](#pr-2-리비전-및-기준-정책-재검증) | 실제 fork PR과 팀이 사용하는 보호 규칙 |
 | 03 리뷰어의 판정과 다음 조치 | [신규·유지·해결 차단 요약](../internal/reviewbundle/bundle.go) · [후보 판정과 HTML 차단 행 검증](#보고서에서-후보-판정-확인) · [번들 복구](platform-pilot.md#번들-복구) | 리뷰어가 GitHub Summary에서 ZIP을 찾아 같은 차단을 확인 |
-| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) · [GitHub 검사 완료 시간 측정](#github-검사-완료-시간-측정) | 실제 팀의 관찰 결과와 전환 담당자 |
+| 04 관찰 운영과 차단 전환 | [관찰 집계 명령과 예제](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [합성 회귀](../internal/cli/review_observation_test.go) · [최초 합성 PR 관찰 집계](#최초-합성-pr-관찰-집계) · [GitHub 검사 완료 시간 측정](#github-검사-완료-시간-측정) · [실패 실행에 남은 검토 ZIP](#실패-실행에-남은-검토-zip) | 실제 팀의 관찰 결과와 전환 담당자 |
 | 05 실행 출처와 보고서 계약 | [GitHub 실행 출처 및 입력 집합 해시](../internal/reviewbundle/provenance.go) · [입력과 번들 계약](platform-pilot.md#번들-및-이력) · [실제 Actions 실행 정보와 산출물 대조](#github-합성-pr-실행-기록) | 팀의 보관·인수 기록 |
 | 06 매니페스트와 오프라인 Helm 입력 | [v2 파일 목록·디렉터리와 입력 한도](../internal/reviewbundle/manifests.go) · [Helm 스냅샷](../internal/reviewbundle/helm.go) · [의존성·출처 검증](../internal/render/helm_test.go) · [외부 렌더링 출처](../internal/reviewbundle/external_render.go) | 실제 팀 차트와 외부 렌더링 결과의 인수 |
 | 07 Hubble 증거와 관측 범위 | [수집 범위 예제](examples/network-migration/review-profile-hubble.json) · [레코드 집계 및 잘린 입력 검증](../internal/network/hubble_test.go) · [기준·후보의 수집 범위 대조](#hubble-수집-범위의-기준후보-대조) | 실제 팀의 수집 범위와 장기 보관 절차 |
@@ -155,6 +155,10 @@ PR #2와 최초 실행은 로그인 없이 조회됐으며, 차단 검사의 ZIP
 | [업로드 뒤 취소된 실행](https://github.com/uknowpro/kubewiser/actions/runs/48222220490/job/148024995368) | 232초 | 3초 | 120초 |
 
 Windows amd64·386의 실제 CLI에서 같은 결과가 나왔다. 각 시간의 중앙값은 233초, 3초, 174초였다. 다른 검사의 JSON으로 바꾸면 입력을 거부했다. 두 검사에 시험용 대기가 포함됐고, 리뷰어가 읽고 번들을 찾은 시간의 수동 표본 수는 0이었다. 실제 팀의 지연 기준과 관찰 모드 전환은 팀 인수에서 확인한다. [API 시각 집계 안내](platform-pilot-acceptance.md#github-api-시각으로-집계) · [관찰 회귀](../internal/cli/review_observation_test.go)
+
+### 실패 실행에 남은 검토 ZIP
+
+작업 034·116의 추가 검증에서 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)의 원본 ZIP 두 개와 같은 실행·시도·검사 ID의 GitHub 작업 JSON을 한 표본씩 연결했다. 후보 커밋 변경과 업로드 후 취소가 각각 `revision`, `canceled`로 남았다. Windows amd64·386과 루프백만 있는 Linux amd64 VM에서 실행 오류 2건, 그중 번들 보존 2건으로 집계됐다. 각 표본의 후보 정책 차단 1건과 검사 완료까지의 234초·232초가 유지됐다. 두 검사 ID를 혼합한 입력은 거부됐다. 이 기록은 합성 PR의 검증 결과이며 실제 팀이 확인한 오탐 건수와 전환 판단은 팀 인수에 남아 있다. [관찰 입력 형식](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [관찰 회귀](../internal/cli/review_observation_test.go)
 
 ## 릴리스 준비 검증
 
