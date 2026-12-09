@@ -72,7 +72,8 @@ kubewiser review preview-gate \
     {"id": "policy-deny", "expected": "blocked", "pull_request": 18, "mode": "observe"},
     {"id": "policy-deny-block", "expected": "blocked", "pull_request": 18, "mode": "block"},
     {"id": "invalid-yaml", "expected": "execution_error", "pull_request": 19, "mode": "observe"},
-    {"id": "invalid-yaml-block", "expected": "execution_error", "pull_request": 19, "mode": "block"}
+    {"id": "invalid-yaml-block", "expected": "execution_error", "pull_request": 19, "mode": "block"},
+    {"id": "planned-cancel", "expected": "execution_error", "pull_request": 20, "mode": "observe", "check_conclusion": "cancelled"}
   ]
 }
 ```
@@ -120,12 +121,21 @@ kubewiser review observe --plan observation-plan.json --results evidence/observa
         "at": "2026-12-08T09:10:00Z",
         "github": {"repository": "owner/repo", "pull_request": 19, "run_id": 106, "run_attempt": 1}
       }
+    },
+    {
+      "id": "planned-cancel",
+      "check": {"mode": "observe", "conclusion": "cancelled"},
+      "failure": {
+        "kind": "canceled",
+        "at": "2026-12-08T09:11:00Z",
+        "github": {"repository": "owner/repo", "pull_request": 20, "run_id": 107, "run_attempt": 1}
+      }
     }
   ]
 }
 ```
 
-계획 표본의 `mode`는 선택 항목이다. 지정하면 통과는 두 모드에서 검사 성공을 기대하고, 정책 차단은 관찰 모드에서 성공, 차단 모드에서 실패를 기대한다. 실행 오류 사례는 검사 실패를 기대한다. 결과에는 해당 실행 시도의 Kubewiser 작업에서 확인한 실제 `check.mode`와 최종 `check.conclusion`을 기록한다. 이 값은 작업 설정과 GitHub의 결론을 대조해 옮긴다. 집계에 `planned_check`, `observed_check`, `check_expectation`이 표시되며 계획과 다른 검사 수는 `check_mismatches`로 확인한다. 실행이 완료됐고 검증된 번들과 기록한 모드가 있으면 실제 게이트에서 기대되는 결론을 `expected_check_conclusion`에 표시한다. 그 값이 GitHub 검사 결론과 다르면 해당 표본의 `check_gate_mismatch`에 표시하고 `check_gate_mismatches`에 집계한다. [GitHub 검사 결론](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
+계획 표본의 `mode`는 선택 항목이다. 지정하면 통과는 두 모드에서 검사 성공을 기대하고, 정책 차단은 관찰 모드에서 성공, 차단 모드에서 실패를 기대한다. 실행 오류 사례는 기본적으로 검사 실패를 기대한다. 취소나 시간 초과를 시험하기로 한 표본은 `mode`와 함께 `check_conclusion`에 `cancelled` 또는 `timed_out`처럼 예상하는 최종 검사 결론을 지정한다. GitHub에서 다른 결론이 오면 `check_mismatches`가 증가한다. 예상한 실행 오류와 검사 결론이 일치해도 `execution_errors`에는 해당 오류가 집계된다. 결과에는 해당 실행 시도의 Kubewiser 작업에서 확인한 실제 `check.mode`와 최종 `check.conclusion`을 기록한다. 이 값은 작업 설정과 GitHub의 결론을 대조해 옮긴다. 집계에 `planned_check`, `observed_check`, `check_expectation`이 표시되며 계획과 다른 검사 수는 `check_mismatches`로 확인한다. 실행이 완료됐고 검증된 번들과 기록한 모드가 있으면 실제 게이트에서 기대되는 결론을 `expected_check_conclusion`에 표시한다. 그 값이 GitHub 검사 결론과 다르면 해당 표본의 `check_gate_mismatch`에 표시하고 `check_gate_mismatches`에 집계한다. [GitHub 검사 결론](https://docs.github.com/en/rest/checks/runs#get-a-check-run)
 
 `bundle`은 결과 파일이 있는 폴더 아래의 ZIP 또는 번들 디렉터리다. 명령이 번들을 검증하고 프로젝트, 계획에 기록한 저장소와 PR 번호, 관찰 기간을 대조한다. 시작 시각은 포함하고 종료 시각은 제외한다. 수집 전인 표본은 `pending`으로 남는다. 같은 GitHub 실행·시도의 여러 검사는 서로 다른 `check_run_id`로 등록한다. 같은 번들이나 검사 ID가 반복되면 오류가 된다. 계획과 결과 파일의 SHA-256을 집계에 남긴다. 각 파일은 64 KiB까지 읽으며 한 JSON 객체의 필드를 반복하면 해당 위치를 오류로 표시한다.
 
@@ -195,7 +205,7 @@ kubewiser review unpack --archive downloaded-review.zip --expect expected-review
 
 ## 관찰 모드에서 차단 모드로 전환
 
-리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 전환 전에는 집계에서 예상과 다른 판정과 근거가 부족한 사례를 검토한다. 실제 게이트와 검사 결론이 어긋났으면 해당 작업의 모드·결론·실패 단계를 확인한다. 두 시간 집계의 표본 수를 확인하고 기존 기준안 차단의 담당자와 조치 시점을 기록한다.
+리뷰어가 위의 세 가지 결과를 구별하고 미해결 기준안 차단의 담당자와 조치를 확인하면 필수 검사 이름과 관리 담당자를 정한다. 기준이나 후보 SHA가 바뀌면 현재 PR 상태로 새 실행을 만든다. SHA가 같고 일시 오류로 중단됐다면 기존 실행을 재시도한다. 전환 전에는 집계에서 예상과 다른 판정·검사 결론, 실행 오류, 근거가 부족한 사례를 확인한다. 사전에 계획한 취소와 시간 초과는 해당 시험 기록과 대조한다. 실제 게이트와 검사 결론이 어긋났으면 해당 작업의 모드·결론·실패 단계를 확인한다. 두 시간 집계의 표본 수를 확인하고 기존 기준안 차단의 담당자와 조치 시점을 기록한다.
 
 운영 중 예상 밖 실패가 생기면 지정한 담당자가 호출 워크플로의 `observe` 검사를 준비한다. 새 리비전에서 관찰 검사를 실행한 뒤 GitHub에 게시된 전체 이름과 앱을 확인해 대상 브랜치의 필수 검사에 반영한다. 관찰 검사 필수 여부와 변경 전후 병합 상태도 확인한다. 이전 차단 실행의 재시도는 이전 리비전에 연결되므로 새 실행과 구별한다. 새 실행에서 검사 성공과 차단 내역 보존을 확인하고 이전·이후 실행 링크를 기록한다. [GitHub 워크플로 재실행 리비전](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 

@@ -21,10 +21,11 @@ type observationPlan struct {
 }
 
 type observationCase struct {
-	ID          string `json:"id"`
-	Expected    string `json:"expected"`
-	PullRequest uint64 `json:"pull_request,omitempty"`
-	Mode        string `json:"mode,omitempty"`
+	ID              string `json:"id"`
+	Expected        string `json:"expected"`
+	PullRequest     uint64 `json:"pull_request,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	CheckConclusion string `json:"check_conclusion,omitempty"`
 }
 
 type observationRecord struct {
@@ -189,15 +190,23 @@ func Observe(ctx context.Context, planFile, resultsFile string) (ObservationRepo
 		positions[item.ID] = i
 		report.Cases[i] = ObservedCase{ID: item.ID, Expected: item.Expected, PlannedPullRequest: item.PullRequest,
 			Actual: "pending", Expectation: "pending"}
-		if item.Mode != "" {
-			if item.Mode != "observe" && item.Mode != "block" {
-				return ObservationReport{}, fmt.Errorf("invalid check mode for %q: use observe or block", item.ID)
+		if item.Mode == "" {
+			if item.CheckConclusion != "" {
+				return ObservationReport{}, fmt.Errorf("check_conclusion requires a check mode for %q", item.ID)
 			}
-			report.Cases[i].PlannedCheck = &ObservationCheck{
-				Mode: item.Mode, Conclusion: expectedCheckConclusion(item.Expected, item.Mode),
-			}
-			report.Cases[i].CheckExpectation = "pending"
+			continue
 		}
+		if item.Mode != "observe" && item.Mode != "block" {
+			return ObservationReport{}, fmt.Errorf("invalid check mode for %q: use observe or block", item.ID)
+		}
+		conclusion := item.CheckConclusion
+		if conclusion == "" {
+			conclusion = expectedCheckConclusion(item.Expected, item.Mode)
+		} else if !validCheckConclusion(conclusion) {
+			return ObservationReport{}, fmt.Errorf("check_conclusion for %q must be a final GitHub check conclusion", item.ID)
+		}
+		report.Cases[i].PlannedCheck = &ObservationCheck{Mode: item.Mode, Conclusion: conclusion}
+		report.Cases[i].CheckExpectation = "pending"
 	}
 	report.Pending = len(report.Cases)
 	if resultsFile == "" {

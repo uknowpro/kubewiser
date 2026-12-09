@@ -613,6 +613,17 @@ func TestReviewPilotObservePairedChecks(t *testing.T) {
 	if report.ResultTiming == nil || *report.ResultTiming != wantResults || report.Pending != 1 {
 		t.Fatalf("missing case affected the even-sample timings: %s", raw)
 	}
+
+	planCases[0]["mode"], planCases[0]["check_conclusion"] = "observe", "failure"
+	write("plan.json", planData)
+	disagreesWithGate := maps.Clone(first)
+	disagreesWithGate["check"] = reviewbundle.ObservationCheck{Mode: "observe", Conclusion: "failure"}
+	raw = pilotCommand(t, 0, withResults(disagreesWithGate)...)
+	report = reviewbundle.ObservationReport{}
+	if err := json.Unmarshal(raw, &report); err != nil || report.CheckMismatches != 0 || report.CheckGateMismatches != 1 ||
+		report.Cases[0].CheckExpectation != "matched" || report.Cases[0].ExpectedCheckConclusion != "success" {
+		t.Fatalf("an explicit planned conclusion changed the check-versus-gate expectation: %s (%v)", raw, err)
+	}
 }
 
 // Exercise both JSON examples with actual bundles at the dates shown in the guide.
@@ -634,7 +645,8 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 	}
 	passOutput := pilotCommand(t, 0, "observe", "--plan", paths[0])
 	var draft reviewbundle.ObservationReport
-	if err := json.Unmarshal(passOutput, &draft); err != nil || draft.Pending != 6 || draft.Cases[0].CheckExpectation != "pending" {
+	if err := json.Unmarshal(passOutput, &draft); err != nil || draft.Pending != 7 || draft.Cases[0].CheckExpectation != "pending" ||
+		draft.Cases[6].CheckExpectation != "pending" || draft.Cases[6].PlannedCheck == nil || draft.Cases[6].PlannedCheck.Conclusion != "cancelled" {
 		t.Fatalf("invalid documentation observation plan: %s (%v)", passOutput, err)
 	}
 
@@ -671,7 +683,7 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 	out := pilotCommand(t, 0, "observe", "--plan", paths[0], "--results", paths[1])
 	var report reviewbundle.ObservationReport
 	if err := json.Unmarshal(out, &report); err != nil || report.Passed != 2 || report.Blocked != 2 ||
-		report.ExecutionErrors != 2 || report.Pending != 0 || report.ExpectationMismatches != 0 || report.CheckMismatches != 0 ||
+		report.ExecutionErrors != 3 || report.Pending != 0 || report.ExpectationMismatches != 0 || report.CheckMismatches != 0 ||
 		report.ConfirmedFalsePositives != 0 || report.AssessmentCounts["configuration"] != 1 {
 		t.Fatalf("documentation examples produced unexpected results: %s (%v)", out, err)
 	}
@@ -682,6 +694,7 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 		{Mode: "block", Conclusion: "failure"},
 		{Mode: "observe", Conclusion: "failure"},
 		{Mode: "block", Conclusion: "failure"},
+		{Mode: "observe", Conclusion: "cancelled"},
 	} {
 		item := report.Cases[i]
 		if item.CheckExpectation != "matched" || item.PlannedCheck == nil || *item.PlannedCheck != want ||
@@ -696,9 +709,9 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 	if err := json.Unmarshal(pilotRead(t, paths[1]), &results); err != nil {
 		t.Fatal(err)
 	}
-	record := results.Cases[2]
-	runWithCheck := func(t *testing.T, check string, errorText string) {
+	runWithCheck := func(t *testing.T, caseIndex int, check string, errorText string) {
 		t.Helper()
+		record := results.Cases[caseIndex]
 		if check == "" {
 			delete(record, "check")
 		} else {
@@ -717,25 +730,45 @@ func TestReviewPilotObservationDocumentation(t *testing.T) {
 		raw := pilotCommand(t, 0, args...)
 		var mismatch reviewbundle.ObservationReport
 		if err := json.Unmarshal(raw, &mismatch); err != nil || mismatch.CheckMismatches != 1 ||
-			mismatch.ExpectationMismatches != 0 || mismatch.Cases[2].Expectation != "matched" ||
-			mismatch.Cases[2].Actual != "blocked" || mismatch.Cases[2].CheckExpectation != "mismatch" {
+			mismatch.ExpectationMismatches != 0 || mismatch.Cases[caseIndex].Expectation != "matched" ||
+			mismatch.Cases[caseIndex].Actual != report.Cases[caseIndex].Actual ||
+			mismatch.Cases[caseIndex].CheckExpectation != "mismatch" {
 			t.Fatalf("check mismatch changed the gate result: %s (%v)", raw, err)
 		}
 	}
 	t.Run("different conclusion", func(t *testing.T) {
-		runWithCheck(t, `{"mode":"observe","conclusion":"failure"}`, "")
+		runWithCheck(t, 2, `{"mode":"observe","conclusion":"failure"}`, "")
 	})
 	t.Run("different mode", func(t *testing.T) {
-		runWithCheck(t, `{"mode":"block","conclusion":"success"}`, "")
+		runWithCheck(t, 2, `{"mode":"block","conclusion":"success"}`, "")
 	})
 	t.Run("pending check conclusion", func(t *testing.T) {
-		runWithCheck(t, `{"mode":"observe","conclusion":"in_progress"}`, "final GitHub check conclusion")
+		runWithCheck(t, 2, `{"mode":"observe","conclusion":"in_progress"}`, "final GitHub check conclusion")
+	})
+	t.Run("unexpected failure during planned cancellation", func(t *testing.T) {
+		results.Cases[2]["check"] = json.RawMessage(`{"mode":"observe","conclusion":"success"}`)
+		results.Cases[6]["failure"] = json.RawMessage(`{"kind":"other","at":"2026-12-08T09:11:00Z","github":{"repository":"owner/repo","pull_request":20,"run_id":107,"run_attempt":1}}`)
+		runWithCheck(t, 6, `{"mode":"observe","conclusion":"failure"}`, "")
 	})
 	t.Run("missing check", func(t *testing.T) {
-		runWithCheck(t, "", "planned check requires an observed check")
+		runWithCheck(t, 2, "", "planned check requires an observed check")
 	})
 
-	plan := bytes.Replace(pilotRead(t, paths[0]), []byte(`"mode": "observe"`), []byte(`"mode": "off"`), 1)
-	pilotWrite(t, paths[0], plan)
-	pilotFailure(t, "invalid check mode", "observe", "--plan", paths[0])
+	plan := pilotRead(t, paths[0])
+	for _, tc := range []struct {
+		field       string
+		replacement string
+		message     string
+	}{
+		{`"mode": "observe"`, `"mode": "off"`, "invalid check mode"},
+		{`"mode": "observe", "check_conclusion": "cancelled"`, `"check_conclusion": "cancelled"`, "check_conclusion requires a check mode"},
+		{`"check_conclusion": "cancelled"`, `"check_conclusion": "in_progress"`, "must be a final GitHub check conclusion"},
+	} {
+		modified := bytes.Replace(plan, []byte(tc.field), []byte(tc.replacement), 1)
+		if bytes.Equal(modified, plan) {
+			t.Fatalf("could not replace %s in the observation plan", tc.field)
+		}
+		pilotWrite(t, paths[0], modified)
+		pilotFailure(t, tc.message, "observe", "--plan", paths[0])
+	}
 }

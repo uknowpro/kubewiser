@@ -160,6 +160,10 @@ Windows amd64·386의 실제 CLI에서 같은 결과가 나왔다. 각 시간의
 
 작업 034·116의 추가 검증에서 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)의 원본 ZIP 두 개와 같은 실행·시도·검사 ID의 GitHub 작업 JSON을 한 표본씩 연결했다. 후보 커밋 변경과 업로드 후 취소가 각각 `revision`, `canceled`로 남았다. Windows amd64·386과 루프백만 있는 Linux amd64 VM에서 실행 오류 2건, 그중 번들 보존 2건으로 집계됐다. 각 표본의 후보 정책 차단 1건과 검사 완료까지의 234초·232초가 유지됐다. 두 검사 ID를 혼합한 입력은 거부됐다. 이 기록은 합성 PR의 검증 결과이며 실제 팀이 확인한 오탐 건수와 전환 판단은 팀 인수에 남아 있다. [관찰 입력 형식](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [관찰 회귀](../internal/cli/review_observation_test.go)
 
+### 예상 검사 결론과 실제 실행의 대조
+
+작업 033·034·116에서 [합성 PR #4](https://github.com/uknowpro/kubewiser/pull/4)와 [합성 PR #6](https://github.com/uknowpro/kubewiser/pull/6)의 저장된 GitHub 검사 작업 6건과 원본 ZIP 4개를 재생했다. 업로드 전과 업로드 후의 취소 표본에는 `check_conclusion: cancelled`를 지정했다. Windows amd64·386과 루프백만 있는 Linux amd64에서 계획과 다른 검사 0건, 실행 오류 4건, 정책 차단 2건을 확인했다. 취소 두 건의 계획값을 생략하면 검사 불일치 2건, 취소 한 건을 `timed_out`으로 바꾸면 불일치 1건이었다. 입력에 기록한 결론과 저장한 작업 JSON이 다르면 집계가 거부됐다. 이 검증은 저장된 증거를 사용한 재생이며, 실제 팀의 사전 표본 등록과 전환 승인은 파일럿 인수에서 확인한다. [관찰 계획](platform-pilot-acceptance.md#관찰-표본-등록과-집계) · [예제 회귀](../internal/cli/review_observation_test.go)
+
 ## 릴리스 준비 검증
 
 기준 `189f2f1`의 깨끗한 사본에서 로컬 검증용 버전 `v0.0.0-local-rehearsal`을 빌드했다. 실제 태그와 공개 릴리스는 이 검증 범위에 포함되지 않는다.
