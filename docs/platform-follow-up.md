@@ -25,7 +25,7 @@
 | 19 분석기 확장 | [기존 분석 범위](../README.ko.md) | 도입 팀이 제출한 입력으로 우선 분석기와 판정 기준 선정 |
 | 20 승인된 클러스터 수집 | [기존 로컬 수집 명령과 범위](../README.ko.md) | 테스트 컨텍스트·네임스페이스·수집 권한 승인 |
 | 21 Operator 반복 검토 | [NetworkReview와 로컬 상태 요약](operator.md) · [격리 K3s에서 배포 패키지 재현](#배포-패키지로-반복-검토와-입력-복구-재현) | 팀의 반복 검토 수요와 실제 입력·번들 인수 |
-| 22 지표와 알림 | [Operator 메트릭 구성](operator.md) · [실제 지표의 경보 전달](#실제-operator-지표에서-경보-전달까지) | 팀 배포의 수집 설정과 승인된 수신처 인수 |
+| 22 지표와 알림 | [Operator 메트릭 구성](operator.md) · [자동 수집과 경보 전달](#kubernetes에서-alertmanager까지-경보-전달) | 팀 배포의 수집 설정과 승인된 수신처 인수 |
 | 23 배포와 복구 | [Operator 백업·복원 절차](operator.md#backup-and-restore) · [격리 Kubernetes 검증](#operator-배포-복구-검증) | 팀 배포 환경과 백업 책임자·보존 기간·복구 목표 확인 |
 | 24 릴리스 인수 | [라이선스 정리 후 패키지와 Operator 이미지](#라이선스-정리-후-패키지와-operator-이미지) · [현재 후보 패키지 검증](#현재-후보-패키지-검증) | 최종 버전과 공개 범위, 배포용 태그 실행, 게시 파일 다운로드 |
 
@@ -281,6 +281,14 @@ Helm `v3.19.0`에서 렌더링한 세 경보 규칙을 `promtool v3.5.1`로 읽�
 Helm의 기본 수집 주기 30초와 경보 대기 시간 10분·5분·10분을 먼저 대조했다. 시험에서는 수집 주기를 3초, 수집 시간 제한을 2초로 설정했다. Prometheus가 자동으로 생성된 `serviceMonitor/demo/kubewiser/0`에서 `EndpointSlice`로 실제 Pod를 발견했다. 로드된 설정에는 정적 대상과 Pod IP가 없었다. `namespace=demo`, `service=kubewiser-metrics`, Pod 레이블이 붙은 차단 지표 1과 경보 규칙 세 개를 Prometheus API에서 확인했다. 기본 `for: 10m`에서 차단 경보는 `pending`이었다. [Helm 모니터링 리소스](../charts/kubewiser/templates/monitoring.yaml)
 
 시험의 차단 경보 `for`만 2초로 바꾸자 기존 Prometheus Pod에서 새 규칙이 로드돼 경보가 `firing`이 됐다. Kubewiser Operator를 중지하자 수집 대상이 사라졌다. 통과하는 입력을 지정하고 재시작하자 Prometheus는 같은 수집 설정으로 새 Kubewiser Pod 주소 `10.42.0.5`를 발견했다. 이전 주소는 `10.42.0.3`이었다. 같은 검토의 관측 세대 2에서 차단 지표는 0, 경보는 `inactive`가 됐고 Prometheus Pod UID는 유지됐다. [일반 Kubernetes 설정 예제](operator.md#prometheus-operator-monitoring)
+
+### Kubernetes에서 Alertmanager까지 경보 전달
+
+작업 218·219에서 격리 K3s `v1.35.0+k3s1`에 Prometheus Operator `v0.87.1`, Prometheus `v3.5.1`, Alertmanager `v0.35.1`을 함께 실행했다. Alertmanager Pod는 Prometheus Operator가 만든 StatefulSet에 속했고 실행 이미지 ID를 공식 Linux amd64 매니페스트 `sha256:9c6c44a21180ab1aad3e3dd94a868ff0ac1870304414593d14bca5066eecf77d`와 대조했다. Prometheus는 `kubewiser-alerts`의 `web` Service 포트로 Alertmanager의 Pod를 자동 발견했다. [Alertmanager v0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1) · [수집 및 전달 설정](operator.md#forwarding-kubernetes-alerts)
+
+Helm의 차단 규칙이 기본 `for: 10m`에서 `pending`에 들어가는 것을 확인한 뒤 시험용으로 `for`와 Prometheus의 재전송 간격을 2초로 설정했다. 실제 검토의 ConfigMap 참조를 바꾸어 차단·통과를 교대로 만들었다. Prometheus의 Alertmanager 전송 카운터가 1에서 5로 증가하는 동안 로컬 웹훅에는 경보 한 건만 도착했다. 경보의 이름·네임스페이스·Service와 `warning` 등급, `NetworkReview`에 대한 조치 안내가 수신 데이터에 들어 있었다. 검토가 통과하자 같은 경보의 해제 알림을 받았다.
+
+같은 경보를 다시 발생시키기 전에 이름·네임스페이스·Service를 지정한 silence를 등록했다. Alertmanager의 상태는 `suppressed`였고 Prometheus 전송 카운터가 9에서 13으로 증가하는 동안 웹훅 수신 건수는 늘지 않았다. Silence를 종료하자 발생 알림을 한 번 받았다. 입력 복구와 Pod 교체를 확인한 시점에는 해제 알림도 수신했다. 네 알림은 모두 같은 경보 지문과 그룹 키를 가졌고, 복구 뒤 Prometheus의 `ALERTS`는 비어 있었다. 외부 팀 수신처와 담당자의 접근 권한은 팀 인수 항목이다.
 
 ## Operator 배포 복구 검증
 

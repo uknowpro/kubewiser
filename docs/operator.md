@@ -88,6 +88,21 @@ spec:
 
 These empty selectors match all ServiceMonitors and PrometheusRules in the selected namespace. For this example, give the Prometheus service account `get`, `list` and `watch` on Services, Pods and EndpointSlices in that namespace. Check Prometheus **Targets** for the release's ServiceMonitor job and **Rules** for its workload assurance group. [Prometheus Operator discovery configuration](https://prometheus-operator.dev/docs/platform/troubleshooting/) · [Kubernetes verification](platform-follow-up.md#prometheus-operator의-자동-수집-검증)
 
+### Forwarding Kubernetes alerts
+
+Point the Prometheus instance at the existing Alertmanager Service. For a Service called `kubewiser-alerts` with a port named `web` in `demo`, add this under the Prometheus resource:
+
+```yaml
+spec:
+  alerting:
+    alertmanagers:
+      - name: kubewiser-alerts
+        namespace: demo
+        port: web
+```
+
+Give the Prometheus service account `get`, `list` and `watch` on Services, Pods and either Endpoints or EndpointSlices in the Alertmanager namespace, according to the discovery role. Check `/api/v1/alertmanagers` on Prometheus for the active endpoint. To verify delivery, confirm the alert labels and state in Alertmanager and count notifications at the configured test receiver. Use an exact `alertname`, `namespace` and `service` match for a maintenance silence. [Alertmanager endpoint reference](https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.AlertmanagerEndpoints) · [Kubernetes delivery verification](platform-follow-up.md#kubernetes에서-alertmanager까지-경보-전달)
+
 ## OpenShift monitoring
 
 With User Workload Monitoring enabled, set `monitoring.enabled=true` for the namespaced Service and ServiceMonitor. Set `monitoring.alertsEnabled=true` for PrometheusRule resources. The controller exposes aggregate metrics for pending requests, missing ConfigMaps, missing path evidence, blocking gate decisions, attempts and failures, and oldest and latest successful reviews. Metrics have no workload or destination labels. Set `spec.gateConfigMap` to a local ConfigMap containing `gate.json` to monitor checks for required paths. Use a staleness threshold above the expected reconciliation interval.
